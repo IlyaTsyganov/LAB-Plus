@@ -101,6 +101,16 @@ The screen state fixtures check that removed controls and tree nodes can be
 collected, stale input is ignored, and hidden panels, inactive tabs and collapsed
 branches keep their state. They run without opening a browser or a game.
 
+Slider changes to viewer distance and red-screen opacity update the UI immediately
+and save after 300 ms without further movement. Viewer distance reaches the game
+through the saved INI; the live HUD reads the opacity preview from memory.
+Precise number input, switches, colors and console commands still save immediately.
+Pending changes are flushed before launch and window close. A failed save keeps
+the edit available for retry and cancels normal close or launch. Forced disposal
+attempts the flush and logs errors. Screen state fixtures cover bursts, deadlines,
+validation, console updates, errors and disposal with a controlled clock;
+VisualPreview also exercises real browser range events.
+
 Launcher fixtures also check DLL identity caching. Status polling reuses the
 cached name while size, write time and creation time are unchanged. Launch
 preparation always re-hashes a read-locked source before copying its versioned

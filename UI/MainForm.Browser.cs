@@ -21,6 +21,7 @@ internal sealed partial class MainForm
 
     internal void DispatchWorkspace(JsonElement message)
     {
+        if (_labClosing || IsDisposed) return;
         switch (message.GetProperty("kind").GetString())
         {
             case "window-size":
@@ -31,8 +32,7 @@ internal sealed partial class MainForm
                 if (page is "Viewer" or "Research" or "Saves" or "LAB") ShowPage(page);
                 break;
             case "lab-setting":
-                if (!_hudStore.Apply(message.GetProperty("name").GetString() ?? "", message.GetProperty("value"))) throw new ArgumentException("Invalid LAB setting.");
-                Hud.Runtime.GameLauncher.WriteLightingControl(_hudStore, _hudMonitor.CanApplyFeatures);
+                ApplyLabSetting(message);
                 break;
             case "appearance":
                 ApplyAppearance(message);
@@ -49,7 +49,17 @@ internal sealed partial class MainForm
                     _settings.TrimShotCollision = mode == "trimOverlap";
                     SaveSettings();
                 }
-                else if (name == "distance") _distanceInput.Value = Math.Clamp(message.GetProperty("value").GetInt32(), 20, 200);
+                else if (name == "distance")
+                {
+                    int distance = Math.Clamp(message.GetProperty("value").GetInt32(), 20, 200);
+                    if (IsSliderInput(message)) _distance.Value = distance;
+                    else
+                    {
+                        _distanceInput.Value = distance;
+                        // Committing the displayed value must also save a pending drag.
+                        TrySaveSettings(_viewerSettingsSave.Flush);
+                    }
+                }
                 else if (name == "style") { if (message.GetProperty("value").GetString() == "Outlines") _outlines.Checked = true; else _filled.Checked = true; }
                 else
                 {

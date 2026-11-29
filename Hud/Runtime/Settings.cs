@@ -51,11 +51,35 @@ internal sealed class SettingsStore
         File.Move(temporary,ConsoleSettingsPath,true);
     }
     internal LabSettings Snapshot(){lock(_gate)return Clone(_value);}
-    internal bool Update(Func<LabSettings,bool> change)
+    internal bool Update(Func<LabSettings,bool> change) => Change(change, persist: true);
+
+    private bool Change(Func<LabSettings,bool> change, bool persist)
     {
-        lock(_gate){var next=Clone(_value);if(!change(next))return false;Normalize(next);var temp=FilePath+".tmp";File.WriteAllText(temp,JsonSerializer.Serialize(next,Json));File.Move(temp,FilePath,true);WriteConsoleSettings(next);_value=next;return true;}
+        lock (_gate)
+        {
+            var next = Clone(_value);
+            if (!change(next)) return false;
+            Normalize(next);
+            if (persist) WriteSettings(next);
+            _value = next;
+            return true;
+        }
     }
-    internal bool Apply(string key,JsonElement value)=>Update(s=>
+
+    // Preview is visible to the live HUD immediately; Save writes the latest state.
+    internal bool Preview(string key, JsonElement value) => Apply(key, value, persist: false);
+    internal void Save() { lock (_gate) WriteSettings(_value); }
+
+    private void WriteSettings(LabSettings value)
+    {
+        string temporary = FilePath + ".tmp";
+        File.WriteAllText(temporary, JsonSerializer.Serialize(value, Json));
+        File.Move(temporary, FilePath, true);
+        WriteConsoleSettings(value);
+    }
+
+    internal bool Apply(string key, JsonElement value) => Apply(key, value, persist: true);
+    private bool Apply(string key, JsonElement value, bool persist) => Change(s =>
     {
         if(key=="gamePath"&&value.ValueKind==JsonValueKind.String){s.GamePath=value.GetString()??"";return true;}
         if(value.ValueKind is JsonValueKind.True or JsonValueKind.False){bool v=value.GetBoolean();switch(key){case "lightingFix":s.LightingFix=v;return true;case "modbotFix":s.ModbotFix=v;return true;case "removeCheckpointDelay":s.RemoveCheckpointDelay=v;return true;case "hideDriverName":s.HideDriverName=v;return true;case "speedometersEnabled":s.SpeedometersEnabled=v;return true;case "verticalShowSign":s.VerticalShowSign=v;return true;}}
@@ -69,7 +93,7 @@ internal sealed class SettingsStore
             case "color" when value.ValueKind==JsonValueKind.String&&ValidColor(value.GetString()):m.Color=value.GetString()!.ToLowerInvariant();return true;
             default:return false;
         }
-    });
+    }, persist);
     internal static bool ValidColor(string? s)=>s?.Length==7&&s[0]=='#'&&s.Skip(1).All(Uri.IsHexDigit);
     private static bool Number(JsonElement e,double min,double max,out double n){n=0;return e.ValueKind==JsonValueKind.Number&&e.TryGetDouble(out n)&&double.IsFinite(n)&&n>=min&&n<=max;}
     private static LabSettings Clone(LabSettings s)=>JsonSerializer.Deserialize<LabSettings>(JsonSerializer.Serialize(s,Json),Json)!;

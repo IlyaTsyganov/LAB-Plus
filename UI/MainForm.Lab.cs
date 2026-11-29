@@ -21,7 +21,7 @@ internal sealed partial class MainForm
             try { BeginInvoke(() => { if (!_labClosing && !IsDisposed) Workspace?.Publish(); }); }
             catch (InvalidOperationException) { /* The native host has finished closing. */ }
         };
-        FormClosing += (_, _) => { _labClosing = true; _launchCancellation.Cancel(); };
+        FormClosing += (_, e) => { if (!e.Cancel) { _labClosing = true; _launchCancellation.Cancel(); } };
         FormClosed += (_, _) =>
         {
             _labClosing = true;
