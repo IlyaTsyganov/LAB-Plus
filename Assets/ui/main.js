@@ -39,7 +39,20 @@
     const tool=event.target.closest('[data-tool]');if(tool)ui.send({kind:'tool',name:tool.dataset.tool});
     const style=event.target.closest('[data-style]');if(style&&!style.disabled)ui.send({kind:'setting',name:'style',value:style.dataset.style});
   });
-  document.addEventListener('input',event=>{const input=event.target;if(input.disabled)return;if(input.dataset.setting)ui.send({kind:'setting',name:input.dataset.setting,value:input.type==='checkbox'?input.checked:input instanceof HTMLSelectElement?input.value:Number(input.value)});if(input.dataset.lab)ui.send({kind:'lab-setting',name:input.dataset.lab,value:input.type==='checkbox'?input.checked:input.type==='color'?input.value:Number(input.value)});if(input.dataset.opacity&&input.value!=='')ui.send({kind:'appearance',name:input.dataset.opacity,opacity:Number(input.value)});});
+  document.addEventListener('input',event=>{
+    const input=event.target;
+    if(input.disabled)return;
+    const deferSave=input.type==='range';
+    if(input.dataset.setting){
+      const value=input.type==='checkbox'?input.checked:input instanceof HTMLSelectElement?input.value:Number(input.value);
+      ui.send({kind:'setting',name:input.dataset.setting,value,deferSave});
+    }
+    if(input.dataset.lab){
+      const value=input.type==='checkbox'?input.checked:input.type==='color'?input.value:Number(input.value);
+      ui.send({kind:'lab-setting',name:input.dataset.lab,value,deferSave});
+    }
+    if(input.dataset.opacity&&input.value!=='')ui.send({kind:'appearance',name:input.dataset.opacity,opacity:Number(input.value)});
+  });
   document.addEventListener('change',event=>{const input=event.target;if(input.matches('[data-window-size]'))ui.send({kind:'window-size',value:input.value});if(input.dataset.appearance&&!input.disabled)ui.send({kind:'appearance',name:input.dataset.appearance,color:input.value});});
   window.chrome.webview.addEventListener('message',event=>{if(event.data.kind==='state'){state=event.data.state;render();ui.rendered();}else if(event.data.kind==='error')document.getElementById('feedback').textContent=event.data.text;});
   globalThis.labplusSnapshot=()=>({page,state});ui.wireWindow();ui.ready();

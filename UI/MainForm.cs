@@ -50,8 +50,13 @@ internal sealed partial class MainForm : LabPlusForm
     private ResearchPointsForm? _researchPoints;
     private PracticeSaveForm? _practiceSaves;
 
-    public MainForm()
+    public MainForm() : this(() => Environment.TickCount64) { }
+
+    internal MainForm(Func<long> clock, Action<Exception>? reportSettingsError = null)
     {
+        _reportSettingsError = reportSettingsError;
+        _viewerSettingsSave = new(PersistViewerSettings, clock);
+        _hudSettingsSave = new(PersistHudSettings, clock);
         _settings = _settingsStore.Load();
         _gameLauncher = new GameLauncher(_settingsStore);
         _layerRegistration = new VulkanLayerRegistration(_settingsStore);
@@ -78,6 +83,7 @@ internal sealed partial class MainForm : LabPlusForm
         }
         catch (IOException) { }
 
+        InitializeSettingsSaving();
         InitializeLabFeatures();
         BuildMainPage();
         LoadSettingsIntoControls();
@@ -128,7 +134,7 @@ internal sealed partial class MainForm : LabPlusForm
             _distanceInput.Value = _distance.Value;
             _syncingDistance = false;
             _settings.ViewDistanceMeters = _distance.Value;
-            SaveSettings();
+            DeferViewerSettings();
         };
         _distanceInput.ValueChanged += (_, _) =>
         {
@@ -183,7 +189,7 @@ internal sealed partial class MainForm : LabPlusForm
     private bool _launching;
     private async void LaunchGame()
     {
-        if (_launching || !_hudMonitor.TryBeginLaunch()) return;
+        if (_launching || !FlushPendingSettings() || !_hudMonitor.TryBeginLaunch()) return;
         _launching = true;
         try
         {
@@ -206,21 +212,6 @@ internal sealed partial class MainForm : LabPlusForm
             WorkspaceDialog.Show(this, ex.Message, "Unable to launch DOOM Eternal", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally { _launching = false; _launchStatus = null; if (!_labClosing && !IsDisposed) Workspace?.Publish(true); }
-    }
-
-    private void SaveSettings()
-    {
-        if (_loadingControls) return;
-        try
-        {
-            _settingsStore.Save(_settings);
-            if (_preview) return;
-            _layerRegistration.Disable();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Security.SecurityException)
-        {
-            WorkspaceDialog.Show(this, "Settings could not be applied: " + ex.Message, "LAB Plus Settings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
     }
 
     private int SelectedGameProcess()
@@ -262,7 +253,7 @@ internal sealed partial class MainForm : LabPlusForm
         if (!IsHandleCreated || IsDisposed) return;
         BeginInvoke(() =>
         {
-            if (IsDisposed || SelectedGameProcess() != process) return;
+            if (_labClosing || IsDisposed || SelectedGameProcess() != process) return;
             int hudCommand=args.Length>0?Array.IndexOf(Hud.Overlay.NativeSpeedometerCode.Commands,args[0]):-1;
             if (hudCommand>=0)
             {

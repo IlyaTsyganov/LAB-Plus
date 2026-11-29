@@ -20,7 +20,8 @@ internal static class Program
         var startupErrors=new List<Exception>();WorkspaceWindows.StartupFailed=ex=>{startupErrors.Add(ex);Console.Error.WriteLine(ex);};
         using var context=new ApplicationContext();
         int exit = 1;
-        using var main = new MainForm { ShowInTaskbar = false };
+        long settingsClock = 0;
+        using var main = new MainForm(() => settingsClock) { ShowInTaskbar = false };
         if (args.Contains("--offscreen")) { main.StartPosition = FormStartPosition.Manual; main.Location = new Point(-12000, -12000); }
         main.Shown += async (_, _) =>
         {
@@ -56,7 +57,9 @@ internal static class Program
                 {
                     await SaveWorkflow(main, data, output); exit = 0; return;
                 }
-                await Settle(main); await CompactChecks.Run(main,data,output); await Capture(main, output, "main-viewer");
+                await Settle(main); await CompactChecks.Run(main,data,output);
+                await SliderSettingsChecks.Run(main, data, milliseconds => settingsClock += milliseconds);
+                await Capture(main, output, "main-viewer");
                 var checks = new List<object>();
                 checks.Add(await Inspect(main, "main-viewer"));
                 foreach (string page in new[] { "Research", "Saves", "LAB", "Viewer" })
@@ -64,7 +67,7 @@ internal static class Program
                 await Script(main, "document.querySelector('[data-setting=walls]').click()"); await Settle(main);
                 if (!new SettingsStore(data).Load().ShowInvisibleWalls) throw new Exception("Browser switch did not persist through the C# settings handler.");
                 await Script(main, "document.querySelector('[data-setting=distance]').value='145'; document.querySelector('[data-setting=distance]').dispatchEvent(new Event('input',{bubbles:true}))"); await Settle(main);
-                if (new SettingsStore(data).Load().ViewDistanceMeters != 145) throw new Exception("Browser range did not reach C#.");
+                if (!main.FlushPendingSettings() || new SettingsStore(data).Load().ViewDistanceMeters != 145) throw new Exception("Browser range did not reach C#.");
                 await Script(main,"document.querySelector('[data-setting=enabled]').click()");await Settle(main);
                 if(JsonSerializer.Deserialize<bool>(await Script(main,"[...document.querySelectorAll('[data-setting]:not([data-setting=enabled]),[data-style],[data-action=types]')].some(e=>!e.disabled)")))throw new Exception("Master viewer switch left dependent browser controls enabled.");
                 await Script(main,"chrome.webview.postMessage({kind:'setting',name:'distance',value:20})");await Settle(main);

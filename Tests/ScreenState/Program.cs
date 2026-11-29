@@ -15,7 +15,16 @@ internal static class Program
             ("removed tree nodes reject queued input", RemovedTreeNodesRejectInput),
             ("hidden controls, tabs and collapsed nodes keep state", AttachedStateKeepsIdentity),
             ("plot subscriptions release the adapter", PlotSubscriptionsReleaseAdapter),
-            ("disposal releases pagination state and prevents reuse", DisposalReleasesState)
+            ("disposal releases pagination state and prevents reuse", DisposalReleasesState),
+            ("slider bursts save the latest value once", DeferredSaveChecks.BurstSavesLatestValue),
+            ("immediate saves and disposal flush pending edits", DeferredSaveChecks.ImmediateSaveAndDisposalFlush),
+            ("failed writes retain an explicit retry", DeferredSaveChecks.FailedWriteCanBeRetried),
+            ("edits during saving remain pending", DeferredSaveChecks.EditsDuringSaveRemainPending),
+            ("both sliders preview before writing files", DeferredSettingsChecks.SlidersPreviewBeforeSaving),
+            ("explicit edits save immediately and reject invalid values", DeferredSettingsChecks.ExplicitEditsSaveImmediately),
+            ("console updates win over pending previews", DeferredSettingsChecks.ConsoleUpdatesWinOverPendingPreview),
+            ("closing and disposal save the last edit", DeferredSettingsChecks.ClosingAndDisposalSaveLastEdit),
+            ("failed writes prevent closing and launching until retried", DeferredSettingsChecks.FailedSavePreventsCloseAndLaunch)
         ];
 
         int failures = 0;

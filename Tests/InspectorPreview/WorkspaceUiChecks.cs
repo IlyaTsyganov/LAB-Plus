@@ -15,6 +15,7 @@ internal static class WorkspaceUiChecks
         var input=Field<UiNumber>(form,"_distanceInput");var range=Field<UiRange>(form,"_distance");input.Value=145;
         if(range.Value!=145)throw new Exception("Precise distance did not update range state.");
         range.Value=90;if(input.Value!=90)throw new Exception("Range did not update precise distance.");
+        if(!((MainForm)form).FlushPendingSettings())throw new Exception("Pending distance did not save.");
         var settings=new LabPlus.Configuration.SettingsStore().Load();
         if(!settings.CollisionViewerEnabled||settings.ViewDistanceMeters!=90||settings.Style!=LabPlus.Configuration.RenderStyle.Outlines)throw new Exception("Settings state did not persist.");
         Console.WriteLine("PASS: no native widget classes; headless main settings, exclusive render choices and distance persistence.");
