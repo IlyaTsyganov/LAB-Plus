@@ -1,4 +1,4 @@
-using LabPlus.Hud.Overlay;
+using LabPlus.Hud.Models;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -22,7 +22,7 @@ internal sealed class CheatCvarSession
     internal CheatCvarSession(Process game, IntPtr owner, ProtectedCvarMonitor monitor)
     {
         _game = game; _owner = owner; _monitor = monitor;
-        IntPtr storage = game.ReadPointer(owner + NativeSpeedometerCode.CvarSessionPointerOffset);
+        IntPtr storage = game.ReadPointer(owner + NativeHudState.CvarSessionPointerOffset);
         if(storage == IntPtr.Zero) return;
         byte[] header = game.ReadBytes(storage, 16) ?? throw new InvalidOperationException("Cannot read cheat cvar session");
         if(Encoding.ASCII.GetString(header, 0, 8) != Magic) throw new NotSupportedException("Unknown cheat cvar session");
@@ -45,7 +45,7 @@ internal sealed class CheatCvarSession
             BitConverter.GetBytes(1).CopyTo(data, 8); BitConverter.GetBytes(text.Length).CopyTo(data, 12); text.CopyTo(data, 16);
             IntPtr storage = _game.AllocateMemory(data.Length);
             if(storage == IntPtr.Zero || !_game.WriteBytes(storage, data) || !_game.VirtualProtect(storage, data.Length, MemPageProtect.PAGE_READWRITE) ||
-                !_game.WriteBytes(_owner + NativeSpeedometerCode.CvarSessionPointerOffset, BitConverter.GetBytes(storage.ToInt64())))
+                !_game.WriteBytes(_owner + NativeHudState.CvarSessionPointerOffset, BitConverter.GetBytes(storage.ToInt64())))
                 throw new InvalidOperationException("Cannot preserve initial cvar values");
             _baseline = baseline; Active = true;
             _displaySource = null;

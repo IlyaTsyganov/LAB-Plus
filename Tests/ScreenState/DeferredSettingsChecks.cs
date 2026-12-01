@@ -136,7 +136,7 @@ internal static class DeferredSettingsChecks
         internal T Field<T>(string name) => (T)typeof(MainForm).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Form)!;
         internal void Send(string kind, string name, object value, bool slider = false) =>
             Form.DispatchWorkspace(JsonSerializer.SerializeToElement(new { kind, name, value, deferSave = slider }));
-        internal LabPlus.Hud.Runtime.LabSettings SavedHud() => JsonSerializer.Deserialize<LabPlus.Hud.Runtime.LabSettings>(File.ReadAllText(Hud.FilePath), LabPlus.Hud.Runtime.SettingsStore.Json)!;
+        internal LabPlus.Hud.Models.LabSettings SavedHud() => JsonSerializer.Deserialize<LabPlus.Hud.Models.LabSettings>(File.ReadAllText(Hud.FilePath), LabPlus.Hud.Runtime.SettingsStore.Json)!;
         internal double SavedTint() => SavedHud().TintOpacity;
 
         public void Dispose()

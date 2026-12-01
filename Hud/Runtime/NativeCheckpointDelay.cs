@@ -1,3 +1,4 @@
+using LabPlus.Hud.Diagnostics;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using LabPlus.Game;

@@ -1,3 +1,5 @@
+using LabPlus.Hud.Diagnostics;
+using LabPlus.Hud.Models;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Runtime.InteropServices;

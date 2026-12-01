@@ -1,3 +1,4 @@
+using LabPlus.Hud.Models;
 using System.Text.Json;
 using LabPlus.Hud.Runtime;
 using LabPlus.Hud.Overlay;

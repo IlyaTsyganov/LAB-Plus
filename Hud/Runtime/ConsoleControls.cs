@@ -1,3 +1,4 @@
+using LabPlus.Hud.Models;
 using System.Globalization;
 using LabPlus.Hud.Overlay;
 namespace LabPlus.Hud.Runtime;

@@ -1,3 +1,4 @@
+using LabPlus.Hud.Memory;
 namespace LabPlus.Hud.Overlay {
     // Hooks never alter game input state, bindings, cvars or widget enable flags.
     // Only a modbot-owned tab-navigation event is consumed during the opening hold.

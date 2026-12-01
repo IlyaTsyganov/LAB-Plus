@@ -1,12 +1,10 @@
+using LabPlus.Hud.Models;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using LabPlus.Hud.Memory;
-using LabPlus.Hud.Runtime;
 
 namespace LabPlus.Hud.Overlay;
-
-internal sealed record MetricsLayout(int Function, int FpsFormat, int LastFormat, int FirstReturn, int LastReturn, float SmallScale);
 
 internal static class LabIndicator
 {
@@ -33,7 +31,6 @@ internal sealed class PerformanceMetrics : IDisposable
     internal const int CvarBankOffset = 40, CvarAcknowledgedOffset = 48;
     internal const int CvarRecordSize = 1024;
     internal const string RestartText = "RESTART GAME(LAB Plus)";
-    internal static readonly byte[] Prologue = Convert.FromHexString("4C8BDC5355565741564881EC70080000");
     private readonly Process _game;
     private readonly IntPtr _state, _mode;
     private int? _savedMode,_appliedMode;
@@ -45,7 +42,7 @@ internal sealed class PerformanceMetrics : IDisposable
     private float _smallScale = 1;
     internal PerformanceMetrics(Process game, IntPtr state, IntPtr mode) { _game = game; _state = state; _mode = mode; }
 
-    internal static PerformanceMetrics Attach(Process game, NativeGameLayout layout, int metricsOffset)
+    internal static PerformanceMetrics Attach(Process game, NativeGameLayout layout, int metricsOffset, Func<IReadOnlyList<string>> hardwareNames)
     {
         var m = layout.Metrics ?? throw new NotSupportedException(layout.MetricsFailure ?? "Performance metrics are unavailable");
         IntPtr image = game.MainModule!.BaseAddress, site = image + m.Function;
@@ -58,7 +55,7 @@ internal sealed class PerformanceMetrics : IDisposable
                 throw new NotSupportedException("Another metrics formatter hook is installed");
             return new(game, existing + 4096, image + metricsOffset) { _smallScale = m.SmallScale };
         }
-        if(!before.SequenceEqual(Prologue)) throw new NotSupportedException("The metrics formatter was changed by another program");
+        if(!before.SequenceEqual(MetricsLayout.Prologue)) throw new NotSupportedException("The metrics formatter was changed by another program");
         IntPtr memory = game.AllocateMemory(8192);
         if(memory == IntPtr.Zero) throw new IOException("Cannot allocate metrics adapter");
         bool referenced = false;
@@ -70,14 +67,14 @@ internal sealed class PerformanceMetrics : IDisposable
             BitConverter.GetBytes(m.SmallScale * CvarFontScale).CopyTo(data, 28);
             Encoding.ASCII.GetBytes("%s\0").CopyTo(data, 128);
             Encoding.ASCII.GetBytes("%i FPS\0").CopyTo(data, 160);
-            StoreHardwareNames(data,Game.HardwareNames.Current);
+            StoreHardwareNames(data, hardwareNames());
             byte[] code = MetricsCode.Create(state.ToInt64(), trampoline.ToInt64(),
                 NativeModbotInputGuard.RemoteApi(game, "kernel32.dll", "GetTickCount64").ToInt64(),
                 (image + m.FpsFormat).ToInt64(), (image + m.LastFormat).ToInt64(),
                 (image + m.FirstReturn).ToInt64(), (image + m.LastReturn).ToInt64());
             if(!game.WriteBytes(state, data) || !game.WriteBytes(memory, code) ||
                 !game.WriteBytes(memory + 0x700, Encoding.ASCII.GetBytes(Magic)) ||
-                !game.WriteBytes(trampoline, Prologue.Concat(Jump((site + 16).ToInt64())).ToArray()) ||
+                !game.WriteBytes(trampoline, MetricsLayout.Prologue.Concat(Jump((site + 16).ToInt64())).ToArray()) ||
                 !game.VirtualProtect(memory, 4096, MemPageProtect.PAGE_EXECUTE_READ) ||
                 !FlushInstructionCache(game.Handle, memory, (UIntPtr)4096)) throw new IOException("Cannot initialize metrics adapter");
             if(!(game.ReadBytes(site, 16) ?? []).SequenceEqual(before)) throw new IOException("Metrics formatter changed during attach");

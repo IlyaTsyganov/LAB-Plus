@@ -3,7 +3,7 @@ using System.IO.MemoryMappedFiles;
 using System.Reflection.PortableExecutable;
 using System.Text;
 
-namespace LabPlus.Hud.Overlay {
+namespace LabPlus.Hud.Memory {
     // Resolve a coherent layout from the executable itself. No offsets are guessed from a version label.
     internal sealed record NativeGameLayout(int ImageSize, int HudSlot, int Render, int Draw, int Width, int Height,
         int Print, int CommandGlobal, int GlyphWidth, int GlyphHeight, int GroundPlaneFromVelocity) {
@@ -322,7 +322,7 @@ namespace LabPlus.Hud.Overlay {
                         for(int n = 7; n < 64 && at + n + 5 < _length; n++)
                             if(Bytes[at + n] == 0xe8) {
                                 int function = Relative(at + n + 1);
-                                if(IsCode(function) && Bytes.Slice(Offset(function), PerformanceMetrics.Prologue.Length).SequenceEqual(PerformanceMetrics.Prologue))
+                                if(IsCode(function) && Bytes.Slice(Offset(function), MetricsLayout.Prologue.Length).SequenceEqual(MetricsLayout.Prologue))
                                     matches.Add((Rva(at + n), function));
                             }
                     if(matches.Count != 1) throw new NotSupportedException("Cannot uniquely resolve a metrics formatter call");

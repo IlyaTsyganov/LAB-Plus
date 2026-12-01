@@ -1,3 +1,4 @@
+using LabPlus.Hud.Models;
 namespace LabPlus.Hud.Overlay {
     // Windows x64 ABI adapter. Calls the original HUD renderer, then the game's text renderer.
     // No instructions in a game function are overwritten; only its aligned virtual slot is redirected.
@@ -8,14 +9,12 @@ namespace LabPlus.Hud.Overlay {
         };
         internal const int MailboxOffset = 1536, MailboxStride = 160, NamesOffset = 3072;
         internal static readonly int[] ReadingOffsets = {64, 128, 512};
-        internal const int StateSize = 8192, CallbackStart = 0x800, CallbackStride = 0x200;
-        // Persistent session snapshot, beyond the existing command/name regions.
-        internal const int CvarSessionPointerOffset = StateSize - 8;
+        internal const int CallbackStart = 0x800, CallbackStride = 0x200;
         internal const string Magic = "LPHUD002", LegacyMagic = "LPHUD001";
         internal const int ConsoleReadyOffset = 768, ConsoleFormatOffset = 772, ConsoleTextOffset = 784, ConsoleTextCapacity = 576;
 
         internal static bool CommandNamesMatch(ReadOnlySpan<byte> state, int registeredCount) {
-            if (registeredCount < 0 || registeredCount > Commands.Length || state.Length < StateSize) return false;
+            if (registeredCount < 0 || registeredCount > Commands.Length || state.Length < NativeHudState.Size) return false;
             for (int i = 0; i < registeredCount; i++) {
                 byte[] expected = System.Text.Encoding.ASCII.GetBytes(Commands[i] + "\0");
                 if (!state.Slice(NamesOffset + i * 0x100, expected.Length).SequenceEqual(expected)) return false;

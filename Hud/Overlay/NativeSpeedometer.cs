@@ -1,8 +1,9 @@
+using LabPlus.Hud.Diagnostics;
+using LabPlus.Hud.Models;
 using LabPlus.Hud.Memory;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
-using LabPlus.Hud.Runtime;
 
 namespace LabPlus.Hud.Overlay {
     internal sealed class NativeSpeedometer : IDisposable {
@@ -61,7 +62,7 @@ namespace LabPlus.Hud.Overlay {
                         // The engine retains pointers to registered names and
                         // hashes them at registration. Renaming those buffers
                         // in place would leave the command registry inconsistent.
-                        var retained = game.ReadBytes(state, NativeSpeedometerCode.StateSize);
+                        var retained = game.ReadBytes(state, NativeHudState.Size);
                         if(retained == null || !NativeSpeedometerCode.CommandNamesMatch(retained,
                             magic == NativeSpeedometerCode.LegacyMagic ? 8 : NativeSpeedometerCode.Commands.Length))
                             throw new NotSupportedException("Restart the game once through this LAB Plus build to load the renamed console commands.");
@@ -126,7 +127,7 @@ namespace LabPlus.Hud.Overlay {
         }
 
         internal static byte[] CreateState() {
-            var data = new byte[NativeSpeedometerCode.StateSize];
+            var data = new byte[NativeHudState.Size];
             BitConverter.GetBytes(384f).CopyTo(data, 16);
             BitConverter.GetBytes(48f).CopyTo(data, 20);
             BitConverter.GetBytes(1920f).CopyTo(data, 56);

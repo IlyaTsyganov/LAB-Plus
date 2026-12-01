@@ -45,24 +45,8 @@ internal sealed partial class MainForm
         _hudStore.Update(s => { s.GamePath = _settings.GameExecutablePath; return true; });
     }
 
-    private void ConfigureLabLaunch(ProcessStartInfo start)
-    {
-        // Keep lighting in one layer: the controllable LAB implementation.
-        start.Environment[Game.LightingFixPolicy.EnvironmentVariable] = "0";
-        var settings = _hudStore.Snapshot();
-        start.Environment.TryGetValue("VK_INSTANCE_LAYERS", out string? inheritedLayers);
-        start.Environment["VK_INSTANCE_LAYERS"] = string.Join(';',(inheritedLayers??"").Split(';',StringSplitOptions.RemoveEmptyEntries).Where(layer=>layer!="VK_LAYER_LABPLUS_lighting"));
-        start.Environment["LABPLUS_HUD_LIGHTING_FIX"] = "0";
-        if (Game.LightingFixPolicy.CanUse(settings.GamePath))
-        {
-            // Eligible NVIDIA builds can toggle the preloaded correction live.
-            settings.LightingFix = true;
-            string folder = Hud.Runtime.GameLauncher.PrepareLighting(_hudStore);
-            var hudStart = Hud.Runtime.GameLauncher.CreateStartInfo(settings, _hudStore.DirectoryPath, folder);
-            foreach (var key in new[] { "VK_INSTANCE_LAYERS", "VK_LAYER_PATH", "LABPLUS_HUD_DATA_DIRECTORY", "LABPLUS_HUD_LIGHTING_FIX", "SteamAppId" })
-                if (hudStart.Environment.TryGetValue(key, out string? value)) start.Environment[key] = value;
-        }
-    }
+    private void ConfigureLabLaunch(ProcessStartInfo start) =>
+        Hud.Runtime.CombinedLaunchConfiguration.Configure(start, _hudStore);
 
     private void ApplyAppearance(JsonElement message)
     {

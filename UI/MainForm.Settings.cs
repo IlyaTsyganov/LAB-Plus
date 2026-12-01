@@ -76,7 +76,7 @@ internal sealed partial class MainForm
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Security.SecurityException)
         {
             if (_reportSettingsError is not null) _reportSettingsError(ex);
-            else if (IsDisposed || _labClosing) Hud.Runtime.Log.Warning(ex, "Settings could not be applied");
+            else if (IsDisposed || _labClosing) Hud.Diagnostics.Log.Warning(ex, "Settings could not be applied");
             else WorkspaceDialog.Show(this, "Settings could not be applied: " + ex.Message, "LAB Plus Settings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
