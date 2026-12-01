@@ -1,5 +1,6 @@
 {
-  "baseline": "b71947a",
+  "testedRevision": "43ed5a5 (architecture code; before catalog-only boundary tightening)",
+  "recordedDate": "2026-12-01",
   "scope": "Read-only inspection of installed executable images and existing in-process fixtures. No game session was launched. Repeated common tests are not unique per-image scenarios.",
   "images": [
     {

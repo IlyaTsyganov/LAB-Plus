@@ -1,3 +1,4 @@
+using LabPlus.Hud.Models;
 using System.Diagnostics;
 using System.Text;
 using System.Runtime.InteropServices;
@@ -125,7 +126,7 @@ internal static class LiveGameChecks
                     if(game.ReadValue<int>(hudState)>0||game.ReadValue<int>(hudState+LowHealthTintCode.LeaseOffset)>0)
                         throw new Exception("Normal HUD/tint features are active in restart mode");
                 }else{
-                    if(Encoding.ASCII.GetString(Read(hudState+48,8))!=NativeSpeedometerCode.Magic||game.ReadValue<int>(hudState+4)!=NativeSpeedometerCode.Commands.Length)throw new Exception("New LAB console command registration is not ready");
+                    if(Encoding.ASCII.GetString(Read(hudState+48,8))!=NativeSpeedometerCode.Magic||game.ReadValue<int>(hudState+4)!=NativeHudCommands.Names.Count)throw new Exception("New LAB console command registration is not ready");
                     string lastName=Encoding.ASCII.GetString(Read(hudState+NativeSpeedometerCode.NamesOffset+8*256,64)).Split('\0')[0];
                     if(lastName!="labplus_speedometer_sign_vertical")throw new Exception("Vertical sign command is missing");
                 }

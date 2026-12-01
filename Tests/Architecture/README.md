@@ -8,7 +8,9 @@ window or attaching to a game. There are no additional package dependencies.
 Configuration, Updates, HUD Models and Diagnostics are independent foundation
 components. Game uses Configuration; HUD Memory uses Models/Diagnostics; Overlay
 uses Memory/Models/Diagnostics; Runtime orchestrates Game and the HUD components.
-Presentation composes these services. Windows Forms and WebView2 references are
+Presentation composes Game, Configuration, Updates and HUD Runtime, and can use
+shared HUD Models/Diagnostics. Direct Presentation calls to Memory/Overlay are
+forbidden. Windows Forms and WebView2 references are
 restricted to Presentation. New application namespaces need an explicit owner;
 unnamespaced compiler-generated storage and anonymous types are excluded from
 ownership, while their type arguments at call sites are still inspected.

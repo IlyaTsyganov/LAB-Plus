@@ -36,9 +36,9 @@ internal static class Program
         Check(ConsoleControls.Apply(s,4,["37.5"])&&s.TintOpacity==37.5&&!ConsoleControls.Apply(s,4,["101"]),"Tint range and fraction preserved");
         Check(ConsoleControls.Apply(s,7,["0"])&&!s.Vertical.Enabled&&s.Landing.Enabled,"Vertical visibility independent");
         Check(ConsoleControls.Apply(s,0,["0"])&&!s.SpeedometersEnabled&&s.Landing.Enabled,"Overall hide preserves individual preferences");
-        Check(Enumerable.Range(0,NativeSpeedometerCode.Commands.Length).All(i=>Encoding.ASCII.GetByteCount("Invalid value. "+ConsoleControls.Help(s,i))<NativeSpeedometerCode.ConsoleTextCapacity),"All command responses fit native mailbox");
+        Check(Enumerable.Range(0,NativeHudCommands.Names.Count).All(i=>Encoding.ASCII.GetByteCount("Invalid value. "+ConsoleControls.Help(s,i))<NativeSpeedometerCode.ConsoleTextCapacity),"All command responses fit native mailbox");
         using var json=JsonDocument.Parse("2.7");Check(store.Apply("landing.size",json.RootElement),"UI size path accepted");Check(new SettingsStore(folder).Snapshot().Landing.Size==2.7,"UI size saved to disk");
-        Check(NativeSpeedometerCode.Commands.Length==9&&NativeSpeedometerCode.Commands.All(x=>x.StartsWith("labplus_")),"Only nine selected labplus_ commands");
+        Check(NativeHudCommands.Names.Count==9&&NativeHudCommands.Names.All(x=>x.StartsWith("labplus_")),"Only nine selected labplus_ commands");
         Check(new SettingsStore(folder).Snapshot().VerticalShowSign,"Default vertical speed includes its sign");
         Check(!new SettingsStore(folder).Snapshot().RemoveCheckpointDelay,"The delay removal defaults to off");
         using var delay=JsonDocument.Parse("true");
@@ -48,7 +48,7 @@ internal static class Program
         Check(store.Update(v=>{v.GamePath="";v.SpeedometersEnabled=true;v.VerticalShowSign=false;v.TintOpacity=42;v.Current.Size=2;return true;})&&new SettingsStore(folder).Snapshot() is {GamePath:"",SpeedometersEnabled:true,VerticalShowSign:false,TintOpacity:42,Current.Size:2},"User changes survive restart instead of being overwritten by defaults");
         Check(ConsoleControls.Apply(s,8,["1"])&&s.VerticalShowSign&&ConsoleControls.Help(s,8).Contains("is:\"1\""),"Console sign query reports its current state");
         Check(!ConsoleControls.Apply(s,8,["2"])&&!ConsoleControls.Apply(s,8,["1","vertical"])&&s.VerticalShowSign,"Invalid sign arguments preserve the selected mode");
-        Check(NativeSpeedometerCode.MailboxOffset+NativeSpeedometerCode.Commands.Length*NativeSpeedometerCode.MailboxStride<=NativeSpeedometerCode.NamesOffset&&NativeSpeedometerCode.NamesOffset+NativeSpeedometerCode.Commands.Length*256<=NativeHudState.Size&&NativeSpeedometerCode.CallbackStart+NativeSpeedometerCode.Commands.Length*NativeSpeedometerCode.CallbackStride<=8192,"Nine native mailboxes, names and callbacks fit without overlap");
+        Check(NativeSpeedometerCode.MailboxOffset+NativeHudCommands.Names.Count*NativeSpeedometerCode.MailboxStride<=NativeSpeedometerCode.NamesOffset&&NativeSpeedometerCode.NamesOffset+NativeHudCommands.Names.Count*256<=NativeHudState.Size&&NativeSpeedometerCode.CallbackStart+NativeHudCommands.Names.Count*NativeSpeedometerCode.CallbackStride<=8192,"Nine native mailboxes, names and callbacks fit without overlap");
         string lighting=GameLauncher.PrepareLighting(store);Directory.CreateDirectory(Output);File.WriteAllText(Path.Combine(Output,"lighting-path.txt"),lighting);Console.WriteLine("Lighting manifest prepared");
         GameLauncher.WriteLightingControl(store,false);Check(File.ReadAllText(Path.Combine(store.DirectoryPath,"lighting.ini")).Contains("Enabled=0")&&store.Snapshot().LightingFix,"Shutdown disables live lighting without changing saved preferences");
     }

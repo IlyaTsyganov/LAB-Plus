@@ -51,7 +51,9 @@ dependency on the desktop UI.
 ## Dependency direction
 
 The desktop presentation calls `Game`, `Configuration`, `Updates` and HUD runtime
-services. Those components do not call presentation classes or WinForms.
+services, and uses shared HUD models and diagnostics. It does not call HUD memory
+adapters or overlay hooks directly. Those services do not call presentation
+classes or WinForms.
 `Game` does not depend on HUD. The combined viewer/lighting policy therefore
 belongs to [CombinedLaunchConfiguration](Hud/Runtime/CombinedLaunchConfiguration.cs),
 which can use both HUD and `Game` operations; the form requests that operation.
@@ -60,7 +62,12 @@ Within HUD, runtime coordinates memory and overlay components. Overlay can use
 memory adapters, models and diagnostics. Memory can use models and diagnostics,
 but must not depend on overlay or runtime. Shared layout
 descriptions belong with compatibility/memory; shared state offsets belong to
-their ABI contract. Moving a type must preserve byte layout and serialized data.
+their ABI contract. [NativeHudCommands](Hud/Models/NativeHudCommands.cs) owns the
+ordered console command names used by presentation, runtime and native code
+generation; the index is a retained callback/mailbox ID. Moving a type must
+preserve byte layout and serialized data. The command catalog is not a sortable
+display list; changes need explicit compatibility checks and an independently
+specified golden order.
 
 Keep the graph acyclic. Introduce a shared contract only when independent
 consumers need it. A forwarding getter or a new interface for every existing
@@ -105,6 +112,9 @@ Normal close first flushes pending settings. A failed flush cancels close before
 the launch token or command listener is stopped. `FormClosed` stops timers and
 the HUD monitor; context disposal stops the command server, ends research and
 disposes the main model and pooled hosts. Direct disposal also attempts a flush.
+Closing the companion does not terminate the game. Feature leases stop applying
+its state; a later companion can reconnect to compatible retained hooks. Unknown
+or incompatible hooks must not be overwritten as if they were the current ABI.
 
 ## Persistence and process boundaries
 

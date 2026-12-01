@@ -22,6 +22,16 @@ namespace LabPlus.ArchitectureTests
             Require(dependencies.Any(d => d.Target == typeof(MessageBox) && d.Site.Contains("IL_", StringComparison.Ordinal)), "A fully qualified UI call was missed.");
             Require(ArchitectureRules.Validate(types, dependencies).Any(failure => failure.Contains("IlOnlySource.method ReachUi IL_", StringComparison.Ordinal)),
                 "An IL-only dependency did not report its method and instruction offset.");
+
+            Type[] presentation = [typeof(UI.ArchitectureFixtures.UiSource)];
+            var presentationDependencies = AssemblyDependencies.Read(presentation);
+            var failures = ArchitectureRules.Validate(presentation, presentationDependencies);
+            Require(failures.Any(failure => failure.Contains("Presentation -> Hud.Memory", StringComparison.Ordinal)) &&
+                failures.Any(failure => failure.Contains("Presentation -> Hud.Overlay", StringComparison.Ordinal)),
+                "Presentation bypassed a runtime service and reached low-level HUD components.");
+            Require(presentationDependencies.Any(dependency => dependency.Target == typeof(Hud.Models.ArchitectureFixtures.Catalog)) &&
+                !failures.Any(failure => failure.Contains("Presentation -> Hud.Models", StringComparison.Ordinal)),
+                "Presentation cannot use the shared HUD contract.");
         }
 
         internal static void ComponentCyclesAndUnknownOwners()
@@ -56,4 +66,26 @@ namespace LabPlus.Configuration.ArchitectureFixtures
 namespace LabPlus.Unmapped
 {
     internal sealed class ArchitectureFixture { }
+}
+
+namespace LabPlus.UI.ArchitectureFixtures
+{
+    internal static class UiSource
+    {
+        internal static void ReachHook() => global::LabPlus.Hud.Overlay.ArchitectureFixtures.Hook.Attach();
+        internal static void ReadMemory() => global::LabPlus.Hud.Memory.ArchitectureFixtures.Reader.Read();
+        internal static string CommandName() => global::LabPlus.Hud.Models.ArchitectureFixtures.Catalog.Name;
+    }
+}
+namespace LabPlus.Hud.Overlay.ArchitectureFixtures
+{
+    internal static class Hook { internal static void Attach() { } }
+}
+namespace LabPlus.Hud.Memory.ArchitectureFixtures
+{
+    internal static class Reader { internal static void Read() { } }
+}
+namespace LabPlus.Hud.Models.ArchitectureFixtures
+{
+    internal static class Catalog { internal static readonly string Name = "fixture-command"; }
 }

@@ -12,6 +12,7 @@ need a game installation to work on most UI, parsing and persistence changes.
 | Tool-window state | Its `UI/*Form.cs` and existing `Game/` service/parser |
 | Main preference or Viewer export | `Configuration/LabPlusSettings.cs`, UI save policy and Launcher fixtures |
 | HUD preference | `Hud/Models`, the HUD store/console controls, consuming feature and HUD fixtures |
+| Shared HUD command | `Hud/Models/NativeHudCommands.cs`, mailbox/code consumers and independent command-order compatibility checks |
 | Launch behavior | `Game/GameLauncher.cs`, `Hud/Runtime/CombinedLaunchConfiguration.cs`, launch fixtures |
 | Game compatibility | The owning executable/layout/profile adapter and feature-specific fixtures |
 | Native scene or rendering | `Native/CollisionViewer/src` and the corresponding native fixtures |

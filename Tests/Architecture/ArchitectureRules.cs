@@ -24,7 +24,7 @@ internal static class ArchitectureRules
         ["Hud.Overlay"] = ["Hud.Memory", "Hud.Models", "Hud.Diagnostics"],
         ["Hud.Runtime"] = ["Game", "Hud.Memory", "Hud.Overlay", "Hud.Models", "Hud.Diagnostics"],
         ["Updates"] = [],
-        ["Presentation"] = ["Configuration", "Game", "Hud.Models", "Hud.Diagnostics", "Hud.Memory", "Hud.Overlay", "Hud.Runtime", "Updates"]
+        ["Presentation"] = ["Configuration", "Game", "Hud.Models", "Hud.Diagnostics", "Hud.Runtime", "Updates"]
     };
 
     internal static string? Owner(Type type)
