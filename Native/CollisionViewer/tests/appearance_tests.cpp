@@ -28,7 +28,7 @@ int main(){
     }
     {
         GameCamera camera{};camera.matrix[0]=camera.matrix[5]=camera.matrix[10]=camera.matrix[15]=1;
-        meshes.clear();liveWalls.meshes.clear();spatialNodes.clear();spatialOrder.clear();
+        meshes.clear();liveWalls.meshes.clear();spatialIndex={};
         for(uint32_t kind=0;kind<3;++kind){
             auto geometry=std::make_shared<Geometry>();geometry->kind=kind;
             geometry->triangles={{-.2f,-.2f,.2f},{.2f,-.2f,.2f},{0,.2f,.2f}};geometry->lines={{-.2f,-.2f,.2f},{.2f,-.2f,.2f}};
@@ -36,7 +36,7 @@ int main(){
             const float bounds[]{-.2f,-.2f,.2f,.2f,.2f,.2f};memcpy(fixture.bounds,bounds,sizeof(bounds));
             if(kind<2)meshes.push_back(fixture);else liveWalls.meshes.push_back(fixture);
         }
-        spatialOrder={0,1};buildSpatialNode(0,2);showTriggers=showCollision=showWalls=true;collisionMode=1;
+        spatialIndex=buildMeshSpatialIndex(meshes);showTriggers=showCollision=showWalls=true;collisionMode=1;
         std::vector<Vertex> output;const auto fill=collectVertices(camera,output);
         check(fill==6&&output.size()==12,"zero-opacity world keeps contours while trigger and wall fills remain present");
         const size_t categoryAtVertex[]{1,1,1,2,2,2,0,0,1,1,2,2};

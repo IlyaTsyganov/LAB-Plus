@@ -1,0 +1,44 @@
+{
+  "revision": "b71947a",
+  "recordedUtc": "2026-12-01T15:16:07.80922+00:00",
+  "runtime": ".NET 10.0.2",
+  "os": "Microsoft Windows 10.0.19045",
+  "logicalProcessors": 16,
+  "scope": "Synthetic desktop workloads; no game, GPU, FPS or end-to-end UI measurement.",
+  "method": "Seven batches after warmup; median batch mean and min/max. Allocations cover the current thread only. No timing threshold is used as a correctness test.",
+  "sliderWritesPerThousandInputs": 1,
+  "measurements": [
+    {
+      "Scenario": "project-and-serialize-400-controls",
+      "IterationsPerBatch": 50,
+      "MedianMilliseconds": 1.1162239999999999,
+      "MinimumMilliseconds": 0.939538,
+      "MaximumMilliseconds": 1.7561600000000002,
+      "MedianAllocatedBytes": 645648
+    },
+    {
+      "Scenario": "cached-identity-16MiB",
+      "IterationsPerBatch": 1000,
+      "MedianMilliseconds": 0.017567,
+      "MinimumMilliseconds": 0.017172999999999997,
+      "MaximumMilliseconds": 0.020850999999999998,
+      "MedianAllocatedBytes": 96
+    },
+    {
+      "Scenario": "verified-identity-16MiB",
+      "IterationsPerBatch": 3,
+      "MedianMilliseconds": 17.9725,
+      "MinimumMilliseconds": 16.409433333333332,
+      "MaximumMilliseconds": 19.584933333333336,
+      "MedianAllocatedBytes": 928
+    },
+    {
+      "Scenario": "schedule-and-flush-1000-slider-inputs",
+      "IterationsPerBatch": 100,
+      "MedianMilliseconds": 0.013607000000000001,
+      "MinimumMilliseconds": 0.013298,
+      "MaximumMilliseconds": 0.018248,
+      "MedianAllocatedBytes": 0
+    }
+  ]
+}

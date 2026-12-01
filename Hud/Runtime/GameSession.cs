@@ -1,3 +1,5 @@
+using LabPlus.Hud.Diagnostics;
+using LabPlus.Hud.Models;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using LabPlus.Game;
@@ -17,7 +19,7 @@ internal sealed class GameSession:IDisposable
     internal GameSession(Process game,GameProfile? profile=null)
     {
         _game=game;var p=profile??GameProfile.Resolve(game.MainModule!.FileName);Version=p.Name;_reader=new(game,p);_hud=NativeSpeedometer.Attach(game);_sampler=new(game);
-        try{if(p.Metrics==0)throw new NotSupportedException("Missing metrics profile");_metrics=PerformanceMetrics.Attach(game,_hud.Layout,p.Metrics);}catch(Exception e){Log.Warning(e,"Performance metrics unavailable");}
+        try{if(p.Metrics==0)throw new NotSupportedException("Missing metrics profile");_metrics=PerformanceMetrics.Attach(game,_hud.Layout,p.Metrics,() => HardwareNames.Current);}catch(Exception e){Log.Warning(e,"Performance metrics unavailable");}
         if(_metrics is not null) {
             if(_hud.Layout.PlayerCheats is {} playerCheats) _playerCheats = new(game, playerCheats);
             else Log.Warning("Player cheat state unavailable", _hud.Layout.PlayerCheatsFailure ?? "Missing player cheat metadata");

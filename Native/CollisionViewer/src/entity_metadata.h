@@ -1,12 +1,7 @@
 #pragma once
 
-// Identity belongs to a map and a generation, never to a reusable pointer alone.
-struct EntityReference {
-    uintptr_t address=0, map=0, slot=0;
-    uint32_t id=0, generation=0;
-    std::string className;
-    explicit operator bool() const { return address!=0; }
-};
+#include "entity_identity.h"
+#include "native_profile.h"
 
 static std::string readEntityText(const WallMemory& memory,uintptr_t address,size_t limit=160) {
     std::string text;
@@ -30,7 +25,6 @@ static std::string readEntityClass(const WallMemory& memory,uintptr_t vtable,uin
     return memory.get(info,name)?readEntityText(memory,name,96):std::string{};
 }
 
-enum class EntityStatus { Unavailable, Removed, Disabled, Enabled };
 static EntityStatus volumeCollisionStatus(uint32_t type,uint32_t contents,bool disabled,uint32_t body,bool inWorld,bool trigger,bool shots=false) {
     if(type!=2&&type!=7) return EntityStatus::Unavailable;
     if(disabled||(contents&0x40000000)||!(contents&(trigger?0x4000u:(shots?0x80u:9u)))||body==~0u||!inWorld) return EntityStatus::Disabled;

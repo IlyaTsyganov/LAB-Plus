@@ -254,7 +254,7 @@ internal sealed partial class MainForm : LabPlusForm
         BeginInvoke(() =>
         {
             if (_labClosing || IsDisposed || SelectedGameProcess() != process) return;
-            int hudCommand=args.Length>0?Array.IndexOf(Hud.Overlay.NativeSpeedometerCode.Commands,args[0]):-1;
+            int hudCommand=args.Length>0?Hud.Models.NativeHudCommands.IndexOf(args[0]):-1;
             if (hudCommand>=0)
             {
                 _hudStore.Update(settings=>Hud.Runtime.ConsoleControls.Apply(settings,hudCommand,args[1..]));

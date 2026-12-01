@@ -1,4 +1,6 @@
 #pragma once
+#include "scene_model.h"
+#include "spatial_index.h"
 struct LevelIdentity {
     uintptr_t map=0,world=0;
     std::string name;
@@ -22,8 +24,7 @@ static LevelIdentity readLevelIdentity(const WallMemory& memory,uintptr_t base,c
 struct RuntimeScene {
     LevelIdentity level;
     std::vector<Mesh> meshes;
-    std::vector<SpatialNode> nodes;
-    std::vector<uint32_t> order;
+    labplus::SpatialIndex spatial;
     uint32_t unique=0,unsupported=0,nonBlocking=0;
     uint64_t triangles=0;
     double milliseconds=0;
@@ -146,8 +147,7 @@ struct RuntimeSceneBuilder {
             if(!walk(level.world,WallTransform{},*scene)||failed||cancelled()) return {};
             scene->unique+=static_cast<uint32_t>(cache.size()); cache.clear();
         }
-        scene->order.resize(scene->meshes.size()); std::iota(scene->order.begin(),scene->order.end(),0u);
-        if(!scene->meshes.empty()) buildSpatialNodeFor(scene->meshes,scene->nodes,scene->order,0,static_cast<uint32_t>(scene->meshes.size()));
+        scene->spatial = buildMeshSpatialIndex(scene->meshes);
         if(cancelled()) return {};
         scene->milliseconds=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
         return scene;

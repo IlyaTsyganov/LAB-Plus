@@ -110,34 +110,34 @@ int main() {
         float box[6]{-.2f,-.2f,.2f,.2f,.2f,.2f}; memcpy(m.bounds,box,24);
         if(kind<2) meshes.push_back(m); else liveWalls.meshes.push_back(m);
     }
-    spatialOrder={0,1}; buildSpatialNode(0,2);
+    spatialIndex=buildMeshSpatialIndex(meshes);
     // Radius uses the nearest point on the object bounds, so a mesh crossing
     // the radius is selected whole even when its center lies outside it.
     auto crossingGeometry=std::make_shared<Geometry>(); crossingGeometry->kind=1;
     crossingGeometry->triangles={{.51f,0,0},{.8f,0,0},{.7f,.1f,0}};
     Mesh crossing{}; crossing.kind=1; crossing.geometry=crossingGeometry;
     float crossingBounds[6]{.5f,-.1f,-.1f,.8f,.1f,.1f}; memcpy(crossing.bounds,crossingBounds,sizeof(crossingBounds));
-    auto savedMeshes=meshes; auto savedOrder=spatialOrder; auto savedNodes=spatialNodes;
-    meshes={crossing}; spatialOrder={0}; spatialNodes.clear(); buildSpatialNode(0,1);
+    auto savedMeshes=meshes; auto savedIndex=spatialIndex;
+    meshes={crossing}; spatialIndex=buildMeshSpatialIndex(meshes);
     const bool savedShowWalls=showWalls; const float savedRadius=radius; showWalls=false;
     GameCamera radiusCamera=camera; radiusCamera.matrix[0]=.5f;
     std::vector<Candidate> radiusVisible; radius=.55f; gatherVisible(radiusCamera,radiusVisible);
     expect(radiusVisible.size()==1,"whole mesh selected when bounds intersect radius");
     crossingBounds[0]=.8f; crossingBounds[3]=1.0f; memcpy(meshes[0].bounds,crossingBounds,sizeof(crossingBounds));
-    spatialNodes.clear(); buildSpatialNode(0,1); gatherVisible(radiusCamera,radiusVisible);
+    spatialIndex=buildMeshSpatialIndex(meshes); gatherVisible(radiusCamera,radiusVisible);
     expect(radiusVisible.size()==1,"radius cushion prevents whole mesh popping at the configured edge");
     crossingBounds[0]=.5f; crossingBounds[3]=.8f; memcpy(meshes[0].bounds,crossingBounds,sizeof(crossingBounds));
-    spatialNodes.clear(); buildSpatialNode(0,1);
+    spatialIndex=buildMeshSpatialIndex(meshes);
     collisionMode=1; std::vector<Vertex> radiusFill; uint32_t radiusFillVertices=collectVertices(radiusCamera,radiusFill);
     expect(radiusFillVertices==3&&radiusFill.size()==3,"full mesh fill emitted when its bounds intersect radius");
     crossingBounds[0]=1.1f; crossingBounds[3]=1.4f; memcpy(meshes[0].bounds,crossingBounds,sizeof(crossingBounds));
     expect(ViewFilter(camera).distanceSquared(meshes[0].bounds)>radius*radius,"outside mesh bounds distance exceeds radius");
-    spatialNodes.clear(); buildSpatialNode(0,1); gatherVisible(radiusCamera,radiusVisible);
+    spatialIndex=buildMeshSpatialIndex(meshes); gatherVisible(radiusCamera,radiusVisible);
     expect(radiusVisible.empty(),"mesh rejected when bounds are outside radius");
     expect(collectVertices(radiusCamera,radiusFill)==0&&radiusFill.empty(),"fill rejected with mesh outside radius and cushion");
-    meshes=std::move(savedMeshes); spatialOrder=std::move(savedOrder); spatialNodes=std::move(savedNodes); showWalls=savedShowWalls; radius=savedRadius;
+    meshes=std::move(savedMeshes); spatialIndex=std::move(savedIndex); showWalls=savedShowWalls; radius=savedRadius;
     {
-        auto previousMeshes=std::move(meshes); auto previousOrder=std::move(spatialOrder); auto previousNodes=std::move(spatialNodes);
+        auto previousMeshes=std::move(meshes); auto previousIndex=std::move(spatialIndex);
         auto previousLiveWalls=std::move(liveWalls.meshes); const bool previousCollision=showCollision; const bool previousWalls=showWalls;
         const float previousRadius=radius; const uint32_t previousMode=collisionMode;
         auto bulkGeometry=std::make_shared<Geometry>(); bulkGeometry->kind=1;
@@ -145,14 +145,14 @@ int main() {
         bulkGeometry->lines={{-.2f,-.2f,.2f},{.2f,-.2f,.2f}};
         const float bulkBounds[6]{-.2f,-.2f,.2f,.2f,.2f,.2f};
         constexpr uint32_t bulkCount=60000;
-        meshes.resize(bulkCount); spatialOrder.resize(bulkCount); std::iota(spatialOrder.begin(),spatialOrder.end(),0u);
+        meshes.resize(bulkCount);
         for(auto& mesh:meshes) { mesh.kind=1; mesh.geometry=bulkGeometry; memcpy(mesh.bounds,bulkBounds,sizeof(bulkBounds)); }
-        spatialNodes.clear(); buildSpatialNode(0,bulkCount); liveWalls.meshes.clear(); showCollision=true; showWalls=false; radius=40; collisionMode=1;
+        spatialIndex=buildMeshSpatialIndex(meshes); liveWalls.meshes.clear(); showCollision=true; showWalls=false; radius=40; collisionMode=1;
         std::vector<Vertex> bulkOutput;
         uint32_t bulkFillVertices=collectVertices(camera,bulkOutput);
         expect(bulkFillVertices==bulkCount*3&&bulkOutput.size()==bulkCount*5,
                "visible geometry is not dropped at the former per-frame vertex budget");
-        meshes=std::move(previousMeshes); spatialOrder=std::move(previousOrder); spatialNodes=std::move(previousNodes);
+        meshes=std::move(previousMeshes); spatialIndex=std::move(previousIndex);
         liveWalls.meshes=std::move(previousLiveWalls); showCollision=previousCollision; showWalls=previousWalls; radius=previousRadius; collisionMode=previousMode;
     }
     std::vector<Vertex> vertices;
@@ -169,13 +169,13 @@ int main() {
     }
     {
         auto filterSavedMeshes=std::move(meshes),filterSavedLive=std::move(liveWalls.meshes);
-        auto filterSavedNodes=std::move(spatialNodes); auto filterSavedOrder=std::move(spatialOrder);
+        auto filterSavedIndex=std::move(spatialIndex);
         Mesh generic=filterSavedMeshes[0],commit=generic,teleporter=generic;
         generic.entity.address=1; generic.entity.className="idTrigger";
         commit.entity.address=2; commit.entity.className="idEncounterTrigger_Commit";
         teleporter.entity.address=3; teleporter.entity.className="idTrigger_Teleporter";
         liveWalls.meshes={generic,commit,teleporter,filterSavedLive[0]};
-        meshes={filterSavedMeshes[1]}; spatialOrder={0}; buildSpatialNode(0,1);
+        meshes={filterSavedMeshes[1]}; spatialIndex=buildMeshSpatialIndex(meshes);
         hiddenTriggerClasses={"idTrigger","idEncounterTrigger_Commit"};
         std::vector<Candidate> filterVisible; gatherVisible(camera,filterVisible);
         expect(filterVisible.size()==3,"class filter leaves world collision, walls and other trigger classes visible");
@@ -219,7 +219,7 @@ int main() {
         hiddenTriggerClasses={"idTrigger"}; expect(!triggerClassShown(liveWalls.meshes[0]),"class mask still overrides unavailable names");
         hiddenTriggerClasses.clear(); hiddenTriggerPaths.clear(); showDisabledVolumes=showVolumeHistory=false;
         meshes=std::move(filterSavedMeshes); liveWalls.meshes=std::move(filterSavedLive);
-        spatialNodes=std::move(filterSavedNodes); spatialOrder=std::move(filterSavedOrder);
+        spatialIndex=std::move(filterSavedIndex);
         auto discoveryFile=std::filesystem::path(settingsDirectory)/L"trigger-classes.txt";
         TriggerClassDiscovery discovery(discoveryFile);
         discovery.publish({"idTrigger_Teleporter","idTrigger_NewClass","not_a_class"},1000);
@@ -231,7 +231,7 @@ int main() {
     }
     {
         auto savedWorld=std::move(meshes); auto savedLive=std::move(liveWalls.meshes);
-        auto historySavedNodes=std::move(spatialNodes); auto historySavedOrder=std::move(spatialOrder);
+        auto historySavedIndex=std::move(spatialIndex);
         Mesh inactive=savedLive[0]; inactive.volumeState=EntityStatus::Disabled;
         liveWalls.meshes={inactive}; showDisabledVolumes=true;
         expect(collectVertices(camera,vertices)==0&&vertices.size()==2,"disabled geometry is outline-only even in filled mode");
@@ -245,7 +245,7 @@ int main() {
         expect(volumeStyle(changed,false,1100).line[3]==1.f,"activation pulse keeps the configured color and strengthens the outline");
         expect(volumeStyle(changed,false,3100).line[3]==.9f,"activation outline pulse expires");
         showVolumeHistory=false; meshes=std::move(savedWorld); liveWalls.meshes=std::move(savedLive);
-        spatialNodes=std::move(historySavedNodes); spatialOrder=std::move(historySavedOrder);
+        spatialIndex=std::move(historySavedIndex);
     }
     // Exercise the same readers and filters with all audited retail layouts.
     for(const GameProfile* selected:kGameProfiles) {

@@ -1,4 +1,4 @@
-using LabPlus.Hud.Runtime;
+using LabPlus.Hud.Diagnostics;
 
 namespace LabPlus.Hud.Memory;
 

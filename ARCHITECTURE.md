@@ -1,0 +1,189 @@
+# Architecture
+
+LAB Plus uses a modular architecture within the existing C#, C++ and JavaScript
+projects. A component owns a feature or a resource; folders alone do not provide
+that ownership. Read [BUILD.md](BUILD.md) to run the application and checks, and
+[CONTRIBUTING.md](CONTRIBUTING.md) before changing a component.
+
+This document describes the refactoring branch. Its status and acceptance work
+are recorded in [the refactoring plan](docs/refactoring-plan.md). A proposed
+boundary is not evidence that every legacy implementation already follows it.
+
+## The same responsibilities across languages
+
+| Responsibility | Rule | Examples |
+| --- | --- | --- |
+| Presentation | Turn input into an operation and display the result. | WebView assets, screen state and forms |
+| Feature or session owner | Coordinate the operation and own its mutable state and lifetime. | Game launch, HUD session, checkpoint workflow |
+| External adapter | Validate data at the process, file, executable, ABI or browser boundary. | Memory readers, compatibility profiles, settings stores, command pipe |
+| Computation | Receive explicit inputs and return a result without reaching into another component's mutable state. | Spatial-index construction, parsing and comparison |
+
+A UI event must not decide whether an executable or memory layout is safe. A
+memory primitive must not know how a screen or overlay is rendered. A renderer
+consumes prepared data; it does not become the owner of persistence or process
+discovery. These rules apply to new work and to each extracted legacy component.
+
+## Component map
+
+| Location | Responsibility and entry points |
+| --- | --- |
+| [Program.cs](Program.cs), [UI/WorkspaceWindow.cs](UI/WorkspaceWindow.cs) | Desktop startup, the application context, native WebView hosts and shutdown. |
+| [UI/State](UI/State), `UI/*Form.cs` | Screen models, user actions and presentation state. `LabPlusForm` is a model, not a WinForms control. |
+| [WorkspacePresenter](UI/WorkspacePresenter.cs), [ScreenStateAdapter](UI/ScreenStateAdapter.cs) | Browser transport and projection of the current screen tree. |
+| [Assets/ui](Assets/ui) | HTML/CSS/JavaScript rendering and typed action messages. No game memory or preference-file access. |
+| [Configuration](Configuration) | Main preferences, normalization and JSON/Viewer INI persistence. |
+| [Game](Game) | Verified launch, Steam and firewall checks, Vulkan runtime preparation, command transport, observations and checkpoint services. |
+| [Hud/Models](Hud/Models) | Shared preference data and native HUD state contracts, independent of hooks and session orchestration. |
+| [Hud/Diagnostics](Hud/Diagnostics) | HUD logging, usable without a renderer or a running session. |
+| [Hud/Memory](Hud/Memory) | Process memory, executable/layout resolution and sampling. |
+| [Hud/Overlay](Hud/Overlay) | Native HUD hooks, generated machine code and overlay/metrics updates. |
+| [Hud/Runtime](Hud/Runtime) | HUD settings persistence, process/session ownership and combined launch configuration. |
+| [Updates](Updates) | Version checks, download, package validation, installation and rollback. |
+| [Native/CollisionViewer/src](Native/CollisionViewer/src) | Code inside the game: Vulkan layer, scene preparation, geometry and native tools. |
+| [Native/Lighting](Native/Lighting) | Separate controllable Vulkan lighting correction. |
+| [Tests](Tests), [Tools](Tools) | Fixtures, browser scenarios, audits and measurements; not application services. |
+
+The managed application is still one [labplus.csproj](labplus.csproj). Component
+dependencies are conventions protected by architecture fixtures rather than
+separate production assemblies. System.Drawing data used by the HUD is not a
+dependency on the desktop UI.
+
+## Dependency direction
+
+The desktop presentation calls `Game`, `Configuration`, `Updates` and HUD runtime
+services, and uses shared HUD models and diagnostics. It does not call HUD memory
+adapters or overlay hooks directly. Those services do not call presentation
+classes or WinForms.
+`Game` does not depend on HUD. The combined viewer/lighting policy therefore
+belongs to [CombinedLaunchConfiguration](Hud/Runtime/CombinedLaunchConfiguration.cs),
+which can use both HUD and `Game` operations; the form requests that operation.
+
+Within HUD, runtime coordinates memory and overlay components. Overlay can use
+memory adapters, models and diagnostics. Memory can use models and diagnostics,
+but must not depend on overlay or runtime. Shared layout
+descriptions belong with compatibility/memory; shared state offsets belong to
+their ABI contract. [NativeHudCommands](Hud/Models/NativeHudCommands.cs) owns the
+ordered console command names used by presentation, runtime and native code
+generation; the index is a retained callback/mailbox ID. Moving a type must
+preserve byte layout and serialized data. The command catalog is not a sortable
+display list; changes need explicit compatibility checks and an independently
+specified golden order.
+
+Keep the graph acyclic. Introduce a shared contract only when independent
+consumers need it. A forwarding getter or a new interface for every existing
+method does not establish an ownership boundary.
+
+## Desktop and browser flow
+
+`Program.Main` initializes the desktop and single-instance handling.
+`WorkspaceApplicationContext` offers startup updates before constructing the main
+window, command server and game monitor. The context owns their final disposal.
+
+Browser events reach `WorkspacePresenter`, which queues handling on the UI
+thread. Main-window actions go to `MainForm.DispatchWorkspace`; projected screen
+controls go to `ScreenStateAdapter`. Services perform the operation and the
+presenter publishes a serialized state snapshot. JavaScript renders the snapshot.
+
+The screen adapter keeps IDs for attached nodes, including hidden controls,
+inactive tabs and collapsed tree branches. Detached/disposed nodes and their
+caches are released. Stale input cannot restore a removed node.
+
+The presenter currently knows concrete screen titles and the main-screen
+projection. It is the presentation composition point, not a generic application
+service. Snapshot construction and JSON serialization still happen before the
+unchanged-state check; measure that path before introducing a dirty-state system.
+
+## Thread and resource ownership
+
+| Owner | Work and lifetime |
+| --- | --- |
+| `MainForm` | UI-thread screen state; 1500 ms process-status timer; 50 ms deferred-save check timer; launch cancellation. |
+| `WorkspacePresenter` | UI-thread browser publication, normally every 250 ms, and adapter disposal. |
+| `GameMonitor` / `GameSession` | Background polling, normally 50 ms; verified process selection and HUD feature lifetime. UI notifications are marshalled back to the UI thread. |
+| `LabCommandServer` | Current-user named-pipe listener, cancellation and companion-presence event. |
+| Native `RuntimeSceneManager` | Worker, scene generations, immutable published snapshots and retired-data cleanup. |
+| Vulkan device/instance owners | GPU resources, worker shutdown and layer cleanup at the corresponding destruction boundary. |
+
+The creator of a timer, worker, subscription, process handle or hook owns stopping
+and disposing it. Late callbacks must return safely after shutdown. Do not block
+the UI thread waiting for a pipe connection or move mutable UI state into a worker.
+
+Normal close first flushes pending settings. A failed flush cancels close before
+the launch token or command listener is stopped. `FormClosed` stops timers and
+the HUD monitor; context disposal stops the command server, ends research and
+disposes the main model and pooled hosts. Direct disposal also attempts a flush.
+Closing the companion does not terminate the game. Feature leases stop applying
+its state; a later companion can reconnect to compatible retained hooks. Unknown
+or incompatible hooks must not be overwritten as if they were the current ABI.
+
+## Persistence and process boundaries
+
+Main preferences are owned by [Configuration/SettingsStore](Configuration/LabPlusSettings.cs).
+They normally live below `%LOCALAPPDATA%/labplus`; `LABPLUS_DATA_DIRECTORY` or an
+explicit store directory can select isolated data. MainForm constructs the HUD
+store below that root's `hud` directory. The HUD store also supports an explicit
+directory or `LABPLUS_HUD_DATA_DIRECTORY` when used independently.
+
+`viewer.ini` is a game-facing export, not a second UI model. Viewer distance and
+red-screen opacity sliders preview immediately and defer persistence until
+300 ms without further movement. The live HUD reads its preview from memory;
+Viewer distance reaches the game through the saved INI. Precise input, switches,
+colors and console commands save immediately. Delayed writes read the latest
+model, so a newer console update cannot be overwritten by an older snapshot.
+
+Flush pending edits before launch and normal close. Failed writes remain
+available for retry without repeated timer warnings. Forced disposal attempts
+the flush and logs a failure. Temporary-file replacement protects each output
+file separately; JSON and INI together are not a single filesystem transaction.
+
+The native Viewer reads `viewer.ini` with a 250 ms polling limit. Native console
+commands use the current-user `labplus.commands` pipe with a bounded UTF-8 payload
+and process identity. Research, movement, level-state and checkpoint operations
+use their existing bounded file protocols and identity/token checks. They are
+distinct protocols; a common transport must not erase feature-specific validation.
+
+## Native scene and rendering boundary
+
+[vulkan_layer.cpp](Native/CollisionViewer/src/vulkan_layer.cpp) is the native
+composition point and Vulkan adapter. Scene preparation already runs through
+[runtime_scene.h](Native/CollisionViewer/src/runtime_scene.h); the renderer consumes
+completed snapshots. Spatial indexing/BVH and geometry caching already exist.
+
+[scene_model.h](Native/CollisionViewer/src/scene_model.h) and
+[entity_identity.h](Native/CollisionViewer/src/entity_identity.h) own shared scene
+and identity values without Windows, Vulkan or memory-reading dependencies.
+Readers and renderers use those same types; fixtures do not maintain copied DTOs.
+
+[spatial_index.h](Native/CollisionViewer/src/spatial_index.h) owns the index result
+and construction algorithm. It receives bounds explicitly and does not depend on
+Vulkan, game memory, IPC or `Mesh`. Scene owners adapt their data once, then retain
+the resulting index. Renderer and projectile operations consume that owned result.
+
+Other native implementation headers still share one translation unit and some
+include-order contracts. This is a real limitation, not an independent-library
+architecture. Extract cohesive types and operations with standalone fixtures;
+do not split the file at arbitrary line counts or introduce a second copy of state.
+
+## Compatibility and behavior preservation
+
+Game identity is checked before feature-specific offsets, instruction layouts or
+ABI assumptions are used. General build recognition does not mean every hook is
+available. An unknown layout leaves that feature unavailable.
+
+Compatibility knowledge currently has multiple owners: managed executable
+identities, `Assets/game-profiles.json`, native profiles and specialized hook/ABI
+layouts. A patch change must check all affected consumers and their validation
+evidence. Do not replace these checks with a guessed common offset table.
+
+Preserve child-process-only launch configuration, target verification, firewall
+checks, Steam ordering, saved formats and existing protocol identity checks during
+refactors. Keep vendored Vulkan headers, generated font/shader data and historical
+research evidence separate from application code cleanup.
+
+## Acceptance evidence
+
+Architecture fixtures protect managed dependency direction; behavioral fixtures
+protect settings, lifetime, profiles and protocols. Standalone native fixtures
+protect extracted computations; browser previews cover real event transport and
+layout. [Performance measurements](docs/performance.md) record their workload and
+limits. None of these substitutes for real-game and per-patch acceptance.

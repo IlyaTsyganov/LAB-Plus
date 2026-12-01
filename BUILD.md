@@ -1,0 +1,130 @@
+# Building and checking LAB Plus
+
+Run the commands below in PowerShell from the repository root. Start with the
+smallest check that covers your change; run the full checks before review.
+
+## Requirements
+
+- Windows x64 and the .NET 10 SDK (x64). The Desktop Runtime alone cannot build.
+- Microsoft Edge WebView2 Runtime for the application and browser previews.
+- For native builds: Visual Studio or Build Tools with **Desktop development
+  with C++** and a Windows SDK. The MSVC script locates the installed tools.
+- NuGet access for the first managed restore. The WebView2 package is declared
+  in [labplus.csproj](labplus.csproj).
+
+Vulkan headers are checked in under `third_party/Vulkan-Headers`; a separate
+Vulkan SDK is not needed to compile. Real Vulkan loader/GPU checks require a
+working Vulkan runtime and graphics driver. Browser assets are copied directly
+from `Assets/ui`; there is no npm build step.
+
+## First run without a game
+
+```powershell
+dotnet restore labplus.csproj
+dotnet run --project labplus.csproj --configuration Release -- --preview
+```
+
+`--preview` creates a fresh `labplus-preview-*` directory in the Windows temporary
+folder. It skips startup updates, the normal command server and game attachment;
+the launch button does not start the game. This is the quickest way to work on
+the interface without a DOOM Eternal installation or native DLL build. Preview
+does not validate game behavior. Close its window to return to the shell.
+
+## Choose a check
+
+| Change | Relevant checks |
+| --- | --- |
+| Updates and package installation | `Tests/Updates/Updates.Tests.csproj` |
+| Launch policy, settings formats, archives and managed game protocols | `Tests/Launcher/LauncherTests.csproj` |
+| Managed component boundaries and dependency cycles | `Tests/Architecture/Architecture.Tests.csproj` |
+| UI state ownership and deferred settings | `Tests/ScreenState/ScreenState.Tests.csproj` |
+| HUD memory layouts, native bytecode and runtime features | `Tests/Hud/Hud.Tests.csproj` |
+| Collision Viewer behavior and native helpers | Native fixtures in `Native/CollisionViewer/tests` |
+| Window layout, browser events and DPI behavior | InspectorPreview and VisualPreview below |
+
+For example, the screen-state checks run without opening a browser or a game:
+
+```powershell
+dotnet run --project Tests/ScreenState/ScreenState.Tests.csproj --configuration Release
+```
+
+The managed fixture projects use synthetic or isolated test data. Their success
+does not establish real-game compatibility for every supported patch.
+
+## Reproduce the pull request checks
+
+The source of truth for CI is
+[.github/workflows/pr-checks.yml](.github/workflows/pr-checks.yml). This sequence
+builds both native DLLs, checks native suite coverage, runs the managed fixtures
+and validates the runtime package. It does not start DOOM Eternal.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$env:LAB_LAYOUT_TEST_PATHS = ''
+
+cmd /d /c .\Native\CollisionViewer\build-viewer.cmd
+if ($LASTEXITCODE -ne 0) { throw 'Native build failed.' }
+.\Native\Lighting\build.ps1
+.\Native\CollisionViewer\tests\run-fixtures.ps1
+
+foreach ($project in @(
+    'Tests/Updates/Updates.Tests.csproj'
+    'Tests/Launcher/LauncherTests.csproj'
+    'Tests/Architecture/Architecture.Tests.csproj'
+    'Tests/ScreenState/ScreenState.Tests.csproj'
+    'Tests/Hud/Hud.Tests.csproj'
+)) {
+    dotnet run --project $project --configuration Release
+    if ($LASTEXITCODE -ne 0) { throw "Fixtures failed: $project" }
+}
+
+dotnet publish labplus.csproj --configuration Release --self-contained false `
+    -p:PlatformTarget=x64 -p:PublishSingleFile=false -p:DebugType=None -p:DebugSymbols=false `
+    --output build/pr-checks
+if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
+.\package-local.ps1 -Source build/pr-checks
+```
+
+Keep `LAB_LAYOUT_TEST_PATHS` empty for the portable fixture run. The native runner
+checks every `*_tests.cpp` against the MSVC build list, then runs `*Tests.exe`;
+manual probes are compiled but excluded from that automated set. It rejects
+missing and stale suite binaries. Rebuild before rerunning it after source or
+suite changes. New native suites must be added to both `build-viewer.cmd` and
+`build-viewer.ps1`.
+
+## Check the actual interface
+
+These previews need WebView2 and an interactive Windows desktop. Build the native
+libraries first: VisualPreview also exercises the real Vulkan loader. Both use
+isolated preferences and fixtures rather than starting the game.
+
+```powershell
+New-Item -ItemType Directory -Path build/screenshots -Force | Out-Null
+dotnet run --project Tests/InspectorPreview/InspectorPreview.csproj --configuration Release -- build/screenshots/application.png
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/visual-qa
+```
+
+Inspect the generated screenshots as well as the exit status. These checks cover
+browser events, windows and DPI scaling; they are outside the PR workflow.
+Live game, per-patch behavior, GPU rendering and performance acceptance still
+need their own measurements and observations.
+
+## Full local build and output
+
+```powershell
+.\build-local.ps1
+```
+
+This builds the native code, runs managed/native checks and both interface
+previews, publishes to `build/raw-publish`, then packages into `publish`.
+`-SkipTests` produces a package without that validation. `-NativeCompiler` (or
+`LABPLUS_CXX`) selects the optional LLVM-MinGW compiler path; the explicit CI
+sequence above uses MSVC.
+
+Run `publish/LABPlus.exe` only with the whole `publish` directory present. The
+package script copies the required assets, licenses, loader and DLLs, preserves
+existing `publish/logs`, and rejects unexpected runtime files. Build outputs live
+in ignored directories; do not commit them.
+
+Local build and packaging commands do not create a tag or publish a GitHub
+release. Release publication is a separate maintainer workflow.

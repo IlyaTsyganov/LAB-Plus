@@ -1,3 +1,4 @@
+using LabPlus.Hud.Models;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -47,12 +48,12 @@ internal static class ProtectedCvarTests
             new("g_cheat_changed", "2", "1", 514), new("g_cheat_reset", "1.000", "1", 516)];
         check(CheatCvarSession.DisplayChanges(preferences, current).Select(c=>c.Name).SequenceEqual(new[]{"g_cheat_changed"}),
             "DESRU session filter excludes initial volume/difficulty preferences even when changed again, retaining only new nondefault cvars");
-        check(NativeSpeedometerCode.CvarSessionPointerOffset >= NativeSpeedometerCode.NamesOffset + NativeSpeedometerCode.Commands.Length * 256 &&
-            NativeSpeedometerCode.CvarSessionPointerOffset + 8 <= NativeSpeedometerCode.StateSize,
+        check(NativeHudState.CvarSessionPointerOffset >= NativeSpeedometerCode.NamesOffset + NativeHudCommands.Names.Count * 256 &&
+            NativeHudState.CvarSessionPointerOffset + 8 <= NativeHudState.Size,
             "Persistent cvar session pointer does not overlap HUD readings, console mailboxes or command names");
 
         using var game = Process.GetCurrentProcess(); IntPtr memory = game.AllocateMemory(65536);
-        IntPtr sessionState = game.AllocateMemory(NativeSpeedometerCode.StateSize);
+        IntPtr sessionState = game.AllocateMemory(NativeHudState.Size);
         try {
             IntPtr system=memory+128,list=memory+256,array=memory+512;
             void Pointer(IntPtr at,IntPtr value)=>Marshal.WriteIntPtr(at,value);
@@ -104,7 +105,7 @@ internal static class ProtectedCvarTests
             var watch=Stopwatch.StartNew();for(int i=0;i<100;i++) monitor.Read();watch.Stop();
             Console.WriteLine($"Cvar fixture: cached 10-entry registry averages {watch.Elapsed.TotalMilliseconds/100:F3} ms/read.");
         } finally {
-            IntPtr storage = game.ReadPointer(sessionState + NativeSpeedometerCode.CvarSessionPointerOffset);
+            IntPtr storage = game.ReadPointer(sessionState + NativeHudState.CvarSessionPointerOffset);
             if(storage != IntPtr.Zero) game.FreeMemory(storage);
             game.FreeMemory(sessionState); game.FreeMemory(memory);
         }

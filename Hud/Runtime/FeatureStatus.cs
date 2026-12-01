@@ -1,3 +1,4 @@
+using LabPlus.Hud.Models;
 namespace LabPlus.Hud.Runtime;
 
 // Availability is separate from the in-game letters, which mirror preferences.

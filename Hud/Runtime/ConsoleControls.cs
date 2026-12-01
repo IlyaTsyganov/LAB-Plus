@@ -1,5 +1,5 @@
+using LabPlus.Hud.Models;
 using System.Globalization;
-using LabPlus.Hud.Overlay;
 namespace LabPlus.Hud.Runtime;
 internal static class ConsoleControls
 {
@@ -20,10 +20,10 @@ internal static class ConsoleControls
     }
     internal static string Help(LabSettings s,int command)
     {
-        if(command<0||command>=NativeSpeedometerCode.Commands.Length)return "Unknown LAB command.\n";
+        if(command<0||command>=NativeHudCommands.Names.Count)return "Unknown LAB command.\n";
         string F(double v)=>v.ToString("0.###",CultureInfo.InvariantCulture);
         string Values(LabSettings value)=>command switch{0=>$"overall={(value.SpeedometersEnabled?1:0)} current={(value.Current.Enabled?1:0)} landing={(value.Landing.Enabled?1:0)} vertical={(value.Vertical.Enabled?1:0)}",1=>string.Join(" ",Targets.Select(k=>$"{k}={value.Meter(k).X}")),2=>string.Join(" ",Targets.Select(k=>$"{k}={value.Meter(k).Y}")),3=>string.Join(" ",Targets.Select(k=>$"{k}={F(value.Meter(k).Size)}")),4=>F(value.TintOpacity),5=>value.Landing.Enabled?"1":"0",6=>string.Join(" ",Targets.Select(k=>$"{k}={value.Meter(k).Color}")),7=>value.Vertical.Enabled?"1":"0",8=>value.VerticalShowSign?"1":"0",_=>""};
         string help=command switch{0=>"<0|1> [current|landing|vertical]: visibility; main switch preserves secondary choices.",1 or 2=>"<pixels> [current|landing|vertical]: physical-pixel position; omitted target changes all.",3=>"<0.1..10> [current|landing|vertical]: independent text size; omitted target changes all.",4=>"<0..100>: opacity of both low-health red layers; 100 is original.",5=>"<0|1>: landing horizontal speed, including brief impact peak.",6=>"<R G B> [current|landing|vertical]: RGB 0..255; omitted target changes all.",7=>"<0|1>: show/hide vertical speed.",8=>"<0|1>: vertical direction sign; 1=+up/-down, 0=magnitude.",_=>""};
-        return $"\"{NativeSpeedometerCode.Commands[command]}\" is:\"{Values(s)}\"^7 default:\"{Values(new LabSettings())}\"\n^7{help}\n";
+        return $"\"{NativeHudCommands.Names[command]}\" is:\"{Values(s)}\"^7 default:\"{Values(new LabSettings())}\"\n^7{help}\n";
     }
 }

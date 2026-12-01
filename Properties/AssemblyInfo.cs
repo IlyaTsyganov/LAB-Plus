@@ -4,3 +4,5 @@
 
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("LabPlus.Hud.Tests")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("LabPlus.ScreenState.Tests")]
+
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("LabPlus.Benchmarks")]
