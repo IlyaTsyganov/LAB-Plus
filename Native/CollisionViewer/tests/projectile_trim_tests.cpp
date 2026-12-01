@@ -15,8 +15,7 @@ static Mesh instance(std::shared_ptr<const Geometry> geometry,unsigned kind) {
     return m;
 }
 static void index(RuntimeScene& scene) {
-    scene.nodes.clear(); scene.order.resize(scene.meshes.size()); std::iota(scene.order.begin(),scene.order.end(),0u);
-    buildSpatialNodeFor(scene.meshes,scene.nodes,scene.order,0,uint32_t(scene.meshes.size()));
+    scene.spatial=buildMeshSpatialIndex(scene.meshes);
 }
 static double area(const Geometry& g) {
     using namespace projectile_trim; double total=0;

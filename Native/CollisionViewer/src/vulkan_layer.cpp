@@ -34,8 +34,10 @@ extern "C" {
 #include "eternal_ui2_font.h"
 #include "depth_state.h"
 #include "lighting_fix.h"
+#include "scene_model.h"
 #include "entity_metadata.h"
 #include "labplus_paths.h"
+#include "spatial_index.h"
 
 #define EXPORT extern "C" __declspec(dllexport)
 static constexpr char kLayerName[]="VK_LAYER_LABPLUS_collision";
@@ -55,50 +57,14 @@ static void note(const char* message) {
 static void require(VkResult result,const char* operation) { if(result!=VK_SUCCESS) { note(operation); throw std::runtime_error(operation); } }
 template<class T> static void* key(T object) { return *reinterpret_cast<void**>(object); }
 
-struct Vec3 { float x,y,z; };
-struct Vertex { Vec3 position; float color[4]; float texcoord[2]{-1,-1}; };
-struct Geometry { uint32_t kind; std::vector<Vec3> lines,triangles; bool convexSolid=false,sharedProjectile=false; uint8_t sourceType=255; std::vector<std::array<float,4>> solidPlanes; };
-struct Mesh {
-    uint32_t kind; float bounds[6]; std::shared_ptr<const Geometry> geometry;
-    EntityReference entity;
-    EntityStatus volumeState=EntityStatus::Enabled;
-    bool historical=false;
-    ULONGLONG geometryAt=0,changedAt=0;
-    float matrix[12]{1,0,0,0,0,1,0,0,0,0,1,0};
-    std::string triggerPath;
-    std::string triggerDefinitionPath;
-    bool triggerNameKnown=false;
-    Vec3 world(Vec3 p) const {
-        return {matrix[0]*p.x+matrix[1]*p.y+matrix[2]*p.z+matrix[3],
-                matrix[4]*p.x+matrix[5]*p.y+matrix[6]*p.z+matrix[7],
-                matrix[8]*p.x+matrix[9]*p.y+matrix[10]*p.z+matrix[11]};
-    }
-};
 static std::vector<Mesh> meshes;
-struct SpatialNode { float bounds[6]; uint32_t begin{},count{},left=~0u,right=~0u; };
-static std::vector<SpatialNode> spatialNodes;
-static std::vector<uint32_t> spatialOrder;
-static uint32_t buildSpatialNodeFor(const std::vector<Mesh>& source,std::vector<SpatialNode>& nodes,std::vector<uint32_t>& order,uint32_t begin,uint32_t end) {
-    SpatialNode node{}; node.begin=begin; node.count=end-begin;
-    for(int axis=0;axis<3;++axis) { node.bounds[axis]=FLT_MAX; node.bounds[axis+3]=-FLT_MAX; }
-    for(uint32_t i=begin;i<end;++i) for(int axis=0;axis<3;++axis) {
-        const float* box=source[order[i]].bounds;
-        node.bounds[axis]=std::min(node.bounds[axis],box[axis]); node.bounds[axis+3]=std::max(node.bounds[axis+3],box[axis+3]);
-    }
-    uint32_t index=static_cast<uint32_t>(nodes.size()); nodes.push_back(node);
-    if(node.count>12) {
-        int axis=0; for(int k=1;k<3;++k) if(node.bounds[k+3]-node.bounds[k]>node.bounds[axis+3]-node.bounds[axis]) axis=k;
-        uint32_t middle=begin+node.count/2;
-        std::nth_element(order.begin()+begin,order.begin()+middle,order.begin()+end,[axis,&source](uint32_t a,uint32_t b) {
-            const float* x=source[a].bounds; const float* y=source[b].bounds;
-            return x[axis]+x[axis+3]<y[axis]+y[axis+3];
-        });
-        uint32_t left=buildSpatialNodeFor(source,nodes,order,begin,middle),right=buildSpatialNodeFor(source,nodes,order,middle,end);
-        nodes[index].left=left; nodes[index].right=right;
-    }
-    return index;
+using labplus::SpatialIndex;
+using labplus::SpatialNode;
+static SpatialIndex spatialIndex;
+static SpatialIndex buildMeshSpatialIndex(const std::vector<Mesh>& source) {
+    return labplus::buildSpatialIndex(static_cast<uint32_t>(source.size()),
+        [&source](uint32_t index) { return source[index].bounds; });
 }
-static uint32_t buildSpatialNode(uint32_t begin,uint32_t end) { return buildSpatialNodeFor(meshes,spatialNodes,spatialOrder,begin,end); }
 #include "volume_appearance.h"
 #include "debug_hud_stack.h"
 static bool debugHudEngineVisible(const MeathookHudApi* api);
@@ -165,10 +131,9 @@ static void loadScene() {
                 meshes.push_back(std::move(mesh));
             }
         }
-        spatialNodes.clear(); spatialOrder.resize(meshes.size()); std::iota(spatialOrder.begin(),spatialOrder.end(),0u);
-        if(!meshes.empty()) { spatialNodes.reserve(meshes.size()/4); buildSpatialNode(0,static_cast<uint32_t>(meshes.size())); }
+        spatialIndex = buildMeshSpatialIndex(meshes);
         char message[160]; sprintf_s(message,"Scene loaded: %s, %zu instances, %zu shared geometries.",sceneMap,meshes.size(),instanced?geometries.size():meshes.size()); note(message);
-    } catch(const std::exception& error) { meshes.clear(); spatialNodes.clear(); spatialOrder.clear(); note(error.what()); }
+    } catch(const std::exception& error) { meshes.clear(); spatialIndex = {}; note(error.what()); }
 }
 
 struct Instance {
@@ -682,11 +647,11 @@ static uint32_t gatherVisible(const GameCamera& camera,std::vector<Candidate>& v
     ViewFilter filter(camera);
     uint32_t examined=0;
     static const std::vector<Mesh> emptyMeshes;
-    static const std::vector<SpatialNode> emptyNodes;
-    static const std::vector<uint32_t> emptyOrder;
+    static const SpatialIndex emptyIndex;
     const auto& source=runtimeRendering?(runtimeWorld?runtimeWorld->meshes:emptyMeshes):meshes;
-    const auto& nodes=runtimeRendering?(runtimeWorld?runtimeWorld->nodes:emptyNodes):spatialNodes;
-    const auto& order=runtimeRendering?(runtimeWorld?runtimeWorld->order:emptyOrder):spatialOrder;
+    const auto& spatial=runtimeRendering?(runtimeWorld?runtimeWorld->spatial:emptyIndex):spatialIndex;
+    const auto& nodes=spatial.nodes;
+    const auto& order=spatial.order;
     const float selectionRadius=cullingRadius();
     const ULONGLONG now=GetTickCount64();
     auto visit=[&](auto&& self,uint32_t index)->void {
