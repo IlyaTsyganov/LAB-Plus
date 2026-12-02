@@ -89,3 +89,12 @@ Actual game-session observations and the final GitHub check URL are recorded in
 the pull request validation section. Keep those distinct from executable-image
 inspection and synthetic performance results. The stack remains unmerged; the
 release workflow and `main` are unchanged.
+
+## Additional live compatibility acceptance
+
+The [live patch record](patch-acceptance.md) tracks work after the architecture
+and memory checks. On 2026-12-02, 6.66 Rev 3.2 loaded Exultia and passed observed
+Viewer/HUD checks in two repeated launches, including a three-minute run without
+CDB. An initial unexplained exit remains open; no production fix or full-patch
+acceptance is claimed. Other installed patches still need live checks with
+compatible saves isolated from newer-version writes. The stack remains unmerged.
