@@ -1,0 +1,338 @@
+{
+  "recordedDate": "2026-12-02",
+  "beforeRevision": "ad49efb30e787c1782adf0cb4474eba361d63baf",
+  "afterRevision": "e8068770e6b8d090926bd202616edd2c8518cb8f",
+  "originalObservation": {
+    "date": "2026-12-01",
+    "scope": "Two sequential real-game Exultia sessions, median of three 45-second captures per version; private committed memory for LABPlus plus WebView2 descendants.",
+    "beforeMiB": 269.833984375,
+    "afterMiB": 309.00390625
+  },
+  "method": {
+    "desktop": "Fresh isolated real desktop/WebView launches in preview mode without game attachment; same seed settings and exact original binaries. 20-second startup, about 100 seconds of 2-second process samples and 90 seconds of runtime counters. Then two induced full-GC heap snapshots about 25 seconds apart.",
+    "headless": "Actual MainForm.WorkspaceSnapshot with presenter serializer and 250ms cadence, plus actual RefreshProcessStatus every 1500 ms, for 45 seconds. No browser host or game. One full compacting GC after workload while form/adapter/cache remain reachable.",
+    "units": "Heap/allocations in bytes, process private memory in MiB, legacy runtime heap counter in decimal MB. Headless HeapBytes/FragmentedBytes/CommittedBytes describe the latest GC and can be zero before the first collection; ManagedBytes uses GetTotalMemory(false).",
+    "tooling": "Microsoft-signed dotnet-counters/dotnet-gcdump 11.0.756701 against .NET 10.0.2. Raw dumps, paths and logs remain in ignored build/memory-audit.",
+    "observerEffect": "Heap snapshots induce full GC and allocate diagnostic buffers; process private statistics cover the natural counter window before snapshots."
+  },
+  "desktop": {
+    "before": {
+      "observedSeconds": 98.5362215,
+      "sampleRounds": 49,
+      "processes": {
+        "main": {
+          "firstPrivateMiB": 20.66015625,
+          "lastPrivateMiB": 19.2734375,
+          "medianPrivateMiB": 19.47265625,
+          "minPrivateMiB": 17.6171875,
+          "maxPrivateMiB": 23.1796875,
+          "firstWindowMedianMiB": 20.365234375,
+          "lastWindowMedianMiB": 18.8828125
+        },
+        "webview": {
+          "firstPrivateMiB": 223.83203125,
+          "lastPrivateMiB": 214.78515625,
+          "medianPrivateMiB": 215.828125,
+          "minPrivateMiB": 214.78515625,
+          "maxPrivateMiB": 227.52734375,
+          "firstWindowMedianMiB": 223.8984375,
+          "lastWindowMedianMiB": 214.7890625
+        },
+        "total": {
+          "firstPrivateMiB": 244.4921875,
+          "lastPrivateMiB": 234.05859375,
+          "medianPrivateMiB": 235.6640625,
+          "minPrivateMiB": 232.40234375,
+          "maxPrivateMiB": 248.20703125,
+          "firstWindowMedianMiB": 244.462890625,
+          "lastWindowMedianMiB": 233.669921875
+        }
+      },
+      "gcDumps": [
+        {
+          "bytes": 1300938,
+          "objects": 15000,
+          "selectedTypes": [
+            "736         1  LabPlus.MainForm  [LABPlus.dll]",
+            "136         1  LabPlus.WorkspacePresenter  [LABPlus.dll]",
+            "88         1  LabPlus.ScreenStateAdapter  [LABPlus.dll]"
+          ]
+        },
+        {
+          "bytes": 1300090,
+          "objects": 14996,
+          "selectedTypes": [
+            "736         1  LabPlus.MainForm  [LABPlus.dll]",
+            "136         1  LabPlus.WorkspacePresenter  [LABPlus.dll]",
+            "88         1  LabPlus.ScreenStateAdapter  [LABPlus.dll]"
+          ]
+        }
+      ],
+      "gen2CollectionsIn90Seconds": 30,
+      "allocatedBytesIn90Seconds": 110817216,
+      "managedHeapMBRange": {
+        "first": 3.148232,
+        "last": 2.975776,
+        "min": 2.975776,
+        "max": 4.97284
+      }
+    },
+    "after": {
+      "observedSeconds": 98.4898659,
+      "sampleRounds": 49,
+      "processes": {
+        "main": {
+          "firstPrivateMiB": 20.0703125,
+          "lastPrivateMiB": 25.828125,
+          "medianPrivateMiB": 21.765625,
+          "minPrivateMiB": 19.71875,
+          "maxPrivateMiB": 26.89453125,
+          "firstWindowMedianMiB": 20.91796875,
+          "lastWindowMedianMiB": 25.412109375
+        },
+        "webview": {
+          "firstPrivateMiB": 228.5078125,
+          "lastPrivateMiB": 219.16015625,
+          "medianPrivateMiB": 220.06640625,
+          "minPrivateMiB": 219.15625,
+          "maxPrivateMiB": 231.37109375,
+          "firstWindowMedianMiB": 228.5625,
+          "lastWindowMedianMiB": 219.16015625
+        },
+        "total": {
+          "firstPrivateMiB": 248.578125,
+          "lastPrivateMiB": 244.98828125,
+          "medianPrivateMiB": 243.72265625,
+          "minPrivateMiB": 240.51953125,
+          "maxPrivateMiB": 252.40234375,
+          "firstWindowMedianMiB": 249.796875,
+          "lastWindowMedianMiB": 244.572265625
+        }
+      },
+      "gcDumps": [
+        {
+          "bytes": 1372880,
+          "objects": 15859,
+          "selectedTypes": [
+            "768         1  LabPlus.MainForm  [LABPlus.dll]",
+            "136         1  LabPlus.WorkspacePresenter  [LABPlus.dll]",
+            "80         1  LabPlus.ScreenStateAdapter  [LABPlus.dll]",
+            "64         2  LabPlus.DeferredSave  [LABPlus.dll]",
+            "48         2  LabPlus.Game.RuntimeLibraryIdentity  [LABPlus.dll]"
+          ]
+        },
+        {
+          "bytes": 1322068,
+          "objects": 15124,
+          "selectedTypes": [
+            "768         1  LabPlus.MainForm  [LABPlus.dll]",
+            "136         1  LabPlus.WorkspacePresenter  [LABPlus.dll]",
+            "80         1  LabPlus.ScreenStateAdapter  [LABPlus.dll]",
+            "64         2  LabPlus.DeferredSave  [LABPlus.dll]",
+            "48         2  LabPlus.Game.RuntimeLibraryIdentity  [LABPlus.dll]"
+          ]
+        }
+      ],
+      "gen2CollectionsIn90Seconds": 0,
+      "allocatedBytesIn90Seconds": 7020560,
+      "managedHeapMBRange": {
+        "first": 4.197032,
+        "last": 11.137768,
+        "min": 4.197032,
+        "max": 11.137768
+      }
+    }
+  },
+  "headless": {
+    "before": {
+      "durationSeconds": 45,
+      "snapshotCalls": 181,
+      "explicitStatusRefreshCalls": 30,
+      "snapshotThreadAllocatedBytes": 1253800,
+      "statusThreadAllocatedBytes": 51995776,
+      "retainedAdapterEntries": {
+        "_controls": 0,
+        "_ids": 0,
+        "_nodes": 0,
+        "_nodeIds": 0,
+        "_limits": 0,
+        "_pictures": 0
+      },
+      "naturalEnd": {
+        "Phase": "natural-end",
+        "ElapsedMs": 45015,
+        "SnapshotCalls": 181,
+        "StatusCalls": 30,
+        "TotalAllocatedBytes": 59871936,
+        "Gen0": 15,
+        "Gen1": 15,
+        "Gen2": 15,
+        "LastGCIndex": 15,
+        "HeapBytes": 955704,
+        "FragmentedBytes": 225752,
+        "CommittedBytes": 1601536,
+        "ManagedBytes": 4313104,
+        "PrivateBytes": 15224832,
+        "WorkingSetBytes": 48824320,
+        "Handles": 286
+      },
+      "afterFullCollection": {
+        "Phase": "after-forced-gc",
+        "ElapsedMs": 45018,
+        "SnapshotCalls": 181,
+        "StatusCalls": 30,
+        "TotalAllocatedBytes": 59879448,
+        "Gen0": 16,
+        "Gen1": 16,
+        "Gen2": 16,
+        "LastGCIndex": 16,
+        "HeapBytes": 730392,
+        "FragmentedBytes": 832,
+        "CommittedBytes": 1601536,
+        "ManagedBytes": 746008,
+        "PrivateBytes": 11759616,
+        "WorkingSetBytes": 45551616,
+        "Handles": 286
+      }
+    },
+    "after": {
+      "durationSeconds": 45,
+      "snapshotCalls": 181,
+      "explicitStatusRefreshCalls": 30,
+      "snapshotThreadAllocatedBytes": 1253472,
+      "statusThreadAllocatedBytes": 6016,
+      "retainedAdapterEntries": {
+        "_controls": 0,
+        "_ids": 0,
+        "_nodes": 0,
+        "_nodeIds": 0,
+        "_limits": 0,
+        "_pictures": 0
+      },
+      "naturalEnd": {
+        "Phase": "natural-end",
+        "ElapsedMs": 45014,
+        "SnapshotCalls": 181,
+        "StatusCalls": 30,
+        "TotalAllocatedBytes": 4393048,
+        "Gen0": 0,
+        "Gen1": 0,
+        "Gen2": 0,
+        "LastGCIndex": 0,
+        "HeapBytes": 0,
+        "FragmentedBytes": 0,
+        "CommittedBytes": 0,
+        "ManagedBytes": 4448744,
+        "PrivateBytes": 15409152,
+        "WorkingSetBytes": 47542272,
+        "Handles": 276
+      },
+      "afterFullCollection": {
+        "Phase": "after-forced-gc",
+        "ElapsedMs": 45020,
+        "SnapshotCalls": 181,
+        "StatusCalls": 30,
+        "TotalAllocatedBytes": 4398552,
+        "Gen0": 1,
+        "Gen1": 1,
+        "Gen2": 1,
+        "LastGCIndex": 1,
+        "HeapBytes": 785480,
+        "FragmentedBytes": 9096,
+        "CommittedBytes": 5398528,
+        "ManagedBytes": 793264,
+        "PrivateBytes": 15847424,
+        "WorkingSetBytes": 49278976,
+        "Handles": 287
+      }
+    }
+  },
+  "findings": [
+    "No growing retained MainForm, WorkspacePresenter, ScreenStateAdapter or settings-save owner was observed in this scenario; two heap snapshots per version retain one main form and one presenter/adapter.",
+    "Cached DLL identity removes about 52 MB of temporary allocation per 30 status checks. Full-GC frequency changes from 15 to 0 during the 45-second headless workload and from 30 to 0 during 90-second desktop observation.",
+    "After full collection the desktop managed graph is about 1.30 MB before and 1.32 MB after, rather than a 39 MiB increase in live objects. Headless live managed bytes are about 746 KB before and 793 KB after.",
+    "WebView private memory fell by about 9 MiB during each isolated desktop run. The original 39.17 MiB total gap was not reproduced in this no-game scenario; its median gap is about 8.06 MiB.",
+    "A fresh current-build Exultia session also shows a bounded managed graph: 2,725,504 then 2,691,540 bytes after full collection, with one main form/presenter/adapter and two deferred-save objects. This follow-up validates the tested live path; it is not a replacement for heap data from the original exited baseline game process.",
+    "The evidence supports changed collection cadence as a source of higher transient managed/private footprint. It does not attribute every byte of the original game-session difference or prove absence of leaks in every feature or long-running game session."
+  ],
+  "changes": "No production behavior changes or forced-GC workaround. Added cached-status allocation budget and main-form/settings-timer lifetime regression checks.",
+  "validation": {
+    "launcher": "Passed, including large 4 MiB DLL allocation budget and existing cache/invalidation/launch guards.",
+    "screenState": "18/18 passed, including Close/direct-Dispose form and timer collectibility with pending slider edits."
+  },
+  "references": [
+    "https://learn.microsoft.com/en-us/dotnet/core/diagnostics/dotnet-counters",
+    "https://learn.microsoft.com/en-us/dotnet/core/diagnostics/dotnet-gcdump"
+  ],
+  "liveGameAfter": {
+    "observedSeconds": 99.2907058,
+    "sampleRounds": 49,
+    "processes": {
+      "main": {
+        "firstPrivateMiB": 79.8671875,
+        "lastPrivateMiB": 73.8046875,
+        "medianPrivateMiB": 74.59375,
+        "minPrivateMiB": 73.20703125,
+        "maxPrivateMiB": 81.02734375,
+        "firstWindowMedianMiB": 79.439453125,
+        "lastWindowMedianMiB": 73.7890625
+      },
+      "webview": {
+        "firstPrivateMiB": 255.734375,
+        "lastPrivateMiB": 254.58984375,
+        "medianPrivateMiB": 254.7578125,
+        "minPrivateMiB": 254.58984375,
+        "maxPrivateMiB": 255.734375,
+        "firstWindowMedianMiB": 255.15625,
+        "lastWindowMedianMiB": 254.671875
+      },
+      "total": {
+        "firstPrivateMiB": 335.6015625,
+        "lastPrivateMiB": 328.39453125,
+        "medianPrivateMiB": 329.265625,
+        "minPrivateMiB": 327.87890625,
+        "maxPrivateMiB": 336.76171875,
+        "firstWindowMedianMiB": 334.884765625,
+        "lastWindowMedianMiB": 328.419921875
+      }
+    },
+    "gcDumps": [
+      {
+        "bytes": 2725504,
+        "objects": 40297,
+        "selectedTypes": [
+          "768         1  LabPlus.MainForm  [LABPlus.dll]",
+          "136         1  LabPlus.WorkspacePresenter  [LABPlus.dll]",
+          "80         1  LabPlus.ScreenStateAdapter  [LABPlus.dll]",
+          "64         2  LabPlus.DeferredSave  [LABPlus.dll]",
+          "48         2  LabPlus.Game.RuntimeLibraryIdentity  [LABPlus.dll]"
+        ]
+      },
+      {
+        "bytes": 2691540,
+        "objects": 40093,
+        "selectedTypes": [
+          "768         1  LabPlus.MainForm  [LABPlus.dll]",
+          "136         1  LabPlus.WorkspacePresenter  [LABPlus.dll]",
+          "80         1  LabPlus.ScreenStateAdapter  [LABPlus.dll]",
+          "64         2  LabPlus.DeferredSave  [LABPlus.dll]",
+          "48         2  LabPlus.Game.RuntimeLibraryIdentity  [LABPlus.dll]"
+        ]
+      }
+    ],
+    "startScene": {
+      "profile": "DOOM Eternal 1.1",
+      "map": "game/sp/e1m2_battle/e1m2_battle",
+      "phase": "ready",
+      "gameplayVisible": true
+    },
+    "endScene": {
+      "profile": "DOOM Eternal 1.1",
+      "map": "game/sp/e1m2_battle/e1m2_battle",
+      "phase": "ready",
+      "gameplayVisible": true
+    },
+    "gen2CollectionsIn90Seconds": 1,
+    "allocatedBytesIn90Seconds": 635272656
+  }
+}
