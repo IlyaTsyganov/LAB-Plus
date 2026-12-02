@@ -24,6 +24,7 @@ internal static class Program
             ("explicit edits save immediately and reject invalid values", DeferredSettingsChecks.ExplicitEditsSaveImmediately),
             ("console updates win over pending previews", DeferredSettingsChecks.ConsoleUpdatesWinOverPendingPreview),
             ("closing and disposal save the last edit", DeferredSettingsChecks.ClosingAndDisposalSaveLastEdit),
+            ("closed and disposed main forms and their timers are collected", MainFormLifetimeChecks.ClosedAndDisposedFormsAreCollected),
             ("failed writes prevent closing and launching until retried", DeferredSettingsChecks.FailedSavePreventsCloseAndLaunch)
         ];
 

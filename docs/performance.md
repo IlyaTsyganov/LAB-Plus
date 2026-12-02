@@ -92,3 +92,52 @@ the game. A game session validates attachment and behavior for that tested build
 and environment. Neither establishes every historical build or GPU driver.
 The [acceptance record](refactoring-plan.md#completion-record) states which
 environments were actually available and what was checked.
+
+## Memory investigation after the real-game comparison
+
+The 2026-12-01 Exultia comparison observed LAB Plus and its WebView2 children at
+269.83 MiB before and 309.00 MiB after the refactoring stack. Those are private
+committed process bytes, not a count of live application objects. The original
+processes had exited during the pause before heap profiling resumed.
+
+On 2026-12-02, isolated desktop preview launches and a headless workload using
+the actual MainForm snapshot/status methods produced the following results.
+The [measurement record](benchmarks/memory-investigation.json) keeps the measured
+values, observer effects and limits; raw dumps remain in ignored build output.
+
+| Check | Before (`ad49efb`) | After (`e806877`) |
+| --- | ---: | ---: |
+| Temporary allocations in 30 DLL status checks | 51,995,776 bytes | 6,016 bytes |
+| Gen 2 collections in the 45-second headless workload | 15 | 0 |
+| Headless managed bytes after full collection, screen retained | 746,008 | 793,264 |
+| Gen 2 collections in the 90-second desktop counter window | 30 | 0 |
+| Desktop live heap, first/second full-GC snapshot | 1,300,938 / 1,300,090 bytes | 1,372,880 / 1,322,068 bytes |
+
+The old status poll read the entire 1.65 MiB DLL every 1500 ms. Removing that
+large-object allocation changes collection cadence: ordinary snapshot/settings
+allocations can wait longer for collection. The new identity cache retains only
+a filename and file stamp. These measurements show a small, bounded live graph,
+with one main form, one presenter and one adapter in each desktop snapshot.
+The new save state retains two deferred-save objects; their count is stable.
+
+A fresh current-build session with the actual Exultia level loaded was also
+profiled. Its two live managed-heap snapshots were 2,725,504 and 2,691,540 bytes,
+again retaining one main form/presenter/adapter and two deferred-save objects.
+That validates the tested live path; it cannot recover heap evidence from the
+original baseline game process that had already exited.
+
+WebView2 private memory fell by about 9 MiB during each desktop observation.
+The original 39.17 MiB difference was not reproduced in this no-game scenario;
+its median process-total difference was about 8.06 MiB. Managed collection timing
+does not explain WebView2 memory, and these observations do not attribute every
+byte of the original game-session difference or rule out every possible leak.
+
+Heap snapshots themselves induce full collection and diagnostic buffering.
+Private-byte statistics therefore use the natural counter window before dumps.
+Headless heap/fragmentation/commit fields describe the latest GC and can be zero
+before the first collection; `ManagedBytes` is `GC.GetTotalMemory(false)`.
+
+Regression coverage now checks that cached status reads of a 4 MiB DLL stay
+within a generous small-allocation budget and that both Close and direct Dispose
+release MainForm and its settings timer, including pending slider changes.
+The application does not need a forced-collection workaround for these results.

@@ -8,6 +8,7 @@ internal static class RuntimeLibraryChecks
     internal static void Run(string directory)
     {
         UnchangedStatusReusesHash(directory);
+        CachedStatusDoesNotAllocateLibraryBuffers(directory);
         MetadataChangesRefreshHash(directory);
         MissingFileClearsCache(directory);
         FailedHashClearsCache(directory);
@@ -15,7 +16,7 @@ internal static class RuntimeLibraryChecks
         LaunchRechecksContentAndPreservesOldCopies(directory);
         LockedSourceBlocksPreparation(directory);
         DifferentSourcesKeepSeparateIdentities(directory);
-        Console.WriteLine("PASS: runtime DLL identity: 100 unchanged status reads use one streamed hash; metadata/error invalidation, concurrency, forced launch verification, source locking and versioned copies.");
+        Console.WriteLine("PASS: runtime DLL identity: cached status reads avoid DLL-sized allocations; metadata/error invalidation, concurrency, forced launch verification, source locking and versioned copies.");
     }
 
     private static void UnchangedStatusReusesHash(string directory)
@@ -25,6 +26,26 @@ internal static class RuntimeLibraryChecks
         for (int i = 0; i < 100; i++)
             Require(fixture.Registration.ExpectedRuntimeLibraryName == expected, "Runtime filename format changed.");
         Require(fixture.HashCalls == 1, "Unchanged status checks re-read and re-hashed the DLL.");
+    }
+
+    private static void CachedStatusDoesNotAllocateLibraryBuffers(string directory)
+    {
+        const int libraryBytes = 4 * 1024 * 1024;
+        var fixture = new LibraryFixture(directory);
+        fixture.Write(new byte[libraryBytes]);
+        string expected = fixture.Registration.ExpectedRuntimeLibraryName;
+
+        // Warm the cache and JIT before measuring only status-poll allocations.
+        for (int i = 0; i < 10; i++) _ = fixture.Registration.ExpectedRuntimeLibraryName;
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+            Require(fixture.Registration.ExpectedRuntimeLibraryName == expected, "A cached status read changed the DLL identity.");
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        // Metadata may allocate small objects; even one full DLL buffer exceeds
+        // this generous budget. No collection count or elapsed-time assumption.
+        Require(allocated < libraryBytes / 4, $"Cached status reads allocated {allocated} bytes, including a possible DLL-sized buffer.");
+        Require(fixture.HashCalls == 1, "The cached allocation check unexpectedly hashed the DLL again.");
     }
 
     private static void MetadataChangesRefreshHash(string directory)
