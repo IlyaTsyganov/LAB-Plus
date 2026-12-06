@@ -1,0 +1,54 @@
+{
+  "recordedDate": "2026-12-07",
+  "version": "3.1",
+  "productRevision": "e8068770e6b8d090926bd202616edd2c8518cb8f",
+  "testRevision": "20b8109af732f50058ba3c298d129981c223c143",
+  "executableMd5": "3C770F56D3C148B648EE1D294E288E1C",
+  "packageSha256": {
+    "LABPlus.dll": "F4E58D6B77ACAC518054E0964B6C283AA21336BFF052BCDA736C7B5921394180",
+    "labplus-layer.dll": "48AB7423571F121A08FFF28B4CA43B14BDA8225D9C97A167896BD0ACE2D7D984"
+  },
+  "scope": "One actual Exultia session with Filled Viewer at 80 metres, existing HUD adapters and read-only camera observation. No all-feature, endurance or comparative performance claim.",
+  "map": "game/sp/e1m2_battle/e1m2_battle",
+  "settings": {
+    "style": "Filled",
+    "distanceMetres": 80,
+    "worldCollision": true,
+    "triggers": true,
+    "invisibleWalls": true,
+    "speedometersConfigured": true
+  },
+  "startup": "Cold Steam start exceeded the 30-second readiness budget; retry after Steam became ready launched the game.",
+  "observation": {
+    "method": "External read-only camera samples at a one-second interval; no CDB attached",
+    "seconds": 180.009,
+    "samples": 181,
+    "readyStableGameplaySamples": 181,
+    "readErrors": 0,
+    "processRunningAtEnd": true,
+    "hudAdapterBefore": "Passed",
+    "hudAdapterAfter": "Passed",
+    "visual": "Filled geometry and LAB Plus indicator observed on screen"
+  },
+  "scene": {
+    "collisionInstances": 170535,
+    "uniqueGeometries": 34004,
+    "triangles": 10984597,
+    "unsupportedGeometries": 0
+  },
+  "saveIsolation": {
+    "temporarySwitchAuthorized": true,
+    "freshReturnSnapshotVerified": true,
+    "originalDirectoriesPreservedIntact": true,
+    "originalDirectoriesRestored": true,
+    "restoredFilesVerifiedBySha256": 189,
+    "fullTestResultRetainedSeparately": true
+  },
+  "limits": [
+    "HUD helper validates existing adapters, commands and leases, not every displayed speed or feature.",
+    "The existing executable and ABI guards were retained; no mod replacement or production fix was made.",
+    "The unexplained initial 6.66 Rev 3.2 exit remains open.",
+    "Other installed patches still need their own live sessions.",
+    "Raw paths, game files, saves and logs remain private in ignored build output."
+  ]
+}

@@ -8,8 +8,9 @@ not approve merging the refactoring stack into `main` or publishing a release.
 | Version | Executable image | Actual game session |
 | --- | --- | --- |
 | 1.1 | Passed existing identity/layout checks | Exultia: Viewer/HUD, pause/reconnect, before/after performance and memory observations recorded in [PR #6](https://github.com/IlyaTsyganov/LAB-Plus/pull/6), [PR #7](https://github.com/IlyaTsyganov/LAB-Plus/pull/7) and the [memory report](benchmarks/memory-investigation.json). |
+| 3.1 | Passed existing identity/layout checks | Exultia: Filled Viewer at 80 metres, HUD-adapter checks and 181/181 ready camera samples over three minutes passed. Original user data was restored and verified after the test. |
 | 6.66 Rev 3.2 | Passed existing identity/layout checks | Exultia: two observed runs passed after one unexplained exit; see below. Full acceptance remains open. |
-| 3.1, 5.1, 6.66 Rev 2.2, 6.66 Rev 3 | Passed existing identity/layout checks | Not yet exercised in this acceptance stage. |
+| 5.1, 6.66 Rev 2.2, 6.66 Rev 3 | Passed existing identity/layout checks | Not yet exercised in this acceptance stage. |
 
 The [image report](benchmarks/available-patch-images.json) records the exact scope
 and revision of those checks. Synthetic fixtures for other supported profiles do
@@ -45,14 +46,42 @@ notification proves the cause. CDB's automatic capture covered access violations
 this is not evidence that every kind of failure was monitored. These sessions are
 compatibility observations, not comparative FPS measurements or an endurance test.
 
+## 3.1 on 2026-12-07
+
+The same package loaded Exultia using a temporary copy of the pre-6.66 profile and
+saves. The [3.1 report](benchmarks/live-patch-3.1.json) records the executable and
+package identities. Filled geometry at 80 metres and the LAB indicator were
+observed on screen. Existing HUD-adapter checks passed before and after the
+observation. All 181 read-only camera samples over 180.009 seconds reported ready,
+stable gameplay and a valid camera; the game remained running.
+
+The scene contained 170,535 collision instances, 34,004 unique geometries and
+10,984,597 triangles, with zero unsupported geometries. This checks the observed
+scene and adapters; it does not establish every feature, other maps, endurance or
+comparative performance.
+
+In both the initial 6.66 preparation and this 3.1 preparation, a cold Steam start
+exceeded the launcher's 30-second readiness budget. The displayed error allowed a
+retry; launching after Steam became ready succeeded. This startup limitation is
+separate from the 6.66 game-process exit after level loading.
+
 ## Save handling and remaining work
 
 All installed versions use the same Steam AppID and save tree. Isolating LAB's
 settings does not isolate game saves. Before switching versions, the game, LAB
 and Steam were closed; the complete game save tree and shared game-data folder
 were copied and verified against SHA-256 manifests. Steam Cloud was confirmed off
-by the existing read-only check. No save rollback or mod replacement was performed.
-Private logs, snapshots and paths remain under ignored `build/patch-live`.
+by the existing read-only check. Private logs, snapshots and paths remain under
+ignored `build/patch-live`.
+
+The later 3.1 test used an explicitly authorized temporary directory switch.
+A fresh return snapshot was verified after the pause. The current directories
+were preserved intact, then the original test copy became active. With the game,
+LAB and Steam closed again, the full test result was retained separately and the
+preserved directories returned to their original locations. All 189 files matched
+the return snapshot by size and SHA-256. Artificial filesystem fixtures checked
+hidden-file copying, roundtrip preservation, rejection of a changed active tree
+and rollback after a failed second-directory installation in both directions.
 
 Before testing an older patch, preserve its compatible profile/save state and
 decide how it will be isolated from the newer game's writes. Do not silently

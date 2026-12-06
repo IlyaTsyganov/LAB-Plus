@@ -96,5 +96,8 @@ The [live patch record](patch-acceptance.md) tracks work after the architecture
 and memory checks. On 2026-12-02, 6.66 Rev 3.2 loaded Exultia and passed observed
 Viewer/HUD checks in two repeated launches, including a three-minute run without
 CDB. An initial unexplained exit remains open; no production fix or full-patch
-acceptance is claimed. Other installed patches still need live checks with
-compatible saves isolated from newer-version writes. The stack remains unmerged.
+acceptance is claimed. On 2026-12-07, 3.1 passed the observed Exultia Viewer/HUD
+checks and three-minute camera observation with a temporary save set; the original
+user data was then restored and verified. The available 5.1, 6.66 Rev 2.2 and
+6.66 Rev 3 images still need live checks with compatible saves isolated from
+newer-version writes. The stack remains unmerged.
