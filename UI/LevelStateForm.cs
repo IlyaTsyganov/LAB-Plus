@@ -6,6 +6,9 @@ namespace LabPlus;
 
 internal sealed class LevelStateForm : LabPlusForm
 {
+    internal override WorkspaceScreenDescription WorkspaceDescription =>
+        new("LEVEL COMPARISON", "Capture and compare observations before and after an action.");
+
     private readonly string _directory;
     private readonly Func<int> _gameProcess;
     private readonly UiAction _captureBefore = UiAction("Capture BEFORE", 145), _captureAfter = UiAction("Capture AFTER", 145);

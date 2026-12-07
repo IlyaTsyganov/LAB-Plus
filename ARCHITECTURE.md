@@ -80,17 +80,24 @@ method does not establish an ownership boundary.
 window, command server and game monitor. The context owns their final disposal.
 
 Browser events reach `WorkspacePresenter`, which queues handling on the UI
-thread. Main-window actions go to `MainForm.DispatchWorkspace`; projected screen
-controls go to `ScreenStateAdapter`. Services perform the operation and the
-presenter publishes a serialized state snapshot. JavaScript renders the snapshot.
+thread. Projected controls go to `ScreenStateAdapter`; screen-specific actions go
+to the owning form's `DispatchWorkspace`. Services perform the operation and the
+presenter serializes the form's `WorkspaceSnapshot`. JavaScript renders that
+snapshot. The presenter does not select concrete forms or know their titles.
 
 The screen adapter keeps IDs for attached nodes, including hidden controls,
 inactive tabs and collapsed tree branches. Detached/disposed nodes and their
 caches are released. Stale input cannot restore a removed node.
 
-The presenter currently knows concrete screen titles and the main-screen
-projection. It is the presentation composition point, not a generic application
-service. Snapshot construction and JSON serialization still happen before the
+`LabPlusForm` provides the ordinary window snapshot. Each tool owns its
+`WorkspaceScreenDescription`; dialogs derive their current title and compact
+state at publication time. `MainForm` owns its distinct JSON contract, including
+the embedded Saves tree. The presenter passes a cached projection callback backed
+by its one adapter for the complete screen, so projecting a subtree does not
+replace the adapter's lifetime owner. A new screen can supply metadata, custom
+state and actions without changing the transport.
+
+Snapshot construction and JSON serialization still happen before the
 unchanged-state check; measure that path before introducing a dirty-state system.
 
 ## Thread and resource ownership
@@ -158,6 +165,20 @@ Readers and renderers use those same types; fixtures do not maintain copied DTOs
 and construction algorithm. It receives bounds explicitly and does not depend on
 Vulkan, game memory, IPC or `Mesh`. Scene owners adapt their data once, then retain
 the resulting index. Renderer and projectile operations consume that owned result.
+
+[camera_model.h](Native/CollisionViewer/src/camera_model.h) owns the camera value
+and protects its 76-byte layout; `game_camera.h` owns reading it from the verified
+game layout. [view_geometry.h](Native/CollisionViewer/src/view_geometry.h) receives
+that camera and scene bounds explicitly and owns visibility, range, screen-center
+priority and candidate ordering. Its camera and candidate mesh pointers are
+borrowed for the caller's operation, not retained scene ownership.
+
+[volume_inspector.h](Native/CollisionViewer/src/volume_inspector.h) selects the
+nearest exact surface from those candidates. [volume_history.h](Native/CollisionViewer/src/volume_history.h)
+owns retained volume generations and their geometry lifetime; its clock is an
+explicit 64-bit millisecond value. These headers compile in standalone fixtures
+without Windows, Vulkan or `vulkan_layer.cpp`. Their consumers include the owning
+headers explicitly rather than relying on earlier definitions in that file.
 
 Other native implementation headers still share one translation unit and some
 include-order contracts. This is a real limitation, not an independent-library

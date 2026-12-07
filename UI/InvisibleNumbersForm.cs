@@ -6,6 +6,9 @@ namespace LabPlus;
 
 internal sealed class InvisibleNumbersForm : LabPlusForm
 {
+    internal override WorkspaceScreenDescription WorkspaceDescription =>
+        new("INVISIBLE NUMBERS", "Living enemies, health and engine countdowns.");
+
     private readonly LabPlusSettings _settings;
     private readonly string _directory;
     private readonly Func<int> _gameProcess;

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -43,6 +44,24 @@ internal class LabPlusForm : UiNode, IWin32Window
     public event EventHandler? Shown;
     public event FormClosingEventHandler? FormClosing;
     public event FormClosedEventHandler? FormClosed;
+
+    internal virtual WorkspaceScreenDescription WorkspaceDescription =>
+        new(Text.Replace("LAB Plus — ", "", StringComparison.Ordinal));
+
+    internal virtual object WorkspaceSnapshot(Func<IEnumerable<UiNode>, object[]> project)
+    {
+        var description = WorkspaceDescription;
+        return new
+        {
+            appVersion = Updates.AppVersion.Display,
+            title = description.Title, subtitle = description.Subtitle, tool = GetType().Name,
+            dialog = description.Dialog, compactDialog = description.CompactDialog,
+            tree = project(Controls)
+        };
+    }
+
+    internal virtual void DispatchWorkspace(JsonElement message) { }
+
     public void Show(LabPlusForm? owner=null)
     {
         if(IsDisposed||_opening||_modelVisible)return;

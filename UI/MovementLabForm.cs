@@ -6,6 +6,9 @@ namespace LabPlus;
 
 internal sealed class MovementLabForm : LabPlusForm
 {
+    internal override WorkspaceScreenDescription WorkspaceDescription =>
+        new("MOVEMENT LAB", "Record attempts, inspect movement and compare paths.");
+
     private readonly LabPlusSettings _settings;
     private readonly string _directory;
     private readonly Action _save;

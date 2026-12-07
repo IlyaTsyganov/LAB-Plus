@@ -65,6 +65,10 @@ cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\performance_t
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\spatial_index_tests.cpp /Fo:build\spatial_index_tests.obj /Fe:bin\SpatialIndexTests.exe /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\view_geometry_tests.cpp /Fo:build\view_geometry_tests.obj /Fe:bin\ViewGeometryTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\volume_history_tests.cpp /Fo:build\volume_history_tests.obj /Fe:bin\VolumeHistoryTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\projectile_trim_tests.cpp /Fo:build\projectile_trim_tests.obj /Fe:bin\ProjectileTrimTests.exe user32.lib /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\debug_hud_stack_tests.cpp /Fo:build\debug_hud_stack_tests.obj /Fe:bin\DebugHudStackTests.exe user32.lib /link /INCREMENTAL:NO

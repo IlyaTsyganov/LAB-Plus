@@ -8,6 +8,10 @@ internal static class Program
     private static int Main()
     {
         (string Name, Action Run)[] tests = [
+            ("standard screen state preserves its protocol and current roots", WorkspaceContractChecks.DefaultScreenPreservesProtocolAndCurrentRoots),
+            ("screens own custom state and actions through the base contract", WorkspaceContractChecks.ScreenOverridesOwnStateAndActions),
+            ("dialog metadata tracks caption and compact state", WorkspaceContractChecks.DialogMetadataTracksCaptionAndCompactState),
+            ("main screen contract preserves settings and embedded Saves", DeferredSettingsChecks.MainSnapshotPreservesBrowserContract),
             ("detached subtrees and their caches are collected", DetachedSubtreesAreCollected),
             ("root replacements use the current screen tree", RootReplacementUsesCurrentTree),
             ("stale snapshot roots cannot restore removed controls", StaleSnapshotRootsAreIgnored),

@@ -1,4 +1,5 @@
 #pragma once
+#include "view_geometry.h"
 #include <list>
 
 // Physics world snapshots are immutable. Reusing their transformed positions

@@ -4,6 +4,9 @@ namespace LabPlus;
 
 internal sealed class TriggerTypesForm : LabPlusForm
 {
+    internal override WorkspaceScreenDescription WorkspaceDescription =>
+        new("TRIGGER TYPES", "Choose classes and folders to display.");
+
     private sealed record Choice(string ClassName, string? Prefix = null)
     {
         public string Key => ClassName + "|" + Prefix;

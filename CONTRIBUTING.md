@@ -10,12 +10,14 @@ need a game installation to work on most UI, parsing and persistence changes.
 | --- | --- |
 | Main-window layout or an interaction | `Assets/ui/main.js`, the relevant `UI/MainForm.*` file, browser and screen-state checks |
 | Tool-window state | Its `UI/*Form.cs` and existing `Game/` service/parser |
+| Screen header or custom browser action | The owning form's `WorkspaceDescription`, `WorkspaceSnapshot` and `DispatchWorkspace`; keep concrete screen choices out of `WorkspacePresenter` |
 | Main preference or Viewer export | `Configuration/LabPlusSettings.cs`, UI save policy and Launcher fixtures |
 | HUD preference | `Hud/Models`, the HUD store/console controls, consuming feature and HUD fixtures |
 | Shared HUD command | `Hud/Models/NativeHudCommands.cs`, mailbox/code consumers and independent command-order compatibility checks |
 | Launch behavior | `Game/GameLauncher.cs`, `Hud/Runtime/CombinedLaunchConfiguration.cs`, launch fixtures |
 | Game compatibility | The owning executable/layout/profile adapter and feature-specific fixtures |
 | Native scene or rendering | `Native/CollisionViewer/src` and the corresponding native fixtures |
+| Camera visibility, selection or volume lifetime | `camera_model.h`, `view_geometry.h`, `volume_inspector.h`, `volume_history.h` and their standalone fixtures |
 | Lighting correction | `Native/Lighting` and lighting/launch checks |
 | Update installation | `Updates` and `Tests/Updates` |
 
@@ -71,7 +73,8 @@ checks for those components.
 
 [The refactoring plan](docs/refactoring-plan.md) lists the prepared branches and
 each PR's base. While that stack remains unmerged, follow-on work on the complete
-application starts from `codex/patch-acceptance` and targets that branch for review.
+application starts from `codex/architecture-boundaries` and targets that branch
+for review. That follow-up itself targets `codex/patch-acceptance`.
 Keep proposals as drafts until review and acceptance are complete. A passing
 build is not permission to merge the stack into `main` or publish a release;
 those are separate maintainer decisions.

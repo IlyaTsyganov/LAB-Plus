@@ -6,6 +6,9 @@ namespace LabPlus;
 
 internal sealed class FinisherVisualizerForm : LabPlusForm
 {
+    internal override WorkspaceScreenDescription WorkspaceDescription =>
+        new("FINISHER VISUALIZER", "Explore Glory Kill and Chainsaw choices, aim areas and position zones.");
+
     private readonly LabPlusSettings _settings;
     private readonly string _directory;
     private readonly Func<int> _gameProcess;

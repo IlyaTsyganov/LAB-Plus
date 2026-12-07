@@ -91,6 +91,6 @@ settings were not used to launch the game or switch its save data. No further
 game launches or save switches are scheduled. An untested patch's image/fixture
 result remains distinct from live acceptance.
 
-If the unexplained exit is revisited in a separately authorized investigation,
-capture the failing stack and module before changing code. The current record
-does not identify a reproducible fault in an owning component.
+On 2026-12-07 the maintainer also excluded further investigation of the initial
+exit from this task. It remains a historical observation without a diagnosed
+cause; it is not a remaining step in the refactoring plan.
