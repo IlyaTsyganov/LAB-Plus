@@ -8,6 +8,9 @@ internal static class Program
     private static int Main()
     {
         (string Name, Action Run)[] tests = [
+            ("checkpoint list filters account, category and search fields", PracticeSaveListChecks.FiltersAccountCategoryAndSearch),
+            ("checkpoint list sorting preserves manual order, culture and stable ties", PracticeSaveListChecks.SortingPreservesManualOrderAndStableTies),
+            ("checkpoint selection follows IDs and drops hidden or deleted rows", PracticeSaveListChecks.SelectionFollowsIdsAndDropsInvisibleRows),
             ("standard screen state preserves its protocol and current roots", WorkspaceContractChecks.DefaultScreenPreservesProtocolAndCurrentRoots),
             ("screens own custom state and actions through the base contract", WorkspaceContractChecks.ScreenOverridesOwnStateAndActions),
             ("dialog metadata tracks caption and compact state", WorkspaceContractChecks.DialogMetadataTracksCaptionAndCompactState),

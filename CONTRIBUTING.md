@@ -12,6 +12,7 @@ AI agents, with existing examples and the rules for extending each component.
 | --- | --- |
 | Main-window layout or an interaction | `Assets/ui/main.js`, the relevant `UI/MainForm.*` file, browser and screen-state checks |
 | Tool-window state | Its `UI/*Form.cs` and existing `Game/` service/parser |
+| Checkpoint list filtering, sorting or selection mapping | `UI/PracticeSaveListProjection.cs` and headless list checks; categories/manual order stay in `Game/PracticeSaveLibrary.cs` |
 | Screen header or custom browser action | The owning form's `WorkspaceDescription`, `WorkspaceSnapshot` and `DispatchWorkspace`; keep concrete screen choices out of `WorkspacePresenter` |
 | Main preference or Viewer export | `Configuration/LabPlusSettings.cs`, UI save policy and Launcher fixtures |
 | HUD preference | `Hud/Models`, the HUD store/console controls, consuming feature and HUD fixtures |

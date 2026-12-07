@@ -99,6 +99,13 @@ by its one adapter for the complete screen, so projecting a subtree does not
 replace the adapter's lifetime owner. A new screen can supply metadata, custom
 state and actions without changing the transport.
 
+[PracticeSaveListProjection](UI/PracticeSaveListProjection.cs) computes the list's
+account/category/search filter, stable column sort and selected row indices from
+explicit values. `PracticeSaveForm` retains its rows and selection; the existing
+`PracticeSaveLibrary` remains the owner of categories and manual order. The form
+keeps the sequence filter, library order, then UI sort. This presentation helper
+does not own controls, persistence or Save/Load validation.
+
 Snapshot construction and JSON serialization still happen before the
 unchanged-state check; measure that path before introducing a dirty-state system.
 
