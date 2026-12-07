@@ -175,6 +175,12 @@ that camera and scene bounds explicitly and owns visibility, range, screen-cente
 priority and candidate ordering. Its camera and candidate mesh pointers are
 borrowed for the caller's operation, not retained scene ownership.
 
+[volume_outline_geometry.h](Native/CollisionViewer/src/volume_outline_geometry.h)
+builds solid, historical-dash or shared-projectile outline segments from explicit
+world endpoints and RGBA values. It appends scene-model vertices without retaining
+geometry or reading rendering state. The composition point still selects endpoints,
+owns caches and draw buffers, and updates counters.
+
 [volume_inspector.h](Native/CollisionViewer/src/volume_inspector.h) selects the
 nearest exact surface from those candidates. [volume_history.h](Native/CollisionViewer/src/volume_history.h)
 owns retained volume generations and their geometry lifetime; its clock is an

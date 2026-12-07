@@ -31,6 +31,7 @@ extern "C" {
 #include <share.h>
 #include "game_camera.h"
 #include "view_geometry.h"
+#include "volume_outline_geometry.h"
 #include "shaders_spirv.h"
 #include "eternal_ui2_font.h"
 #include "depth_state.h"
@@ -746,20 +747,7 @@ static uint32_t collectVertices(const GameCamera& camera,std::vector<Vertex>& ou
         for(size_t i=0;i+1<lines.size();i+=2) {
             Vec3 a=positions?(*positions)[firstLine+i]:mesh->world(lines[i]);
             Vec3 b=positions?(*positions)[firstLine+i+1]:mesh->world(lines[i+1]);
-            if(sharedOutline||style.dashed) {
-                const float dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z;
-                auto point=[&](float t) { return Vec3{a.x+dx*t,a.y+dy*t,a.z+dz*t}; };
-                if(sharedOutline) {
-                    const float length=sqrtf(dx*dx+dy*dy+dz*dz);
-                    const auto count=static_cast<unsigned>(std::clamp(std::ceil(length/.3f),1.f,48.f));
-                    for(unsigned segment=0;segment<count;++segment) {
-                        append(point(float(segment)/count),style.line);
-                        append(point((float(segment)+.55f)/count),style.line);
-                    }
-                } else for(unsigned segment=0;segment<3;++segment) {
-                    append(point(float(segment)*.4f),style.line); append(point(float(segment)*.4f+.2f),style.line);
-                }
-            } else { append(a,style.line); append(b,style.line); }
+            appendVolumeOutline(output, a, b, style.line, sharedOutline, style.dashed);
         }
         ++drawn[mesh->kind]; segments[mesh->kind]+=static_cast<uint32_t>(mesh->geometry->lines.size()/2);
     }

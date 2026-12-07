@@ -115,6 +115,10 @@ The standalone native `ViewGeometryTests.exe` and `VolumeHistoryTests.exe` cover
 camera visibility/picking and retained geometry lifetime without including the
 Vulkan layer. Both are part of the normal build and automatic fixture runner.
 
+`VolumeOutlineGeometryTests.exe` checks exact outline endpoints, dash precedence,
+bounded subdivisions, zero-length behavior and vertex payloads without Windows
+or Vulkan. It is included in the normal native build and fixture runner.
+
 Inspect the generated screenshots as well as the exit status. These checks cover
 browser events, windows and DPI scaling; they are outside the PR workflow.
 Live game, per-patch behavior, GPU rendering and performance acceptance still
