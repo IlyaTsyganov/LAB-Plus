@@ -178,7 +178,7 @@ internal sealed class EntityGraphCanvas : UiPlot
         base.OnMouseClick(e);
         if (e.Button == MouseButtons.Left && !_panning && Hit(e.Location) is { } target) NodeClicked?.Invoke(target.Key);
     }
-    internal void BrowserMouse(string phase, MouseEventArgs e)
+    internal override void BrowserMouse(string phase, MouseEventArgs e)
     {
         // The WebView owns OS pointer capture and keyboard focus. Reuse the same
         // graph navigation without giving its covered native control either.

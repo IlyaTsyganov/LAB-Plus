@@ -106,6 +106,14 @@ by its one adapter for the complete screen, so projecting a subtree does not
 replace the adapter's lifetime owner. A new screen can supply metadata, custom
 state and actions without changing the transport.
 
+Screen descriptions also own the long-text collapse policy, inherited from the
+nearest screen when controls are embedded. `UiPlot` owns its browser layout limits
+and pointer dispatch; concrete plots override those small contracts. The adapter
+projects those values and clamps input without selecting a form or chart type.
+Dialog Enter behavior follows the existing dialog metadata and accept-button
+contract. Common dimensions are captured before plot layout adjustment, preserving
+the existing first-snapshot and image-size behavior.
+
 Snapshot construction and JSON serialization still happen before the
 unchanged-state check; measure that path before introducing a dirty-state system.
 

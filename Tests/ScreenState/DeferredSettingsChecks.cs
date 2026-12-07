@@ -27,6 +27,14 @@ internal static class DeferredSettingsChecks
         state = Snapshot();
         Require(state.GetProperty("saves").GetArrayLength() > 0,
             "The main screen could not project its embedded Saves from the full owner tree.");
+        var saves = screen.Controls.OfType<PracticeSaveForm>().Single();
+        using var guidanceFont = LabPlusTheme.Ui(9.5f);
+        var guidance = new UiText { Text = new string('x', 221), Font = guidanceFont };
+        saves.Controls.Add(guidance);
+        var projectedGuidance = Snapshot().GetProperty("saves").EnumerateArray()
+            .Single(node => node.GetProperty("text").GetString() == guidance.Text);
+        Require(!projectedGuidance.GetProperty("collapsible").GetBoolean(),
+            "Embedded Saves collapsed its prerequisite guidance under the main screen's default policy.");
         fixture.Send("setting", "distance", 155, slider: true);
         Require(Snapshot().GetProperty("distance").GetInt32() == 155,
             "An action through the screen contract did not update published main state.");

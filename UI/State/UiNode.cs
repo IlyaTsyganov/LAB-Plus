@@ -220,9 +220,27 @@ internal sealed class UiToolTip : IDisposable
     public void SetToolTip(UiNode node,string? text)=>node.ToolTipText=text;
     public void Dispose() { }
 }
+// A zero fixed width preserves the plot's current width.
+internal readonly record struct UiPlotLayout(int FixedWidth, int MaximumHeight);
+
 internal abstract class UiPlot : UiNode
 {
+    internal virtual UiPlotLayout BrowserLayout => new(0, 300);
+
     protected UiPlot() { Size=new(800,280); }
+
+    internal virtual void BrowserMouse(string phase, MouseEventArgs e)
+    {
+        switch (phase)
+        {
+            case "down": OnMouseDown(e); break;
+            case "move": OnMouseMove(e); break;
+            case "up": OnMouseUp(e); break;
+            case "click": OnMouseClick(e); break;
+            case "wheel": OnMouseWheel(e); break;
+        }
+    }
+
     protected virtual void OnPaintBackground(PaintEventArgs e)=>e.Graphics.Clear(BackColor);
     protected virtual void OnPaint(PaintEventArgs e) { }
     public void DrawToBitmap(Bitmap bitmap,Rectangle rectangle) { using var g=Graphics.FromImage(bitmap);var e=new PaintEventArgs(g,rectangle);OnPaintBackground(e);OnPaint(e); }
