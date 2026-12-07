@@ -1,13 +1,7 @@
 #pragma once
+#include "level_identity.h"
 #include "scene_model.h"
 #include "spatial_index.h"
-struct LevelIdentity {
-    uintptr_t map=0,world=0;
-    std::string name;
-    bool operator==(const LevelIdentity& other) const { return map==other.map&&world==other.world&&name==other.name; }
-    bool operator!=(const LevelIdentity& other) const { return !(*this==other); }
-    explicit operator bool() const { return map&&world&&!name.empty(); }
-};
 static LevelIdentity readLevelIdentity(const WallMemory& memory,uintptr_t base,const GameProfile& profile) {
     LevelIdentity result;
     uintptr_t system=0,player=0,physics=0,havok=0,wrapper=0,text=0; uint32_t length=0,state=0;

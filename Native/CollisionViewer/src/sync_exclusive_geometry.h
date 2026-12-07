@@ -1,4 +1,5 @@
 #pragma once
+#include "sync_geometry_model.h"
 
 struct SyncExclusivePoint { double x=0,y=0; };
 using SyncExclusivePolygon=std::vector<SyncExclusivePoint>;

@@ -1,4 +1,5 @@
 #pragma once
+#include "level_identity.h"
 #include "meathook_api.h"
 #include "debug_hud_stack.h"
 

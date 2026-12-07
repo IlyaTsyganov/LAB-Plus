@@ -163,6 +163,15 @@ completed snapshots. Spatial indexing/BVH and geometry caching already exist.
 and identity values without Windows, Vulkan or memory-reading dependencies.
 Readers and renderers use those same types; fixtures do not maintain copied DTOs.
 
+[level_identity.h](Native/CollisionViewer/src/level_identity.h) owns the map/world/name
+identity shared by runtime observations. The finisher contracts live in
+[sync_geometry_model.h](Native/CollisionViewer/src/sync_geometry_model.h) and
+[sync_target_model.h](Native/CollisionViewer/src/sync_target_model.h). A target frame
+owns sampled values and shares immutable prepared geometry; its declaration does
+not import readers, geometry algorithms, Windows or Vulkan. Those consumers include
+the owning contracts explicitly. Reading, selection and HUD operations retain
+their existing owners.
+
 [spatial_index.h](Native/CollisionViewer/src/spatial_index.h) owns the index result
 and construction algorithm. It receives bounds explicitly and does not depend on
 Vulkan, game memory, IPC or `Mesh`. Scene owners adapt their data once, then retain

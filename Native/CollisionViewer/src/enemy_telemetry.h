@@ -1,4 +1,5 @@
 #pragma once
+#include "level_identity.h"
 #include "observation_code_profiles.h"
 
 // Read-only encounter membership and health. Every offset comes from reflected

@@ -1,4 +1,5 @@
 #pragma once
+#include "level_identity.h"
 
 // CSC retains the native mod-change flag after an interrupted weapon handoff.
 // An ordinary mod animation alone is not sufficient evidence of a chain.

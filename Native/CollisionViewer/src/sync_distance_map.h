@@ -1,4 +1,6 @@
 #pragma once
+#include "sync_geometry_model.h"
+#include "sync_target_model.h"
 
 // Enemy-anchored position diagram at the player's current foot height and
 // current aim scope. Runtime selector sites are explicitly snapshot data;

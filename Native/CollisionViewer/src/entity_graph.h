@@ -1,4 +1,5 @@
 #pragma once
+#include "level_identity.h"
 
 // A graph edge is a copied entity reference, never an inferred script event.
 struct GraphField { std::string name,type,ops; uint32_t offset=0,size=0; };

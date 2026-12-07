@@ -1,4 +1,5 @@
 #pragma once
+#include "sync_geometry_model.h"
 
 static SyncPlayerFootprint readSyncPlayerFootprint(const WallMemory& memory,uintptr_t player,uintptr_t map) {
     SyncPlayerFootprint result;uintptr_t physics=0,owner=0,afterPhysics=0;uint32_t type=0;int index=-1,afterIndex=-1;

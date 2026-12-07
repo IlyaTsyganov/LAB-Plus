@@ -1,4 +1,6 @@
 #pragma once
+#include "../src/sync_geometry_model.h"
+#include "../src/sync_target_model.h"
 
 static SyncTargetFrame distanceFixture() {
     SyncTargetFrame f;f.action=1;f.hasChainsaw=true;f.regionState="ready";f.selectionKnown=true;f.selectionTolerance=.381f;

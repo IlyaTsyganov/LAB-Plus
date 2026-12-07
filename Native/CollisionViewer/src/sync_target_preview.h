@@ -1,4 +1,7 @@
 #pragma once
+#include "sync_geometry_model.h"
+#include "level_identity.h"
+#include "sync_target_model.h"
 
 #include "sync_facing_regions.h"
 #include "sync_range_geometry.h"
@@ -11,52 +14,6 @@
 #include "sync_clearance_band.h"
 #include "sync_nearest_choice.h"
 
-struct SyncTargetFrame {
-    LevelIdentity level; EntityReference entity,blueprint;
-    ULONGLONG captured=0;
-    std::vector<SyncHitSphere> spheres;
-    std::vector<std::string> gloryKills,chainsaw,chainsawAnimations;
-    std::string selectedAnimation;
-    std::string automaticAnimation,automaticDetail;bool automaticResolved=false;
-    std::vector<SyncFacingRegion> regions;
-    std::vector<SyncChainsawRule> chainsawRules;
-    std::vector<SyncNativeChoice> nativeChoices;
-    std::vector<SyncNativeChoice> aimSelectorSites;
-    std::vector<std::string> gloryKillOrder;
-    std::vector<SyncNativeChoice> selectorOrder;
-    bool nearestChoiceKnown=false,nearestSelectionCurrent=false;
-    std::vector<SyncAnimationRule> animationRules;
-    std::string enemyDefinition;
-    SyncAimFrame aim;
-    SyncJointFocus jointFocus;
-    bool retainedTarget=false;
-    SyncAimFrame retainedAim;SyncJointFocus retainedFocus;
-    bool retainedSelectionKnown=false,retainedNearestKnown=false;float retainedSelectionTolerance=0;
-    SyncFacingPose retainedSelectionPose;std::vector<SyncChainsawRule> retainedChainsawRules;
-    SyncPlayerFootprint playerFootprint;
-    float shotBounds[6]{};
-    SyncFacingPose facing{};
-    SyncRangeLimits ranges{};
-    Vec3 viewPosition{},viewTarget{};
-    int action=0;
-    float incomingYaw=0;
-    std::string regionState="waiting";
-    std::string phase="waiting",group;
-    float distance=0;
-    bool candidatesReady=false,hasChainsaw=false;
-    bool rulesCoherent=true;
-    bool pendingGloryKill=false,pendingChainsaw=false;
-    bool selectionKnown=false;
-    float selectionTolerance=0;
-    std::shared_ptr<const SyncExclusiveGuide> exclusiveGuide;
-    std::shared_ptr<const SyncExclusiveGuide> referenceGuide;
-    std::shared_ptr<const SyncSectorMesh> sectorMesh;
-    std::shared_ptr<const SyncSectorMesh> originSectorMesh,clearanceBandMesh;
-    std::shared_ptr<const SyncAimPartMesh> aimPartMesh;
-    std::string aimPartAnimation;int aimPartAction=-1;EntityReference aimPartEntity;
-    uint64_t aimPartSignature=0;
-    SyncSectorTone sectorTone=SyncSectorTone::Reference;bool sectorToneKnown=false;
-};
 static bool syncPreviewProfile(const GameProfile& p) { return syncPatchFor(p)!=nullptr; }
 static bool syncPreviewCode(const WallMemory& memory,uintptr_t base) {
     if(syncPatch().modern)return syncPatchCodeMatches(memory,base);

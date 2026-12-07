@@ -1,3 +1,4 @@
+#include "../src/level_identity.h"
 #include "../src/vulkan_layer.cpp"
 
 // Optional integration audit of user-supplied EXEs. They are mapped as data,

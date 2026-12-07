@@ -1,4 +1,6 @@
 #pragma once
+#include "../src/sync_geometry_model.h"
+#include "../src/sync_target_model.h"
 
 struct CapturedSyncDeclaration {
     std::string declaration,state,groups;int action=0;uint32_t quadrants=0;

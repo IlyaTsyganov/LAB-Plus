@@ -1,4 +1,5 @@
 #pragma once
+#include "sync_geometry_model.h"
 #include <tuple>
 #include "sync_enemy_catalog.h"
 

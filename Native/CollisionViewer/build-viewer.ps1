@@ -22,6 +22,7 @@ $suites = [ordered]@{
  'debug_hud_render_tests.cpp'='DebugHudRenderTests';
  'sync_interaction_tests.cpp'='SyncInteractionTests';
  'sync_target_tests.cpp'='SyncTargetTests';
+ 'sync_target_model_tests.cpp'='SyncTargetModelTests';
  'performance_tests.cpp'='PerformanceTests';
  'spatial_index_tests.cpp'='SpatialIndexTests';
  'view_geometry_tests.cpp'='ViewGeometryTests';

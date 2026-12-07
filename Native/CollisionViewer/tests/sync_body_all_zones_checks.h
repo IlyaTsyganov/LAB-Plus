@@ -1,4 +1,6 @@
 #pragma once
+#include "../src/sync_geometry_model.h"
+#include "../src/sync_target_model.h"
 
 static unsigned expectedNativeBodyColour(const SyncTargetFrame& frame,const std::vector<SyncAimRequirement>& scopes,const std::string& group,unsigned quadrant) {
     bool accepted=false,named=false,lower=false;

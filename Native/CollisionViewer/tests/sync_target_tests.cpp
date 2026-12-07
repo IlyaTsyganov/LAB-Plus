@@ -1,4 +1,7 @@
+#include "../src/sync_geometry_model.h"
+#include "../src/level_identity.h"
 #include "../src/vulkan_layer.cpp"
+#include "../src/sync_target_model.h"
 #include "../src/sync_distance_map.h"
 #include <limits>
 static void requireTarget(bool pass,const char* message) {if(!pass){fprintf(stderr,"FAIL: %s\n",message);exit(1);}}

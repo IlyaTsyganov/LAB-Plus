@@ -1,4 +1,5 @@
 #pragma once
+#include "level_identity.h"
 
 using InvisibleEnemyRow=EnemyTelemetryRow;
 struct InvisibleTimerRow {

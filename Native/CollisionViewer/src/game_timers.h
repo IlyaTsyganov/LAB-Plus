@@ -1,4 +1,5 @@
 #pragma once
+#include "level_identity.h"
 
 // Read-only timer observations. A value is published only when its reflected
 // type and time domain are known; a missing source never becomes a stopwatch.

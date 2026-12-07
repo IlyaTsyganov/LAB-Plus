@@ -1,26 +1,8 @@
 #pragma once
+#include "sync_geometry_model.h"
 
 static bool syncRangeFinite(Vec3 p) {return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&fabsf(p.x)<1e6f&&fabsf(p.y)<1e6f&&fabsf(p.z)<1e6f;}
 
-struct SyncRangeLimits {
-    bool known=false,ignoreQuickLunge=false;
-    float gloryKillTarget=0,chainsawTarget=0,lunge=0,modifier=0;
-    Vec3 eyeOffset{},viewTargetOffset{},playerOrigin{},aimOrigin{};
-    float modelViewOffset=0;
-    std::string detail="Range data unavailable";
-};
-struct SyncRangePlane {Vec3 n{};double d=0;};
-struct SyncRangeBall {Vec3 center{};float radius=0;bool horizontal=false;};
-struct SyncRangeVolume {
-    std::string name;
-    Vec3 interior{};
-    std::vector<SyncRangePlane> planes;
-    std::vector<SyncRangeBall> balls;
-    bool current=false;
-    unsigned facingPlanes=0;
-    bool wideFacing=false;Vec3 facingOrigin{};float facingCenter=0,facingHalf=0;
-};
-struct SyncPlayerFootprint {bool known=false;Vec3 minimum{},maximum{};};
 static float syncFootprintRadius(const SyncPlayerFootprint& body){return .5f*hypotf(body.maximum.x-body.minimum.x,body.maximum.y-body.minimum.y);}
 // A conservative horizontal clearance, not a change to the engine's
 // origin-based activation rule. Bounds come from the live physics collider.
