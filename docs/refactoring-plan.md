@@ -83,7 +83,7 @@ Local verification on 2026-12-01:
 | Check | Result and scope |
 | --- | --- |
 | Architecture | Passed scanner self-checks and compiled dependency rules: 575 types, no forbidden component edges or cycles; presentation cannot access HUD memory or hook implementation. |
-| Native build and fixtures | Both native DLLs built; all 26 automatic fixture executables passed and suite mapping/freshness checks passed. |
+| Native build and fixtures | Both native DLLs built; all 26 automatic fixture executables passed, along with source-to-binary mapping and binary-set checks. |
 | HUD | 413 checks passed, including five combined-launch policy checks and four shared-command contract checks. |
 | Launcher / updates / screen state | All Launcher fixtures, 33 update checks and 17/17 screen-state checks passed. |
 | InspectorPreview / VisualPreview | Passed real browser events, four main pages, tool windows and 125%/150% DPI checks. |

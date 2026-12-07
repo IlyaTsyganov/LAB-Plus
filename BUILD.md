@@ -88,8 +88,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
 Keep `LAB_LAYOUT_TEST_PATHS` empty for the portable fixture run. The native runner
 checks every `*_tests.cpp` against the MSVC build list, then runs `*Tests.exe`;
 manual probes are compiled but excluded from that automated set. It rejects
-missing and stale suite binaries. Rebuild before rerunning it after source or
-suite changes. New native suites must be added to both `build-viewer.cmd` and
+missing or unexpected suite binary names. It does not check whether an existing
+EXE was rebuilt after a source change. Rebuild before rerunning it after source
+or suite changes. New native suites must be added to both `build-viewer.cmd` and
 `build-viewer.ps1`.
 
 ## Check the actual interface
