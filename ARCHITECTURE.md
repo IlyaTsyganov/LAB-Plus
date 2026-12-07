@@ -124,6 +124,11 @@ The creator of a timer, worker, subscription, process handle or hook owns stoppi
 and disposing it. Late callbacks must return safely after shutdown. Do not block
 the UI thread waiting for a pipe connection or move mutable UI state into a worker.
 
+Presenter preparation checks disposal before starting and after each readiness
+await. A late successful first-frame capture cannot restart refresh or announce
+readiness after closure. The capture operation retains its bounded deadline;
+normal preparation still waits for rendered content and the first composited frame.
+
 Normal close first flushes pending settings. A failed flush cancels close before
 the launch token or command listener is stopped. `FormClosed` stops timers and
 the HUD monitor; context disposal stops the command server, ends research and

@@ -28,6 +28,10 @@ internal static class Program
             try
             {
                 await main.Workspace!.Ready.WaitAsync(TimeSpan.FromSeconds(30));
+                if (args.Contains("--workspace-prepare-only"))
+                {
+                    await WorkspacePrepareChecks.Run(main); exit = 0; return;
+                }
                 if (args.Contains("--browser-lifetime-only"))
                 {
                     await BrowserLifetimeChecks.Run(main); exit = 0; return;
@@ -66,6 +70,7 @@ internal static class Program
                     await SaveWorkflow(main, data, output); exit = 0; return;
                 }
                 await WorkspaceContractChecks.Run(main);
+                await WorkspacePrepareChecks.Run(main);
                 await BrowserLifetimeChecks.Run(main);
                 await Settle(main); await CompactChecks.Run(main,data,output);
                 await SliderSettingsChecks.Run(main, data, milliseconds => settingsClock += milliseconds);

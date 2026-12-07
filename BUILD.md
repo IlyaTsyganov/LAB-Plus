@@ -119,6 +119,11 @@ includes it. Headless ScreenState checks cover complete-owner publication even
 when a custom screen does not project controls. `--saves-only` exercises the
 embedded checkpoint workflow with isolated data.
 
+`--workspace-prepare-only` runs the deterministic close-during-preparation check.
+It gates the final capture in the actual presenter, disposes the screen and then
+completes capture successfully. Refresh must remain stopped and readiness canceled;
+repeated preparation must do no work. The full preview also includes this case.
+
 The standalone native `ViewGeometryTests.exe` and `VolumeHistoryTests.exe` cover
 camera visibility/picking and retained geometry lifetime without including the
 Vulkan layer. Both are part of the normal build and automatic fixture runner.
