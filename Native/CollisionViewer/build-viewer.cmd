@@ -75,6 +75,8 @@ cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\debug_hud_sta
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\enemy_telemetry_tests.cpp /Fo:build\enemy_telemetry_tests.obj /Fe:bin\EnemyTelemetryTests.exe user32.lib /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\enemy_bar_math_tests.cpp /Fo:build\enemy_bar_math_tests.obj /Fe:bin\EnemyBarMathTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\game_timer_tests.cpp /Fo:build\game_timer_tests.obj /Fe:bin\GameTimerTests.exe user32.lib /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\invisible_numbers_tests.cpp /Fo:build\invisible_numbers_tests.obj /Fe:bin\InvisibleNumbersTests.exe user32.lib /link /INCREMENTAL:NO

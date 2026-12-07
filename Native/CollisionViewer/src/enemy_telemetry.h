@@ -1,41 +1,9 @@
 #pragma once
+#include "enemy_telemetry_model.h"
 #include "observation_code_profiles.h"
 
 // Read-only encounter membership and health. Every offset comes from reflected
 // fields, including the health-component stride (88 bytes in 1.0, 96 in 5.1).
-struct EnemyPartPose {
-    uintptr_t decl=0;
-    uint32_t animator=~0u,renderModel=~0u,animDecl=~0u,joints=~0u,deferred=~0u;
-    uint32_t origin=~0u,axis=~0u,scale=~0u;
-    uint16_t joint=0;
-    Vec3 translation{};
-};
-struct EnemyTelemetryRow {
-    EntityReference entity;
-    uint32_t encounterId=0,encounterGeneration=0;
-    std::string encounter,name;
-    double health=0,maximum=0;
-    bool staggerKnown=false,staggerActive=false;
-    double staggerSeconds=0;
-    int32_t painReaction=-1;
-    int64_t staggerDeadline=0,staggerDuration=0;
-    uint32_t staggerVolatileOffset=~0u,staggerPainOffset=~0u,staggerReactionOffset=~0u,staggerFinishOffset=~0u,staggerLengthOffset=~0u;
-    bool maximumKnown=false,positionKnown=false;
-    Vec3 top{};
-    double staggerThreshold=-1;
-    float extraHeight=0;
-    bool showEmpty=false;
-    uint8_t part=0;
-    EnemyPartPose partPose;
-    uint32_t physicsOffset=~0u,worldBoundsOffset=~0u,physicsMapOffset=~0u;
-    uint32_t healthOffset=~0u,deadOffset=~0u;
-};
-struct EnemyTelemetryCapture {
-    std::string state="metadata_pending",detail;
-    uint32_t unavailable=0;
-    std::vector<EnemyTelemetryRow> enemies;
-    std::vector<EnemyTelemetryRow> barEnemies;
-};
 static const GraphField* enemyTelemetryField(const GraphType& schema,const char* name) {
     for(const auto& field:schema.fields) if(field.name==name) return &field; return nullptr;
 }

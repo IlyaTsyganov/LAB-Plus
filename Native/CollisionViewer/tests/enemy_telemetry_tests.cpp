@@ -1,4 +1,6 @@
 #include "../src/vulkan_layer.cpp"
+#include "../src/enemy_bar_math.h"
+#include "../src/enemy_telemetry_model.h"
 #include "../src/enemy_telemetry.h"
 static void expect(bool value,const char* message) { if(!value) { fprintf(stderr,"FAIL: %s\n",message); exit(1); } }
 template<class T> static void put(void* data,size_t offset,T value) { memcpy(static_cast<unsigned char*>(data)+offset,&value,sizeof(value)); }

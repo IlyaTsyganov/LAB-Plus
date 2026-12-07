@@ -163,6 +163,13 @@ completed snapshots. Spatial indexing/BVH and geometry caching already exist.
 and identity values without Windows, Vulkan or memory-reading dependencies.
 Readers and renderers use those same types; fixtures do not maintain copied DTOs.
 
+[enemy_telemetry_model.h](Native/CollisionViewer/src/enemy_telemetry_model.h) owns
+published enemy observations, including identity and known/unavailable flags.
+[enemy_bar_math.h](Native/CollisionViewer/src/enemy_bar_math.h) owns phase-health
+conversion and family-specific anchor heights. Both compile without Windows,
+Vulkan or memory readers. Layout resolution, guarded memory reads and capture
+remain in the telemetry adapters; the value model does not infer missing data.
+
 [spatial_index.h](Native/CollisionViewer/src/spatial_index.h) owns the index result
 and construction algorithm. It receives bounds explicitly and does not depend on
 Vulkan, game memory, IPC or `Mesh`. Scene owners adapt their data once, then retain

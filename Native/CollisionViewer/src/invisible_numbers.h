@@ -1,4 +1,5 @@
 #pragma once
+#include "enemy_telemetry_model.h"
 
 using InvisibleEnemyRow=EnemyTelemetryRow;
 struct InvisibleTimerRow {

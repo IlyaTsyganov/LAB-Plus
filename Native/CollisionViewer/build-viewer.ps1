@@ -18,6 +18,7 @@ $suites = [ordered]@{
  'health_bar_render_tests.cpp'='HealthBarRenderTests';
  'speedrun_tech_tests.cpp'='SpeedrunTechTests';
  'enemy_telemetry_tests.cpp'='EnemyTelemetryTests'; 'game_timer_tests.cpp'='GameTimerTests'; 'invisible_numbers_tests.cpp'='InvisibleNumbersTests';
+ 'enemy_bar_math_tests.cpp'='EnemyBarMathTests';
  'debug_hud_stack_tests.cpp'='DebugHudStackTests';
  'debug_hud_render_tests.cpp'='DebugHudRenderTests';
  'sync_interaction_tests.cpp'='SyncInteractionTests';
