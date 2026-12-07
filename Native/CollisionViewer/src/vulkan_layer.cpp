@@ -38,6 +38,7 @@ extern "C" {
 #include "scene_model.h"
 #include "entity_metadata.h"
 #include "labplus_paths.h"
+#include "viewer_settings_parser.h"
 #include "spatial_index.h"
 
 #define EXPORT extern "C" __declspec(dllexport)
@@ -480,8 +481,8 @@ static void updateViewerSettings(bool force=false) {
         std::array<std::string,2> names;unsigned index=0;
         for(const auto* key:{L"SyncGloryKillAnimation",L"SyncChainsawAnimation"}) {
             wchar_t buffer[182]{};const DWORD length=GetPrivateProfileStringW(L"Viewer",key,L"",buffer,182,settingsPath.c_str());
-            bool valid=length<=180;for(DWORD i=0;i<length;++i){const auto c=buffer[i];if(!((c>=L'a'&&c<=L'z')||(c>=L'A'&&c<=L'Z')||(c>=L'0'&&c<=L'9')||c==L'_'||c==L'.'||c==L'/'||c==L'-'))valid=false;}
-            if(valid)for(DWORD i=0;i<length;++i)names[index].push_back(static_cast<char>(buffer[i]));++index;
+            names[index] = parseSyncAnimationKey(std::wstring_view(buffer, length));
+            ++index;
         }
         std::atomic_store(&syncAnimationSelection,std::make_shared<const std::array<std::string,2>>(std::move(names)));
     }

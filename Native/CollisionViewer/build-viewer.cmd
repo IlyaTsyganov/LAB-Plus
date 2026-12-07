@@ -61,6 +61,8 @@ cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\vulkan_smoke.
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\appearance_tests.cpp /Fo:build\appearance_tests.obj /Fe:bin\AppearanceTests.exe user32.lib /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\viewer_settings_parser_tests.cpp /Fo:build\viewer_settings_parser_tests.obj /Fe:bin\ViewerSettingsParserTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\performance_tests.cpp /Fo:build\performance_tests.obj /Fe:bin\PerformanceTests.exe user32.lib /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\spatial_index_tests.cpp /Fo:build\spatial_index_tests.obj /Fe:bin\SpatialIndexTests.exe /link /INCREMENTAL:NO

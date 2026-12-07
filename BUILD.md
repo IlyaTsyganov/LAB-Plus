@@ -115,6 +115,11 @@ The standalone native `ViewGeometryTests.exe` and `VolumeHistoryTests.exe` cover
 camera visibility/picking and retained geometry lifetime without including the
 Vulkan layer. Both are part of the normal build and automatic fixture runner.
 
+`ViewerSettingsParserTests.exe` checks textual scale, RGB, opacity and animation
+keys with its production header first and without Windows or Vulkan. Existing
+native integration fixtures also check INI defaults, live reload, independent
+animation selections and invalid-key clearing. Rebuild before running them.
+
 Inspect the generated screenshots as well as the exit status. These checks cover
 browser events, windows and DPI scaling; they are outside the PR workflow.
 Live game, per-patch behavior, GPU rendering and performance acceptance still

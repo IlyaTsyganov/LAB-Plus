@@ -158,6 +158,12 @@ composition point and Vulkan adapter. Scene preparation already runs through
 [runtime_scene.h](Native/CollisionViewer/src/runtime_scene.h); the renderer consumes
 completed snapshots. Spatial indexing/BVH and geometry caching already exist.
 
+[viewer_settings_parser.h](Native/CollisionViewer/src/viewer_settings_parser.h)
+interprets textual scale, color, opacity and bounded animation keys without I/O
+or mutable settings state. The native settings bridge retains Win32 INI reads,
+polling, key-specific defaults and the order of application and publication.
+An invalid value therefore keeps its existing caller-specific behavior.
+
 [scene_model.h](Native/CollisionViewer/src/scene_model.h) and
 [entity_identity.h](Native/CollisionViewer/src/entity_identity.h) own shared scene
 and identity values without Windows, Vulkan or memory-reading dependencies.

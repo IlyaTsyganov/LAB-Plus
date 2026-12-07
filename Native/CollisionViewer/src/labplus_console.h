@@ -1,4 +1,5 @@
 #pragma once
+#include "viewer_settings_parser.h"
 #include "labplus_cvar_definitions.h"
 #include <bcrypt.h>
 #pragma comment(lib,"bcrypt.lib")
