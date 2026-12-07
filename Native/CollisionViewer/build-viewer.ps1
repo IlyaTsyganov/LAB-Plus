@@ -26,6 +26,7 @@ $suites = [ordered]@{
  'reflection_schema_tests.cpp'='ReflectionSchemaTests';
  'sync_target_reader_tests.cpp'='SyncTargetReaderTests';
  'sync_target_guidance_tests.cpp'='SyncTargetGuidanceTests';
+ 'sync_target_presentation_tests.cpp'='SyncTargetPresentationTests';
  'performance_tests.cpp'='PerformanceTests';
  'spatial_index_tests.cpp'='SpatialIndexTests';
  'view_geometry_tests.cpp'='ViewGeometryTests';

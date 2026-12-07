@@ -186,6 +186,12 @@ Its automatic-selection state belongs to the level/target selection operation.
 Rule pointers borrow the caller's frame; prepared geometry uses the frame's shared
 ownership. This boundary imports neither process readers nor mutable draw caches.
 
+[sync_target_presentation.h](Native/CollisionViewer/src/sync_target_presentation.h)
+prepares text, bounded candidate-name windows and vertices from sampled values.
+Candidate windows own copied names and use a caller-provided 64-bit millisecond
+clock. `SyncTargetHud`, draw-time refresh and the single published frame remain
+together in `sync_target_preview.h`, which coordinates the live session.
+
 [spatial_index.h](Native/CollisionViewer/src/spatial_index.h) owns the index result
 and construction algorithm. It receives bounds explicitly and does not depend on
 Vulkan, game memory, IPC or `Mesh`. Scene owners adapt their data once, then retain

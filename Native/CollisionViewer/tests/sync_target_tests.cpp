@@ -1,3 +1,4 @@
+#include "../src/sync_target_presentation.h"
 #include "../src/sync_target_guidance.h"
 #include "../src/sync_geometry_model.h"
 #include "../src/level_identity.h"

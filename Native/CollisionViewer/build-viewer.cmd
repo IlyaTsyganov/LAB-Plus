@@ -89,6 +89,8 @@ cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\sync_interact
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\reflection_schema_tests.cpp /Fo:build\reflection_schema_tests.obj /Fe:bin\ReflectionSchemaTests.exe /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\sync_target_presentation_tests.cpp /Fo:build\sync_target_presentation_tests.obj /Fe:bin\SyncTargetPresentationTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\sync_target_guidance_tests.cpp /Fo:build\sync_target_guidance_tests.obj /Fe:bin\SyncTargetGuidanceTests.exe /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\sync_target_reader_tests.cpp /Fo:build\sync_target_reader_tests.obj /Fe:bin\SyncTargetReaderTests.exe /link /INCREMENTAL:NO

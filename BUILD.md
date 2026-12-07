@@ -130,6 +130,11 @@ the process reader. It checks native priorities and ties, manual/automatic choic
 borrowed rules, reference regions and prepared-geometry lifetime/invalidation.
 Recorded integration goldens remain in the full native fixture set.
 
+`SyncTargetPresentationTests.exe` checks exact text/locale, 124/125 ms candidate
+windows, identity reset, ready-empty/pending data, the bounded candidate prefix
+and appended vertex order/payloads. Its first include is the production presentation
+header, without Windows, Vulkan or a process reader.
+
 Inspect the generated screenshots as well as the exit status. These checks cover
 browser events, windows and DPI scaling; they are outside the PR workflow.
 Live game, per-patch behavior, GPU rendering and performance acceptance still

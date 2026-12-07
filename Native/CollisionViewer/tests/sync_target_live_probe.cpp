@@ -1,3 +1,4 @@
+#include "../src/sync_target_presentation.h"
 #include "../src/vulkan_layer.cpp"
 
 // External, bounded, read-only check of the exact production reader. This
