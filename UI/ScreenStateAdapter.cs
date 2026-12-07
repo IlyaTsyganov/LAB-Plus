@@ -30,6 +30,18 @@ internal sealed class ScreenStateAdapter : IDisposable
         return CaptureVisible(roots.Where(attached.Contains));
     }
 
+    internal string[] RetainedIds()
+    {
+        if (_disposed) return [];
+        // A custom screen may publish without projecting any controls. Ownership
+        // must still follow its complete model, including hidden and inactive nodes.
+        PruneDetachedState();
+        var ids = new string[_controls.Count + _nodes.Count];
+        _controls.Keys.CopyTo(ids, 0);
+        _nodes.Keys.CopyTo(ids, _controls.Count);
+        return ids;
+    }
+
     private object[] CaptureVisible(IEnumerable<UiNode> roots) => roots
         .Where(c => !c.IsDisposed && c.Visible && (c is not UiText || !string.IsNullOrWhiteSpace(c.Text)))
         .Select(Capture).ToArray();
@@ -88,7 +100,8 @@ internal sealed class ScreenStateAdapter : IDisposable
                 node["kind"] = "button"; node["primary"] = button is WorkspaceButton { Primary: true }; node["icon"] = button.Icon; break;
             case UiText label:
                 node["kind"] = "label"; node["heading"] = label.Font.SizeInPoints >= 15;
-                node["collapsible"] = label.FindForm() is not PracticeSaveForm && label.Font.SizeInPoints <= 9.5f && label.Text.Length > 220;
+                node["collapsible"] = label.FindForm()?.WorkspaceDescription.CollapseLongText != false
+                    && label.Font.SizeInPoints <= 9.5f && label.Text.Length > 220;
                 node["small"] = label.Font.SizeInPoints <= 9.5f || label.Text.Length > 160; break;
             case UiInput text:
                 node["kind"] = text.Multiline ? "textarea" : "text"; node["value"] = text.Text;
@@ -136,12 +149,17 @@ internal sealed class ScreenStateAdapter : IDisposable
                 break;
             case UiGroup group:
                 node["kind"] = "group"; node["children"] = CaptureVisible(group.Controls.Cast<UiNode>()); break;
-            case MotionPlot or EntityGraphCanvas or PlaneProjection:
-                if(control is PlaneProjection)control.Width=340;
-                int cap = (int)((control is PlaneProjection ? 280 : 300) * scale);
-                control.MaximumSize = new Size(0, cap);
-                if (control.Height > cap) control.Height = cap;
-                node["kind"] = "canvas"; node["image"] = Picture(control); node["actions"]=CaptureVisible(control.Controls); break;
+            case UiPlot plot:
+                // Preserve the common snapshot dimensions captured before these limits.
+                var layout = plot.BrowserLayout;
+                if (layout.FixedWidth > 0) plot.Width = layout.FixedWidth;
+                int cap = (int)(layout.MaximumHeight * scale);
+                plot.MaximumSize = new Size(0, cap);
+                if (plot.Height > cap) plot.Height = cap;
+                node["kind"] = "canvas";
+                node["image"] = Picture(plot);
+                node["actions"] = CaptureVisible(plot.Controls);
+                break;
             case UiStack panel:
                 node["kind"] = "column"; node["children"] = CaptureVisible(panel.Controls.Cast<UiNode>()); break;
             default:
@@ -179,7 +197,7 @@ internal sealed class ScreenStateAdapter : IDisposable
     private object[] CaptureTree(UiTreeNodes nodes) => nodes.Cast<UiTreeNode>().Select(n => new
     { id = Id(n), text = n.Text, check = n.Checked, expanded = n.IsExpanded, hasChildren = n.Nodes.Count > 0, nodes = n.IsExpanded ? CaptureTree(n.Nodes) : [] }).Cast<object>().ToArray();
 
-    private string Picture(UiNode control)
+    private string Picture(UiPlot control)
     {
         if (!_pictures.TryGetValue(control, out var entry))
         {
@@ -190,7 +208,7 @@ internal sealed class ScreenStateAdapter : IDisposable
         if (!entry.Dirty) return entry.Image;
         if (control.Width <= 0 || control.Height <= 0) return "";
         using var bitmap = new Bitmap(control.Width, control.Height);
-        ((UiPlot)control).DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size));
+        control.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size));
         using var stream = new MemoryStream(); bitmap.Save(stream, ImageFormat.Png);
         string data = "data:image/png;base64," + Convert.ToBase64String(stream.ToArray());
         _pictures[control] = (false, data); return data;
@@ -263,24 +281,23 @@ internal sealed class ScreenStateAdapter : IDisposable
             case "rows-all" when control is UiTable { MultiSelect: true, ShowSelectionChecks: true } allGrid:
                 allGrid.SelectAllRows(); break;
             case "more" when control is UiTable grid: _limits[grid] = Math.Min(grid.RowCount, _limits.GetValueOrDefault(grid, 200) + 200); break;
-            case "mouse" when control is MotionPlot or EntityGraphCanvas or PlaneProjection:
-                Mouse(control, message); break;
+            case "mouse" when control is UiPlot plot:
+                Mouse(plot, message);
+                break;
         }
         _form.Workspace?.Publish(true);
     }
-    private void Mouse(UiNode control, JsonElement message)
+    private void Mouse(UiPlot control, JsonElement message)
     {
-        string? phase = message.GetProperty("phase").GetString();
-        string? method = phase switch { "down" => "OnMouseDown", "move" => "OnMouseMove", "up" => "OnMouseUp", "click" => "OnMouseClick", "wheel" => "OnMouseWheel", _ => null };
-        if (method is null) return;
+        string phase = message.GetProperty("phase").GetString() ?? "";
+        if (phase is not ("down" or "move" or "up" or "click" or "wheel")) return;
         int x = Math.Clamp((int)(message.GetProperty("x").GetDouble() * control.Width), 0, Math.Max(0, control.Width-1));
         int y = Math.Clamp((int)(message.GetProperty("y").GetDouble() * control.Height), 0, Math.Max(0, control.Height-1));
         int button = message.GetProperty("button").GetInt32();
         var buttons = button == 2 ? MouseButtons.Right : button == 1 ? MouseButtons.Left : MouseButtons.None;
         int delta = message.TryGetProperty("delta", out var wheel) ? Math.Clamp(wheel.GetInt32(), -1920, 1920) : 0;
         var args = new MouseEventArgs(buttons, phase is "down" or "click" ? 1 : 0, x, y, delta);
-        if (control is EntityGraphCanvas graph) graph.BrowserMouse(phase!, args);
-        else control.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(control, [args]);
+        control.BrowserMouse(phase, args);
         if (_pictures.TryGetValue(control, out var picture)) _pictures[control] = (true, picture.Image);
     }
     internal void Key(JsonElement message)
@@ -296,7 +313,11 @@ internal sealed class ScreenStateAdapter : IDisposable
         if (id.Length > 0 && control is null) return;
         var form = control?.FindForm() ?? _form;
         if (code == Keys.Escape) { form.CancelButton?.PerformClick(); return; }
-        if (form is WorkspaceMessageForm && code == Keys.Enter) { form.AcceptButton?.PerformClick(); return; }
+        if (form.WorkspaceDescription.Dialog && code == Keys.Enter)
+        {
+            form.AcceptButton?.PerformClick();
+            return;
+        }
         var args = new KeyEventArgs(code);
         if (control is { Enabled: true }) typeof(UiNode).GetMethod("OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(control, [args]);
         if (!args.Handled) typeof(UiNode).GetMethod("OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(form, [args]);

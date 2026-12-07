@@ -30,7 +30,9 @@ extern "C" {
 #include <vector>
 #include <share.h>
 #include "game_camera.h"
+#include "game_timer_model.h"
 #include "view_geometry.h"
+#include "volume_outline_geometry.h"
 #include "shaders_spirv.h"
 #include "eternal_ui2_font.h"
 #include "depth_state.h"
@@ -38,6 +40,7 @@ extern "C" {
 #include "scene_model.h"
 #include "entity_metadata.h"
 #include "labplus_paths.h"
+#include "viewer_settings_parser.h"
 #include "spatial_index.h"
 
 #define EXPORT extern "C" __declspec(dllexport)
@@ -480,8 +483,8 @@ static void updateViewerSettings(bool force=false) {
         std::array<std::string,2> names;unsigned index=0;
         for(const auto* key:{L"SyncGloryKillAnimation",L"SyncChainsawAnimation"}) {
             wchar_t buffer[182]{};const DWORD length=GetPrivateProfileStringW(L"Viewer",key,L"",buffer,182,settingsPath.c_str());
-            bool valid=length<=180;for(DWORD i=0;i<length;++i){const auto c=buffer[i];if(!((c>=L'a'&&c<=L'z')||(c>=L'A'&&c<=L'Z')||(c>=L'0'&&c<=L'9')||c==L'_'||c==L'.'||c==L'/'||c==L'-'))valid=false;}
-            if(valid)for(DWORD i=0;i<length;++i)names[index].push_back(static_cast<char>(buffer[i]));++index;
+            names[index] = parseSyncAnimationKey(std::wstring_view(buffer, length));
+            ++index;
         }
         std::atomic_store(&syncAnimationSelection,std::make_shared<const std::array<std::string,2>>(std::move(names)));
     }
@@ -556,6 +559,7 @@ static bool debugHudEngineVisible(const MeathookHudApi* api) {
 #include "game_timers.h"
 #include "speedrun_techs.h"
 #include "sync_target_preview.h"
+#include "sync_target_presentation.h"
 #include "invisible_numbers.h"
 #include "invisible_numbers_capture.h"
 #include "enemy_health_bars.h"
@@ -746,20 +750,7 @@ static uint32_t collectVertices(const GameCamera& camera,std::vector<Vertex>& ou
         for(size_t i=0;i+1<lines.size();i+=2) {
             Vec3 a=positions?(*positions)[firstLine+i]:mesh->world(lines[i]);
             Vec3 b=positions?(*positions)[firstLine+i+1]:mesh->world(lines[i+1]);
-            if(sharedOutline||style.dashed) {
-                const float dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z;
-                auto point=[&](float t) { return Vec3{a.x+dx*t,a.y+dy*t,a.z+dz*t}; };
-                if(sharedOutline) {
-                    const float length=sqrtf(dx*dx+dy*dy+dz*dz);
-                    const auto count=static_cast<unsigned>(std::clamp(std::ceil(length/.3f),1.f,48.f));
-                    for(unsigned segment=0;segment<count;++segment) {
-                        append(point(float(segment)/count),style.line);
-                        append(point((float(segment)+.55f)/count),style.line);
-                    }
-                } else for(unsigned segment=0;segment<3;++segment) {
-                    append(point(float(segment)*.4f),style.line); append(point(float(segment)*.4f+.2f),style.line);
-                }
-            } else { append(a,style.line); append(b,style.line); }
+            appendVolumeOutline(output, a, b, style.line, sharedOutline, style.dashed);
         }
         ++drawn[mesh->kind]; segments[mesh->kind]+=static_cast<uint32_t>(mesh->geometry->lines.size()/2);
     }

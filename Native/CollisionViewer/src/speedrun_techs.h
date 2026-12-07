@@ -1,4 +1,5 @@
 #pragma once
+#include "level_identity.h"
 
 struct SpeedrunTechRow { std::string key,label,state="unavailable",detail; bool verified=false; };
 struct SpeedrunTechSnapshot { std::vector<SpeedrunTechRow> rows; };

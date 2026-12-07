@@ -1,4 +1,8 @@
 #pragma once
+#include "../src/sync_target_presentation.h"
+#include "../src/sync_target_guidance.h"
+#include "../src/sync_geometry_model.h"
+#include "../src/sync_target_model.h"
 
 static SyncTargetFrame loadRightArmPose(GameCamera& camera) {
     SyncTargetFrame frame;frame.selectedAnimation="kill_front_rightarm";frame.regionState="ready";frame.ranges.known=true;

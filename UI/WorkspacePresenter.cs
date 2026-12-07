@@ -35,17 +35,28 @@ internal sealed class WorkspacePresenter : IDisposable
         host.Presenter = this;
         _refresh.Tick+=(_,_)=>Publish();
     }
-    internal async Task Prepare()
+    internal async Task Prepare(Func<Task>? captureFirstFrame = null)
     {
-        var clock=System.Diagnostics.Stopwatch.StartNew();
-        WorkspaceWindows.Trace("bind "+_form.GetType().Name);Publish(true);await _rendered.Task.WaitAsync(TimeSpan.FromSeconds(20));
-        WorkspaceWindows.Trace("layout ready "+_form.GetType().Name);
+        if (_disposed) return;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        WorkspaceWindows.Trace("bind " + _form.GetType().Name);
+        Publish(true);
+        await _rendered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        if (_disposed) return;
+        WorkspaceWindows.Trace("layout ready " + _form.GetType().Name);
         // Force the first composited frame while the host is still hidden. It
         // becomes visible only after the actual UI, fonts and state are ready.
-        await _browser.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.captureScreenshot","{\"format\":\"png\",\"fromSurface\":true,\"optimizeForSpeed\":true,\"captureBeyondViewport\":false}").WaitAsync(TimeSpan.FromSeconds(5));
-        PrepareMilliseconds=clock.ElapsedMilliseconds;StartupStage="first frame ready";
-        WorkspaceWindows.Trace("frame ready "+_form.GetType().Name+" "+PrepareMilliseconds+"ms");
-        _refresh.Start();_ready.TrySetResult();
+        Task capture = captureFirstFrame is null
+            ? _browser.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", "{\"format\":\"png\",\"fromSurface\":true,\"optimizeForSpeed\":true,\"captureBeyondViewport\":false}")
+            : captureFirstFrame();
+        await capture.WaitAsync(TimeSpan.FromSeconds(5));
+        // Successful in-flight I/O must not restart resources after disposal.
+        if (_disposed) return;
+        PrepareMilliseconds = clock.ElapsedMilliseconds;
+        StartupStage = "first frame ready";
+        WorkspaceWindows.Trace("frame ready " + _form.GetType().Name + " " + PrepareMilliseconds + "ms");
+        _refresh.Start();
+        _ready.TrySetResult();
     }
     internal void Message(CoreWebView2WebMessageReceivedEventArgs e)
     {
@@ -111,7 +122,10 @@ internal sealed class WorkspacePresenter : IDisposable
     {
         if (_disposed || _browser.CoreWebView2 is null) return;
         object state = _form.WorkspaceSnapshot(_project);
-        string text = JsonSerializer.Serialize(new { kind = "state", state }, Json);
+        string text = JsonSerializer.Serialize(new
+        {
+            kind = "state", state, retainedIds = _projection.RetainedIds()
+        }, Json);
         if (!force && text == _lastState) return;
         _lastState = text; _browser.CoreWebView2.PostWebMessageAsJson(text);
     }

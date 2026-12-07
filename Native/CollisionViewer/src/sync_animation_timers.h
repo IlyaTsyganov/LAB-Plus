@@ -1,5 +1,7 @@
 #pragma once
-// Included after the shared read-only timer helpers.
+#include "game_timer_model.h"
+#include "game_timer_math.h"
+// Engine readers still use the shared reflection and memory helpers from game_timers.h.
 // The release-event lookup is read, never called. This is the original
 // idEventDef indexed getter on the independently audited timer builds. Its
 // release callback takes the source idMD6Anim pointer on the audited EXEs.

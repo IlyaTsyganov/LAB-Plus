@@ -2,8 +2,42 @@
   'use strict';
   const send = message => window.chrome.webview.postMessage(message);
   const nodes = new Map();
+  let retainedIds = null;
   function element(tag, className) { const e = document.createElement(tag); if (className) e.className = className; return e; }
-  function control(id, action, values = {}) { send({kind:'control', id, action, ...values}); }
+  function isRetained(id) {
+    return retainedIds === null || retainedIds.has(id);
+  }
+  function control(id, action, values = {}) {
+    if (!isRetained(id)) return;
+    send({kind:'control', id, action, ...values});
+  }
+  function retainControls(ids) {
+    // Legacy envelopes have no ownership evidence, so they cannot retire nodes.
+    if (ids === undefined) return;
+    if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string')) {
+      throw new TypeError('retainedIds must be an array of control and tree-node IDs.');
+    }
+    retainedIds = new Set(ids);
+    for (const [id, entry] of nodes) {
+      if (retainedIds.has(id)) continue;
+      nodes.delete(id);
+      detachRetainedDescendants(entry.element);
+      for (const cleanup of entry.cleanups) cleanup();
+      entry.element.remove();
+    }
+  }
+  function detachRetainedDescendants(element) {
+    // A cached child also retains its DOM ancestors. Move only the surviving
+    // subtree roots out, preserving their internal hierarchy until the next render.
+    for (const child of Array.from(element.children)) {
+      const entry = nodes.get(child.dataset.control);
+      if (entry?.element === child && retainedIds.has(child.dataset.control)) {
+        child.remove();
+      } else {
+        detachRetainedDescendants(child);
+      }
+    }
+  }
   function text(e, value) { const next = String(value ?? ''); if(e.textContent !== next)e.textContent=next; }
   function value(e, next) { if(document.activeElement !== e && e.value !== String(next ?? ''))e.value=next ?? ''; }
   function appendChildren(parent, children) {
@@ -12,6 +46,7 @@
     for(const child of Array.from(parent.children))if(!desired.includes(child))child.remove();
   }
   function create(n) {
+    const cleanups = [];
     let e;
     switch(n.kind) {
       case 'button': e=element('button','lr-btn');e.type='button';e.addEventListener('click',()=>control(n.id,'click'));break;
@@ -23,14 +58,30 @@
       case 'text':case 'combo':case 'number':case 'textarea': {
         e=element(n.kind==='textarea'?'textarea':'input','control-field');
         if(n.kind==='number')e.type='number';
-        if(n.kind==='combo'){const list=element('datalist');list.id='list-'+n.id;document.body.append(list);e.setAttribute('list',list.id);}
+        if (n.kind === 'combo') {
+          const list = element('datalist');
+          list.id = 'list-' + n.id;
+          document.body.append(list);
+          e.setAttribute('list', list.id);
+          cleanups.push(() => list.remove());
+        }
         let debounce;
+        cleanups.push(() => clearTimeout(debounce));
         e.addEventListener('input',()=>{clearTimeout(debounce);debounce=setTimeout(()=>{if(n.kind==='number'){if(e.value!==''&&Number.isFinite(Number(e.value)))control(n.id,'number',{value:Number(e.value)});}else control(n.id,'text',{value:e.value});},70);});
         e.addEventListener('change',()=>{clearTimeout(debounce);if(n.kind==='number'){if(e.value!=='')control(n.id,'number',{value:Number(e.value)});}else control(n.id,'text',{value:e.value});});break;
       }
       case 'select':e=element('select','control-select');e.addEventListener('change',()=>control(n.id,'select',{value:e.selectedIndex}));break;
       case 'slider':e=element('input','control-slider');e.type='range';e.addEventListener('input',()=>control(n.id,'number',{value:Number(e.value)}));break;
-      case 'table':e=n.resize?resizableTable(n.id,n.resize):element('div','control-grid-table');break;
+      case 'table': {
+        if (n.resize) {
+          const table = resizableTable(n.id, n.resize);
+          e = table.element;
+          cleanups.push(table.dispose);
+        } else {
+          e = element('div', 'control-grid-table');
+        }
+        break;
+      }
       case 'checked-list':case 'list':e=element('div','control-list');break;
       case 'canvas': {
         e=element('div','control-canvas');const image=element('img');image.draggable=false;image.alt='Interactive research plot';e.append(image);
@@ -44,10 +95,13 @@
       case 'tabs':e=element('div');e.append(element('div','control-tab-nav'),element('div','control-column'));break;
       default:e=element('div');break;
     }
-    e.dataset.control=n.id;e.dataset.kind=n.kind;nodes.set(n.id,e);return e;
+    e.dataset.control = n.id;
+    e.dataset.kind = n.kind;
+    nodes.set(n.id, { element: e, cleanups });
+    return e;
   }
   function render(n) {
-    const e=nodes.get(n.id)||create(n);e.classList.add('control-node');e.dataset.presentation=n.presentation||'';
+    const e=nodes.get(n.id)?.element||create(n);e.classList.add('control-node');e.dataset.presentation=n.presentation||'';
     e.setAttribute('aria-disabled',String(!n.enabled));
     if(n.tip){e.title=n.tip;e.setAttribute('aria-description',n.tip);}else{if(n.kind!=='button')e.removeAttribute('title');e.removeAttribute('aria-description');}
     if(n.column)e.style.gridColumn=n.column+' / span '+(n.span||1);
@@ -147,7 +201,15 @@
       resize(event.key==='Home'?minimum:event.key==='End'?maximum:currentHeight+(event.key==='ArrowDown'?24:-24));
       rememberHeight();
     });
-    resize(initialHeight);outer.append(scroller,grip);return outer;
+    resize(initialHeight);
+    outer.append(scroller, grip);
+    return {
+      element: outer,
+      dispose() {
+        drag?.abort();
+        drag = null;
+      }
+    };
   }
   function renderTable(e,n) {
     function selection(){
@@ -209,6 +271,7 @@
       const input=event.target.closest('input[data-control]');
       const dialog=document.querySelector('.dialog-window');
       if(event.key==='Escape'||(event.ctrlKey&&event.key.toLowerCase()==='s')||(event.key==='Enter'&&(input||dialog)&&!event.target.closest('button'))){
+        if (input && !isRetained(input.dataset.control)) return;
         event.preventDefault();if(input)input.dispatchEvent(new Event('change',{bubbles:true}));
         send({kind:'key',id:input?.dataset.control||'',key:event.key,ctrl:event.ctrlKey});
       }
@@ -221,5 +284,5 @@
     firstFrame||=(async()=>{focusContent();await document.fonts.ready;await Promise.all([...document.images].map(image=>image.decode()));document.documentElement.getBoundingClientRect();})();
     firstFrame.then(()=>send({kind:'rendered'}));
   }
-  globalThis.WorkspaceUI={send,element,text,renderControls,wireWindow,ready,rendered,focusContent};
+  globalThis.WorkspaceUI={send,element,text,renderControls,retainControls,wireWindow,ready,rendered,focusContent};
 })();

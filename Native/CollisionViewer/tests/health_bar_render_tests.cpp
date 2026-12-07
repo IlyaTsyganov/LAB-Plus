@@ -1,3 +1,4 @@
+#include "../src/level_identity.h"
 #include "../src/vulkan_layer.cpp"
 #include <limits>
 static void requireHealthBar(bool condition,const char* text) {

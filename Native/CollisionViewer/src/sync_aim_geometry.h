@@ -1,4 +1,5 @@
 #pragma once
+#include "sync_geometry_model.h"
 
 // 1.1 playerRequirements.focalScreenQuadrants, consumed by 16bb2b2 and
 // idPlayer's 16ce6b0 helper. These are aim quadrants in screen space, NOT

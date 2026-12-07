@@ -12,14 +12,6 @@
 #include <memory>
 
 static std::atomic<float> debugHudScale{1.f};
-static bool parseDebugHudScale(const std::string& text,float& value) {
-    if(text.empty()||text.size()>32) return false;
-    if(!std::all_of(text.begin(),text.end(),[](char c) { return (c>='0'&&c<='9')||c=='.'||c=='+'||c=='-'||c=='e'||c=='E'; })) return false;
-    std::istringstream input(text); input.imbue(std::locale::classic());
-    double parsed=0;
-    if(!(input>>std::noskipws>>parsed)||!input.eof()||!std::isfinite(parsed)||parsed<.5f||parsed>3.f) return false;
-    value=static_cast<float>(parsed); return true;
-}
 
 enum class DebugHudBlock : size_t { Inspector, SupportPlane, Encounters, Enemies, Timers, Techs, PlayerPose, SyncTarget };
 enum class DebugHudProducer : size_t { Inspector, Observations, Numbers };

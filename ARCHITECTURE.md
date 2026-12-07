@@ -91,6 +91,13 @@ The screen adapter keeps IDs for attached nodes, including hidden controls,
 inactive tabs and collapsed tree branches. Detached/disposed nodes and their
 caches are released. Stale input cannot restore a removed node.
 
+Each state envelope also carries retained identities from that complete owner,
+including when a custom screen skips control projection. The browser uses that
+ownership evidence to retire cached DOM, auxiliary elements and pending callbacks.
+It preserves attached hidden controls and their identity. A surviving subtree is
+detached from a retired DOM ancestor so the cache cannot retain the old hierarchy.
+Ownership changes participate in the presenter's unchanged-state check.
+
 `LabPlusForm` provides the ordinary window snapshot. Each tool owns its
 `WorkspaceScreenDescription`; dialogs derive their current title and compact
 state at publication time. `MainForm` owns its distinct JSON contract, including
@@ -98,6 +105,21 @@ the embedded Saves tree. The presenter passes a cached projection callback backe
 by its one adapter for the complete screen, so projecting a subtree does not
 replace the adapter's lifetime owner. A new screen can supply metadata, custom
 state and actions without changing the transport.
+
+Screen descriptions also own the long-text collapse policy, inherited from the
+nearest screen when controls are embedded. `UiPlot` owns its browser layout limits
+and pointer dispatch; concrete plots override those small contracts. The adapter
+projects those values and clamps input without selecting a form or chart type.
+Dialog Enter behavior follows the existing dialog metadata and accept-button
+contract. Common dimensions are captured before plot layout adjustment, preserving
+the existing first-snapshot and image-size behavior.
+
+[PracticeSaveListProjection](UI/PracticeSaveListProjection.cs) computes the list's
+account/category/search filter, stable column sort and selected row indices from
+explicit values. `PracticeSaveForm` retains its rows and selection; the existing
+`PracticeSaveLibrary` remains the owner of categories and manual order. The form
+keeps the sequence filter, library order, then UI sort. This presentation helper
+does not own controls, persistence or Save/Load validation.
 
 Snapshot construction and JSON serialization still happen before the
 unchanged-state check; measure that path before introducing a dirty-state system.
@@ -116,6 +138,11 @@ unchanged-state check; measure that path before introducing a dirty-state system
 The creator of a timer, worker, subscription, process handle or hook owns stopping
 and disposing it. Late callbacks must return safely after shutdown. Do not block
 the UI thread waiting for a pipe connection or move mutable UI state into a worker.
+
+Presenter preparation checks disposal before starting and after each readiness
+await. A late successful first-frame capture cannot restart refresh or announce
+readiness after closure. The capture operation retains its bounded deadline;
+normal preparation still waits for rendered content and the first composited frame.
 
 Normal close first flushes pending settings. A failed flush cancels close before
 the launch token or command listener is stopped. `FormClosed` stops timers and
@@ -158,10 +185,62 @@ composition point and Vulkan adapter. Scene preparation already runs through
 [runtime_scene.h](Native/CollisionViewer/src/runtime_scene.h); the renderer consumes
 completed snapshots. Spatial indexing/BVH and geometry caching already exist.
 
+[viewer_settings_parser.h](Native/CollisionViewer/src/viewer_settings_parser.h)
+interprets textual scale, color, opacity and bounded animation keys without I/O
+or mutable settings state. The native settings bridge retains Win32 INI reads,
+polling, key-specific defaults and the order of application and publication.
+An invalid value therefore keeps its existing caller-specific behavior.
+
 [scene_model.h](Native/CollisionViewer/src/scene_model.h) and
 [entity_identity.h](Native/CollisionViewer/src/entity_identity.h) own shared scene
 and identity values without Windows, Vulkan or memory-reading dependencies.
 Readers and renderers use those same types; fixtures do not maintain copied DTOs.
+
+[game_timer_model.h](Native/CollisionViewer/src/game_timer_model.h) owns published
+timer values and the scaled game-time domain. [game_timer_math.h](Native/CollisionViewer/src/game_timer_math.h)
+receives numeric observations and calculates remaining time, current-clip deadlines
+and charge queues without Windows, Vulkan or a process reader. Both native integer
+truncations and the order of float operations follow the original calculations.
+`game_timers.h` retains reflection/profile guards and memory capture; unavailable
+data stays distinct from a ready or expired timer. Standalone math fixtures and
+the existing reader/integration fixtures protect these separate responsibilities.
+
+[enemy_telemetry_model.h](Native/CollisionViewer/src/enemy_telemetry_model.h) owns
+published enemy observations, including identity and known/unavailable flags.
+[enemy_bar_math.h](Native/CollisionViewer/src/enemy_bar_math.h) owns phase-health
+conversion and family-specific anchor heights. Both compile without Windows,
+Vulkan or memory readers. Layout resolution, guarded memory reads and capture
+remain in the telemetry adapters; the value model does not infer missing data.
+
+[level_identity.h](Native/CollisionViewer/src/level_identity.h) owns the map/world/name
+identity shared by runtime observations. The finisher contracts live in
+[sync_geometry_model.h](Native/CollisionViewer/src/sync_geometry_model.h) and
+[sync_target_model.h](Native/CollisionViewer/src/sync_target_model.h). A target frame
+owns sampled values and shares immutable prepared geometry; its declaration does
+not import readers, geometry algorithms, Windows or Vulkan. Those consumers include
+the owning contracts explicitly.
+
+[sync_target_reader.h](Native/CollisionViewer/src/sync_target_reader.h) owns guarded
+target acquisition and sampling, caches, retained capture state and the bounded retry.
+It borrows settings slots from its longer-lived composition owner and loads them
+inside each attempt. Animation/guidance selection and HUD publication remain outside
+this reader.
+[reflection_schema.h](Native/CollisionViewer/src/reflection_schema.h) owns shared
+schema values and borrowed lookup results; graph readers and workers remain in
+their adapter. [vector_math.h](Native/CollisionViewer/src/vector_math.h) owns the
+existing shared value operations without importing a motion reader or renderer.
+
+[sync_target_guidance.h](Native/CollisionViewer/src/sync_target_guidance.h) owns
+selection, aim scopes, prepared guides and feedback from explicit frame values.
+Its automatic-selection state belongs to the level/target selection operation.
+Rule pointers borrow the caller's frame; prepared geometry uses the frame's shared
+ownership. This boundary imports neither process readers nor mutable draw caches.
+
+[sync_target_presentation.h](Native/CollisionViewer/src/sync_target_presentation.h)
+prepares text, bounded candidate-name windows and vertices from sampled values.
+Candidate windows own copied names and use a caller-provided 64-bit millisecond
+clock. `SyncTargetHud`, draw-time refresh and the single published frame remain
+together in `sync_target_preview.h`, which coordinates the live session.
 
 [spatial_index.h](Native/CollisionViewer/src/spatial_index.h) owns the index result
 and construction algorithm. It receives bounds explicitly and does not depend on
@@ -174,6 +253,12 @@ game layout. [view_geometry.h](Native/CollisionViewer/src/view_geometry.h) recei
 that camera and scene bounds explicitly and owns visibility, range, screen-center
 priority and candidate ordering. Its camera and candidate mesh pointers are
 borrowed for the caller's operation, not retained scene ownership.
+
+[volume_outline_geometry.h](Native/CollisionViewer/src/volume_outline_geometry.h)
+builds solid, historical-dash or shared-projectile outline segments from explicit
+world endpoints and RGBA values. It appends scene-model vertices without retaining
+geometry or reading rendering state. The composition point still selects endpoints,
+owns caches and draw buffers, and updates counters.
 
 [volume_inspector.h](Native/CollisionViewer/src/volume_inspector.h) selects the
 nearest exact surface from those candidates. [volume_history.h](Native/CollisionViewer/src/volume_history.h)

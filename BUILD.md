@@ -93,6 +93,29 @@ EXE was rebuilt after a source change. Rebuild before rerunning it after source
 or suite changes. New native suites must be added to both `build-viewer.cmd` and
 `build-viewer.ps1`.
 
+## Standalone native boundaries
+
+The normal native build and fixture runner include these focused checks:
+
+| Suite | Boundary protected |
+| --- | --- |
+| `GameTimerMathTests.exe` | Timer defaults, engine ticks, deadlines and charge queues |
+| `EnemyBarMathTests.exe` | Enemy observations, guarded phase health and family anchor heights |
+| `SyncTargetModelTests.exe` | Level identity, finisher defaults, sampled copies and shared geometry |
+| `ReflectionSchemaTests.exe` | Schema values and borrowed lookup identity |
+| `SyncTargetReaderTests.exe` | Guarded capture through the real Win32 adapter using shared synthetic fixtures |
+| `SyncTargetGuidanceTests.exe` | Priorities/ties, manual/automatic choices, borrowed rules and geometry invalidation |
+| `SyncTargetPresentationTests.exe` | Text/locale, 125 ms candidate windows and appended vertex payloads |
+| `ViewerSettingsParserTests.exe` | Textual scale, RGB, opacity and bounded animation keys |
+| `VolumeOutlineGeometryTests.exe` | Exact dash endpoints, precedence, subdivisions and payloads |
+| `ViewGeometryTests.exe` | Camera visibility, picking and candidate ordering |
+| `VolumeHistoryTests.exe` | Retained geometry generations and release |
+
+Each includes its production owner first. Value/computation fixtures compile
+without Windows or Vulkan; the reader fixture uses Win32 without the Vulkan
+translation unit. Existing integration fixtures and recorded goldens remain in
+the full runner. Rebuild before rerunning after source changes.
+
 ## Check the actual interface
 
 These previews need WebView2 and an interactive Windows desktop. Build the native
@@ -111,9 +134,18 @@ unknown screen, checks its own metadata and sends ordinary and custom browser
 actions. The full preview includes that scenario. Headless screen-state checks
 also protect the main snapshot, embedded Saves and dynamic dialog metadata.
 
-The standalone native `ViewGeometryTests.exe` and `VolumeHistoryTests.exe` cover
-camera visibility/picking and retained geometry lifetime without including the
-Vulkan layer. Both are part of the normal build and automatic fixture runner.
+Use `--browser-lifetime-only` after the output directory for the focused real
+WebView ownership scenario. It checks hidden/tab identity, retirement of controls
+and tree nodes, canceled callbacks, auxiliary DOM cleanup and collection after
+repeated changes, including reparenting a retained child. The full preview also
+includes it. Headless ScreenState checks cover complete-owner publication even
+when a custom screen does not project controls. `--saves-only` exercises the
+embedded checkpoint workflow with isolated data.
+
+`--workspace-prepare-only` runs the deterministic close-during-preparation check.
+It gates the final capture in the actual presenter, disposes the screen and then
+completes capture successfully. Refresh must remain stopped and readiness canceled;
+repeated preparation must do no work. The full preview also includes this case.
 
 Inspect the generated screenshots as well as the exit status. These checks cover
 browser events, windows and DPI scaling; they are outside the PR workflow.

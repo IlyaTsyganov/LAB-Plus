@@ -1,4 +1,7 @@
 #pragma once
+#include "sync_range_geometry.h"
+#include "reflection_schema.h"
+#include "sync_geometry_model.h"
 
 static bool syncRangeCvar(const WallMemory& memory,uintptr_t at,const char* expected,float& value) {
     uintptr_t data=0,name=0;

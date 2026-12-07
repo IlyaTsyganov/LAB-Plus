@@ -1,4 +1,8 @@
 #pragma once
+#include "../src/sync_target_presentation.h"
+#include "../src/sync_target_guidance.h"
+#include "../src/sync_geometry_model.h"
+#include "../src/sync_target_model.h"
 
 static const SyncHitSphere* bodyColourFirstHit(const GameCamera& camera,const SyncTargetFrame& frame,double x,double y) {
     Vec3 point{};if(!syncAimUnproject(camera,x,y,1,point))return nullptr;

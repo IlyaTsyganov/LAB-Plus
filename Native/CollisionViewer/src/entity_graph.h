@@ -1,10 +1,7 @@
 #pragma once
+#include "reflection_schema.h"
+#include "level_identity.h"
 
-// A graph edge is a copied entity reference, never an inferred script event.
-struct GraphField { std::string name,type,ops; uint32_t offset=0,size=0; };
-struct GraphProperty { std::string name,type,ops; uintptr_t getter=0; };
-struct GraphType { uint32_t size=0; std::string parent; std::vector<GraphField> fields; bool complete=false; std::vector<GraphProperty> properties; };
-using GraphLookup=std::function<const GraphType&(const std::string&)>;
 static std::string graphTrim(std::string value) {
     auto first=value.find_first_not_of(" \t"),last=value.find_last_not_of(" \t");
     return first==std::string::npos?std::string{}:value.substr(first,last-first+1);
@@ -44,6 +41,7 @@ static GraphType readGraphType(const WallMemory& memory,uintptr_t info,const std
     }
     return {}; // A missing terminator is not a trusted layout.
 }
+// Graph nodes retain copied entity references, never inferred script events.
 struct GraphNode { EntityReference ref; std::string name,label; uintptr_t vtable=0; };
 struct GraphEdge { size_t from=0,to=0; std::string field,evidence; };
 struct EntityGraphSnapshot {

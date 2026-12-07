@@ -1,3 +1,4 @@
+#include "../src/level_identity.h"
 #include "../src/vulkan_layer.cpp"
 #include <limits>
 static void expect(bool condition,const char* message) { if(!condition) { fprintf(stderr,"FAIL: %s\n",message); exit(1); } }

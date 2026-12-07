@@ -1,4 +1,6 @@
 #pragma once
+#include "reflection_schema.h"
+#include "sync_geometry_model.h"
 
 // Read the target's own assigned declarations, independently of the player's
 // temporary candidate pool. Blueprint identity comes from its native def list.

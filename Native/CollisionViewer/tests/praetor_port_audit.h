@@ -1,4 +1,5 @@
 #pragma once
+#include "../src/game_timer_model.h"
 
 // The declaration constructor is audited as data, so an invented zero-argument
 // test fixture cannot silently disagree with retail again. ASLR/call addresses

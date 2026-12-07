@@ -1,4 +1,5 @@
 #pragma once
+#include "viewer_settings_parser.h"
 
 struct VolumeAppearance {
     std::array<float,3> color;
@@ -17,14 +18,8 @@ static void readVolumeAppearances(const std::wstring& path) {
     for(size_t i=0;i<volumeAppearances.size();++i) {
         wchar_t value[32]{};
         GetPrivateProfileStringW(L"Viewer",colors[i],L"",value,32,path.c_str());
-        auto hex=[](wchar_t c)->int { if(c>=L'0'&&c<=L'9')return c-L'0';if(c>=L'a'&&c<=L'f')return c-L'a'+10;if(c>=L'A'&&c<=L'F')return c-L'A'+10;return -1; };
-        bool valid=wcslen(value)==7&&value[0]==L'#';
-        for(size_t j=1;valid&&j<7;++j)valid=hex(value[j])>=0;
-        if(valid) for(size_t j=0;j<3;++j)volumeAppearances[i].color[j]=float(hex(value[j*2+1])*16+hex(value[j*2+2]))/255.f;
+        parseVolumeColor(value, volumeAppearances[i].color);
         GetPrivateProfileStringW(L"Viewer",opacities[i],L"",value,32,path.c_str());
-        if(value[0]) {
-            wchar_t* end=nullptr;long opacity=wcstol(value,&end,10);
-            if(end!=value&&!*end)volumeAppearances[i].opacity=float(std::clamp(opacity,0L,100L))/100.f;
-        }
+        parseVolumeOpacity(value, volumeAppearances[i].opacity);
     }
 }

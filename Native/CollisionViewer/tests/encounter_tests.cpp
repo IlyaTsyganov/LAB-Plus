@@ -1,3 +1,4 @@
+#include "../src/level_identity.h"
 #include "../src/vulkan_layer.cpp"
 #include <cstdarg>
 static std::unordered_map<unsigned,std::string> hudRows;

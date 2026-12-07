@@ -6,7 +6,7 @@ namespace LabPlus;
 internal sealed class PracticeSaveForm : LabPlusForm
 {
     internal override WorkspaceScreenDescription WorkspaceDescription =>
-        new("CHECKPOINT LIBRARY");
+        new("CHECKPOINT LIBRARY", CollapseLongText: false);
 
     private const int ActionWidth = 170;
     private const string DefaultSaveFolderHint = @"Default location: C:\Program Files (x86)\Steam\userdata\<SteamID>\782330\remote. Select the remote folder at this path; the location may differ if Steam is installed elsewhere.";
@@ -255,28 +255,27 @@ internal sealed class PracticeSaveForm : LabPlusForm
     });
     private void Populate(HashSet<string>? selected = null)
     {
-        selected ??= SelectedIds; var location = SaveLocation(); string query = _search.Text.Trim();
-        var ordered = _library.Ordered(_all.Where(s => location?.Account == s.Account && (_library.Category == PracticeSaveLibrary.All || s.Category.Equals(_library.Category, StringComparison.OrdinalIgnoreCase)) && $"{s.Name} {s.Category} {s.Map}".Contains(query, StringComparison.OrdinalIgnoreCase)));
-        bool descending = _grid.SortDirection == SortOrder.Descending;
-        IEnumerable<PracticeSave> sorted = _grid.SortColumn switch
-        {
-            0 => SortBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase),
-            1 => SortBy(s => PracticeSaveSource.Campaign(s.SourceSlot), StringComparer.CurrentCultureIgnoreCase),
-            2 => SortBy(s => s.Captured, Comparer<long>.Default),
-            _ => ordered
-        };
-        _visible = sorted.ToList();
-
-        IOrderedEnumerable<PracticeSave> SortBy<T>(Func<PracticeSave, T> key, IComparer<T> comparer) =>
-            descending ? ordered.OrderByDescending(key, comparer) : ordered.OrderBy(key, comparer);
-        _populating = true; _grid.Rows.Clear();
+        selected ??= SelectedIds;
+        var location = SaveLocation();
+        var filtered = PracticeSaveListProjection.Filter(_all, location?.Account, _library.Category, _search.Text);
+        var ordered = _library.Ordered(filtered);
+        _visible = PracticeSaveListProjection.Sort(ordered, _grid.SortColumn, _grid.SortDirection == SortOrder.Descending);
+        _populating = true;
+        _grid.Rows.Clear();
         foreach (var save in _visible)
         {
-            int row = _grid.Rows.Add(save.Name, PracticeSaveSource.Campaign(save.SourceSlot), DateTimeOffset.FromUnixTimeMilliseconds(save.Captured).ToLocalTime().ToString("dd.MM.yyyy HH:mm"));
+            int row = _grid.Rows.Add(
+                save.Name,
+                PracticeSaveSource.Campaign(save.SourceSlot),
+                DateTimeOffset.FromUnixTimeMilliseconds(save.Captured).ToLocalTime().ToString("dd.MM.yyyy HH:mm"));
             _grid.Rows[row].Subtitle = save.Map;
         }
-        _grid.SetSelectedRows(Enumerable.Range(0, _visible.Count).Where(i => selected.Contains(_visible[i].Id))); _populating = false;
-        _categoryHeading.Text = $"{_library.Category} · {_visible.Count} checkpoints"; RebuildCategories(); UpdateAvailability(); RefreshState();
+        _grid.SetSelectedRows(PracticeSaveListProjection.SelectedIndices(_visible, selected));
+        _populating = false;
+        _categoryHeading.Text = $"{_library.Category} · {_visible.Count} checkpoints";
+        RebuildCategories();
+        UpdateAvailability();
+        RefreshState();
     }
     private void RebuildCategories()
     {

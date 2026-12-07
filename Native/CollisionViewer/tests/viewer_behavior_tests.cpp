@@ -1,3 +1,4 @@
+#include "../src/level_identity.h"
 #include "../src/vulkan_layer.cpp"
 #include "../src/view_geometry.h"
 static void expect(bool value,const char* message) { if(!value) { fprintf(stderr,"FAIL: %s\n",message); exit(1); } }
@@ -76,6 +77,34 @@ int main() {
     expect(!showShotCollision&&!showSharedShotCollision&&!trimShotCollision,"older settings default to original projectile rendering");
     expect(hiddenTriggerClasses.empty(),"removing the class section re-enables all classes live");
     expect(hiddenTriggerPaths.empty(),"removing path rules restores path visibility live");
+    {
+        const std::wstring maximumAnimation(180, L'a');
+        expect(WritePrivateProfileStringW(L"Viewer", L"SyncGloryKillAnimation", maximumAnimation.c_str(), settingsFile.c_str()),
+            "write the maximum-length glory-kill selection");
+        expect(WritePrivateProfileStringW(L"Viewer", L"SyncChainsawAnimation", L"cut_back", settingsFile.c_str()),
+            "write the independent chainsaw selection");
+        updateViewerSettings(true);
+        const auto selected = std::atomic_load(&syncAnimationSelection);
+        expect((*selected)[0] == std::string(180, 'a') && (*selected)[1] == "cut_back",
+            "INI animation selections preserve the full maximum length and glory-kill/chainsaw order");
+
+        const std::wstring overlongAnimation(181, L'a');
+        WritePrivateProfileStringW(L"Viewer", L"SyncGloryKillAnimation", overlongAnimation.c_str(), settingsFile.c_str());
+        WritePrivateProfileStringW(L"Viewer", L"SyncChainsawAnimation", L"cut back", settingsFile.c_str());
+        updateViewerSettings(true);
+        const auto rejected = std::atomic_load(&syncAnimationSelection);
+        expect((*rejected)[0].empty() && (*rejected)[1].empty(),
+            "overlong or forbidden INI selections clear the value instead of keeping a truncated or stale key");
+        expect((*selected)[0] == std::string(180, 'a') && (*selected)[1] == "cut_back",
+            "reloading selections leaves the previously published immutable pair intact");
+
+        WritePrivateProfileStringW(L"Viewer", L"SyncGloryKillAnimation", L"kill_front", settingsFile.c_str());
+        WritePrivateProfileStringW(L"Viewer", L"SyncChainsawAnimation", nullptr, settingsFile.c_str());
+        updateViewerSettings(true);
+        const auto missing = std::atomic_load(&syncAnimationSelection);
+        expect((*missing)[0] == "kill_front" && (*missing)[1].empty(),
+            "a missing chainsaw key stays automatic without disturbing the glory-kill selection");
+    }
     expect(triggerNamePath("trigger/props/pickup_4")=="trigger/props/"&&triggerNamePath("TRIGGER\\INTERACT\\panel_2")=="trigger/interact/"&&
            triggerNamePath("arena_trigger").empty()&&triggerNamePath("").empty()&&triggerNamePath("trigger/../item").empty(),"folder extraction normalizes paths without inventing a directory for flat names");
     auto pathFields=[](const std::string& type,const char* field)->InspectorField {

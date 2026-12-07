@@ -8,9 +8,18 @@ internal static class Program
     private static int Main()
     {
         (string Name, Action Run)[] tests = [
+            ("browser identities follow the complete owner tree", BrowserLifetimeChecks.RetainedIdsFollowTheCompleteOwnerTree),
+            ("browser identities prune disposed roots without projection", BrowserLifetimeChecks.DisposedRootsArePrunedWithoutProjection),
+            ("checkpoint list filters account, category and search fields", PracticeSaveListChecks.FiltersAccountCategoryAndSearch),
+            ("checkpoint list sorting preserves manual order, culture and stable ties", PracticeSaveListChecks.SortingPreservesManualOrderAndStableTies),
+            ("checkpoint selection follows IDs and drops hidden or deleted rows", PracticeSaveListChecks.SelectionFollowsIdsAndDropsInvisibleRows),
             ("standard screen state preserves its protocol and current roots", WorkspaceContractChecks.DefaultScreenPreservesProtocolAndCurrentRoots),
             ("screens own custom state and actions through the base contract", WorkspaceContractChecks.ScreenOverridesOwnStateAndActions),
             ("dialog metadata tracks caption and compact state", WorkspaceContractChecks.DialogMetadataTracksCaptionAndCompactState),
+            ("long text follows its owning screen policy", ProjectionPolicyChecks.LongTextFollowsOwningScreenPolicy),
+            ("plots own layout without changing first-capture dimensions", ProjectionPolicyChecks.PlotsOwnLayoutAndPreserveCaptureOrder),
+            ("unknown plots receive validated browser pointer input", ProjectionPolicyChecks.UnknownPlotsReceiveValidatedPointerInput),
+            ("dialog keyboard handling follows screen metadata", ProjectionPolicyChecks.DialogKeyboardHandlingFollowsMetadata),
             ("main screen contract preserves settings and embedded Saves", DeferredSettingsChecks.MainSnapshotPreservesBrowserContract),
             ("detached subtrees and their caches are collected", DetachedSubtreesAreCollected),
             ("root replacements use the current screen tree", RootReplacementUsesCurrentTree),

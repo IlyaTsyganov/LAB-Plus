@@ -1,4 +1,6 @@
 #pragma once
+#include "../src/sync_geometry_model.h"
+#include "../src/sync_target_model.h"
 
 struct CapturedLimbEnemy {
     std::string definition,model;bool shape=false,mapped=false,source=false,pose=false,identity=false;

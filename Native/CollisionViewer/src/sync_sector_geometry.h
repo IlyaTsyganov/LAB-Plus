@@ -1,10 +1,6 @@
 #pragma once
+#include "sync_geometry_model.h"
 
-struct SyncSectorMesh {
-    bool known=false;
-    std::vector<Vec3> fill,outline;
-};
-enum class SyncSectorTone {Reference,Waiting,Rejected,Confirmed};
 // The exclusive XY section still describes the CURRENT foot-height test.
 // Its display is extruded between the shot box's bottom/top, as requested.
 // Display height does not introduce a new claim about native height limits.

@@ -1,4 +1,5 @@
 #pragma once
+#include "level_identity.h"
 #include <iomanip>
 #include <sstream>
 #include <locale>

@@ -1,4 +1,5 @@
 #pragma once
+#include "sync_geometry_model.h"
 
 // Screen-facing patches on the wire-box projection, using current shot poses
 // and native joint-group membership. No extra anatomical spheres are drawn.

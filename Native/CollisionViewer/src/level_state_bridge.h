@@ -1,4 +1,5 @@
 #pragma once
+#include "level_identity.h"
 #include "view_geometry.h"
 #include "level_state.h"
 #include "research_bookmarks.h"

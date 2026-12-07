@@ -42,6 +42,9 @@ review. Each existing PR keeps its listed base so its diff shows the correspondi
 stage. All eight PRs remain drafts, without auto-merge. No merge or release is
 planned as part of this experimental track.
 
+The next finite set of development tasks, their owners and acceptance boundaries
+is listed in [the experimental refactoring backlog](refactoring-backlog.md).
+
 ## Prepared architecture stage
 
 Branch `codex/application-architecture` starts from `codex/deferred-slider-settings`
@@ -185,3 +188,25 @@ outstanding P1/P2 issues. The PR records the separate GitHub validation result.
 The agreed refactoring changes are ready for maintainer review. No remaining step
 in this scope requires a game launch, save switch, crash investigation or Rust
 migration. Review and any later merge/release decision remain separate.
+## Продолжение экспериментального рефакторинга — 2026-12-07
+
+В [конечном списке задач](refactoring-backlog.md) отражены все последующие этапы,
+их владельцы, PR и критерии завершения. Исходники PR #10–22 сведены в отдельной
+ветке `codex/refactoring-final-review` для совместных проверок. Поэтапные и новые
+независимые code reviews не оставили открытых замечаний; результаты совместных
+локальных проверок, границы доказательств и порядок отдельной проверки публикации/CI
+по точному HEAD собраны в [итоговом отчёте](refactoring-acceptance.md). Это не разрешение на слияние в `main`
+или выпуск релиза.
+
+`AGENTS.md` переведён и переработан на английском: правила применяются к будущим
+фичам и исправлениям, без лимита строк и перечня временных задач. Конкретные
+владельцы описаны в ARCHITECTURE, команды проверок — в BUILD.
+
+Дополнительно найден P2 в подготовке WebView: позднее успешное завершение первого
+кадра запускало disposed-таймер. Сценарий в actual `Prepare` воспроизводил ошибку
+до правки и проходит после неё. Двойные записи одного modal host в WinForms
+OpenForms сами по себе не доказывают утечку; отдельная переделка registry не нужна.
+Связь этих исправлений с прежним ростом памяти на 39 МиБ не установлена.
+
+В этом продолжении не запускаются игра, Steam или операции с реальными
+сохранениями. `main`, исходные базы PR #2–9 и релизы сохраняются.

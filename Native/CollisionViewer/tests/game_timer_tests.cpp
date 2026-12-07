@@ -1,4 +1,7 @@
+#include "../src/level_identity.h"
 #include "../src/vulkan_layer.cpp"
+#include "../src/game_timer_model.h"
+#include "../src/game_timer_math.h"
 static void check(bool ok,const char* text) { if(!ok) { fprintf(stderr,"FAIL: %s\n",text); exit(1); } }
 template<class T> static void timerPut(uintptr_t p,size_t at,T value) { memcpy(reinterpret_cast<void*>(p+at),&value,sizeof(value)); }
 static const GameTimerRow& timerRow(const GameTimerSnapshot& value,const char* key) {

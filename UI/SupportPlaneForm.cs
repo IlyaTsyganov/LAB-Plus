@@ -64,6 +64,8 @@ internal sealed class SupportPlaneForm : LabPlusForm
 }
 internal sealed class PlaneProjection(string name) : UiPlot
 {
+    internal override UiPlotLayout BrowserLayout => new(340, 280);
+
     private SupportPlaneCut? _cut;
     protected override void OnCreateControl() { DoubleBuffered = true; SetStyle(ControlStyles.ResizeRedraw, true); base.OnCreateControl(); }
     public void SetCut(SupportPlaneCut? cut) { _cut = cut; Invalidate(); }

@@ -1,4 +1,5 @@
 #pragma once
+#include "sync_geometry_model.h"
 
 // The engine tests the player's origin. Collider clearance is an extra preview
 // margin, so its removal must not make origin-unique positions disappear.

@@ -1,4 +1,8 @@
 #pragma once
+#include "enemy_telemetry_model.h"
+#include "sync_target_presentation.h"
+#include "sync_target_guidance.h"
+#include "level_identity.h"
 
 using InvisibleEnemyRow=EnemyTelemetryRow;
 struct InvisibleTimerRow {
