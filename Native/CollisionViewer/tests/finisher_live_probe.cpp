@@ -1,3 +1,4 @@
+#include "../src/sync_target_guidance.h"
 #include "../src/sync_geometry_model.h"
 // External read-only finisher probe. Arguments: PID moduleBase metadata.tsv [--replay-aim].
 // Replay changes an observer-local camera only; no input, remote calls or writes.

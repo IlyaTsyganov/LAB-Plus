@@ -1,4 +1,6 @@
 #pragma once
+#include <cstring>
+#include <algorithm>
 #include "sync_geometry_model.h"
 #include <tuple>
 #include "sync_enemy_catalog.h"
@@ -66,3 +68,16 @@ static std::string syncBodyGroupLabel(const std::vector<std::string>& groups) {
     if(leftLeg)add("left leg");if(rightLeg)add("right leg");if(leftFoot)add("left foot");if(rightFoot)add("right foot");if(other)add("mixed body area");return text;
 }
 struct SyncAnimationDisplayHint {std::string animation,enemy,aim;};
+
+static std::string syncZoneLabel(std::string name) {
+    for (const char* prefix : {"kill_", "cut_"}) {
+        if (name.rfind(prefix, 0) == 0) {
+            name.erase(0, strlen(prefix));
+        }
+    }
+    std::replace(name.begin(), name.end(), '_', ' ');
+    if (!name.empty() && name[0] >= 'a' && name[0] <= 'z') {
+        name[0] -= 'a' - 'A';
+    }
+    return name;
+}

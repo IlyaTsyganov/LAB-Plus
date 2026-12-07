@@ -52,11 +52,6 @@ static bool syncPreviewCode(const WallMemory &memory, uintptr_t base) {
            !memcmp(actual, chainsawBypass, sizeof(chainsawBypass));
 }
 
-static bool syncPreviewFinite(Vec3 p) {
-    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && fabsf(p.x) < 1e6f &&
-           fabsf(p.y) < 1e6f && fabsf(p.z) < 1e6f;
-}
-
 static bool syncSphereHit(Vec3 eye, Vec3 direction, const SyncHitSphere &sphere, float &distance) {
     const auto delta = subtract(eye, sphere.center);
     const double a = dot(direction, direction), b = dot(delta, direction),

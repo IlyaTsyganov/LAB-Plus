@@ -125,6 +125,11 @@ identity. `SyncTargetReaderTests.exe` includes the production reader first with
 its real Win32 adapter, without the Vulkan layer, and reuses the synthetic capture
 fixture shared with integration tests. Both run in the normal native fixture set.
 
+`SyncTargetGuidanceTests.exe` includes guidance first without Windows, Vulkan or
+the process reader. It checks native priorities and ties, manual/automatic choices,
+borrowed rules, reference regions and prepared-geometry lifetime/invalidation.
+Recorded integration goldens remain in the full native fixture set.
+
 Inspect the generated screenshots as well as the exit status. These checks cover
 browser events, windows and DPI scaling; they are outside the PR workflow.
 Live game, per-patch behavior, GPU rendering and performance acceptance still

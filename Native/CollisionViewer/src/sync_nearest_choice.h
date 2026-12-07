@@ -13,8 +13,3 @@ static bool syncNearestChoiceProfile(const WallMemory& memory,uintptr_t base) {
         memory.read(base+0x16996c7,code,sizeof(choose))&&!memcmp(code,choose,sizeof(choose))&&
         memory.read(base+0x1699857,code,sizeof(execute))&&!memcmp(code,execute,sizeof(execute));
 }
-static float syncNearestDistanceSquared(Vec3 origin,Vec3 site) {
-    const auto delta=subtract(origin,site);
-    // Keep the native single-precision subtraction and addition order.
-    const float xy=delta.y*delta.y+delta.x*delta.x;return xy+delta.z*delta.z;
-}

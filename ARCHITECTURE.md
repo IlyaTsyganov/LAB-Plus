@@ -180,6 +180,12 @@ schema values and borrowed lookup results; graph readers and workers remain in
 their adapter. [vector_math.h](Native/CollisionViewer/src/vector_math.h) owns the
 existing shared value operations without importing a motion reader or renderer.
 
+[sync_target_guidance.h](Native/CollisionViewer/src/sync_target_guidance.h) owns
+selection, aim scopes, prepared guides and feedback from explicit frame values.
+Its automatic-selection state belongs to the level/target selection operation.
+Rule pointers borrow the caller's frame; prepared geometry uses the frame's shared
+ownership. This boundary imports neither process readers nor mutable draw caches.
+
 [spatial_index.h](Native/CollisionViewer/src/spatial_index.h) owns the index result
 and construction algorithm. It receives bounds explicitly and does not depend on
 Vulkan, game memory, IPC or `Mesh`. Scene owners adapt their data once, then retain
