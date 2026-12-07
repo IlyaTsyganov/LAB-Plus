@@ -1,4 +1,8 @@
 #pragma once
+#include "sync_range_geometry.h"
+#include "sync_aim_geometry.h"
+#include "sync_enemy_display.h"
+#include "sync_aim_parts.h"
 #include "sync_geometry_model.h"
 #include "sync_target_model.h"
 

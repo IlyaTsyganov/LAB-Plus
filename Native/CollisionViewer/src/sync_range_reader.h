@@ -1,4 +1,5 @@
 #pragma once
+#include "sync_range_geometry.h"
 #include "reflection_schema.h"
 #include "sync_geometry_model.h"
 

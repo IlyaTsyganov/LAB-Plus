@@ -1,4 +1,5 @@
 #pragma once
+#include "../src/sync_target_guidance.h"
 #include "../src/sync_geometry_model.h"
 #include "../src/sync_target_model.h"
 

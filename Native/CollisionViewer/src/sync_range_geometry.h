@@ -1,4 +1,7 @@
 #pragma once
+#include <cstring>
+#include <cmath>
+#include <algorithm>
 #include "vector_math.h"
 #include "sync_geometry_model.h"
 
@@ -130,4 +133,16 @@ static void appendSyncRangeVolume(const GameCamera& camera,const SyncRangeVolume
 static double syncSelectionDistance(Vec3 point, Vec3 site) {
     const auto delta = subtract(point, site);
     return sqrt(double(dot(delta, delta)));
+}
+
+static bool syncPreviewFinite(Vec3 p) {
+    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && fabsf(p.x) < 1e6f &&
+           fabsf(p.y) < 1e6f && fabsf(p.z) < 1e6f;
+}
+
+static float syncNearestDistanceSquared(Vec3 origin, Vec3 site) {
+    const auto delta = subtract(origin, site);
+    // Keep the native single-precision subtraction and addition order.
+    const float xy = delta.y * delta.y + delta.x * delta.x;
+    return xy + delta.z * delta.z;
 }

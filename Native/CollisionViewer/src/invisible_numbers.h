@@ -1,4 +1,5 @@
 #pragma once
+#include "sync_target_guidance.h"
 #include "level_identity.h"
 
 using InvisibleEnemyRow=EnemyTelemetryRow;
