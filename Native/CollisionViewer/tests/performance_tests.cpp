@@ -1,4 +1,5 @@
 #include "../src/vulkan_layer.cpp"
+#include "../src/view_geometry.h"
 #include <future>
 
 static void expect(bool value,const char* message) {

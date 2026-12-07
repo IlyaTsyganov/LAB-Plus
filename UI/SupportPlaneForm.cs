@@ -6,6 +6,9 @@ namespace LabPlus;
 
 internal sealed class SupportPlaneForm : LabPlusForm
 {
+    internal override WorkspaceScreenDescription WorkspaceDescription =>
+        new("SURFACE PROJECTIONS", "Inspect tangent-plane cuts and support angles.");
+
     private readonly UiSelect _source = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 215 };
     private readonly UiToggle _hold = new() { Text = "Hold this sample", AutoSize = true };
     private readonly UiToggle _hud = new() { Text = "Show angles in game HUD", AutoSize = true };

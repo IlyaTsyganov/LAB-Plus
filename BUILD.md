@@ -37,7 +37,7 @@ does not validate game behavior. Close its window to return to the shell.
 | Updates and package installation | `Tests/Updates/Updates.Tests.csproj` |
 | Launch policy, settings formats, archives and managed game protocols | `Tests/Launcher/LauncherTests.csproj` |
 | Managed component boundaries and dependency cycles | `Tests/Architecture/Architecture.Tests.csproj` |
-| UI state ownership and deferred settings | `Tests/ScreenState/ScreenState.Tests.csproj` |
+| Screen snapshot/action contracts, UI state ownership and deferred settings | `Tests/ScreenState/ScreenState.Tests.csproj` |
 | HUD memory layouts, native bytecode and runtime features | `Tests/Hud/Hud.Tests.csproj` |
 | Collision Viewer behavior and native helpers | Native fixtures in `Native/CollisionViewer/tests` |
 | Window layout, browser events and DPI behavior | InspectorPreview and VisualPreview below |
@@ -88,8 +88,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
 Keep `LAB_LAYOUT_TEST_PATHS` empty for the portable fixture run. The native runner
 checks every `*_tests.cpp` against the MSVC build list, then runs `*Tests.exe`;
 manual probes are compiled but excluded from that automated set. It rejects
-missing and stale suite binaries. Rebuild before rerunning it after source or
-suite changes. New native suites must be added to both `build-viewer.cmd` and
+missing or unexpected suite binary names. It does not check whether an existing
+EXE was rebuilt after a source change. Rebuild before rerunning it after source
+or suite changes. New native suites must be added to both `build-viewer.cmd` and
 `build-viewer.ps1`.
 
 ## Check the actual interface
@@ -103,6 +104,16 @@ New-Item -ItemType Directory -Path build/screenshots -Force | Out-Null
 dotnet run --project Tests/InspectorPreview/InspectorPreview.csproj --configuration Release -- build/screenshots/application.png
 dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/visual-qa
 ```
+
+For a focused check of the screen/transport boundary, run VisualPreview with
+`--workspace-contract-only` after its output directory. It opens an otherwise
+unknown screen, checks its own metadata and sends ordinary and custom browser
+actions. The full preview includes that scenario. Headless screen-state checks
+also protect the main snapshot, embedded Saves and dynamic dialog metadata.
+
+The standalone native `ViewGeometryTests.exe` and `VolumeHistoryTests.exe` cover
+camera visibility/picking and retained geometry lifetime without including the
+Vulkan layer. Both are part of the normal build and automatic fixture runner.
 
 Inspect the generated screenshots as well as the exit status. These checks cover
 browser events, windows and DPI scaling; they are outside the PR workflow.

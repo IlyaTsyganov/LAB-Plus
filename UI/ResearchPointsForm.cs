@@ -4,6 +4,9 @@ namespace LabPlus;
 
 internal sealed class ResearchPointsForm : LabPlusForm
 {
+    internal override WorkspaceScreenDescription WorkspaceDescription =>
+        new("RESEARCH POINTS", "Keep named observations, notes and archive links.");
+
     private readonly string _directory;
     private readonly Func<int> _gameProcess;
     private readonly BookmarkStore _store;

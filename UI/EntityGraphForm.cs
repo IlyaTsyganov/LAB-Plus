@@ -4,6 +4,9 @@ namespace LabPlus;
 
 internal sealed class EntityGraphForm : LabPlusForm
 {
+    internal override WorkspaceScreenDescription WorkspaceDescription =>
+        new("ENTITY LINKS", "Explore entity references and their exact fields.");
+
     private readonly string _directory;
     private readonly Func<int> _gameProcess;
     private readonly UiInput _search = new() { Width = 290, PlaceholderText = "Find entity, class or ID…" };

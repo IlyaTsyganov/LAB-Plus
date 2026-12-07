@@ -1,4 +1,10 @@
 #pragma once
+#include "view_geometry.h"
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <utility>
+#include <vector>
 
 struct InspectorHit { const Mesh* mesh=nullptr; float distance=FLT_MAX; };
 static Vec3 subtract(Vec3 a,Vec3 b) { return {a.x-b.x,a.y-b.y,a.z-b.z}; }

@@ -1,4 +1,5 @@
 #include "../src/vulkan_layer.cpp"
+#include "../src/view_geometry.h"
 static void expect(bool value,const char* message) { if(!value) { fprintf(stderr,"FAIL: %s\n",message); exit(1); } }
 template<class T> static void put(void* memory,size_t offset,T value) { memcpy(static_cast<unsigned char*>(memory)+offset,&value,sizeof(value)); }
 static void writeSettings(const std::wstring& path,const wchar_t* body) {

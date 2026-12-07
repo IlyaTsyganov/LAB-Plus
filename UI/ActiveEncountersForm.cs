@@ -5,6 +5,9 @@ namespace LabPlus;
 
 internal sealed class ActiveEncountersForm : LabPlusForm
 {
+    internal override WorkspaceScreenDescription WorkspaceDescription =>
+        new("ACTIVE ENCOUNTERS", "Inspect live encounter managers and their observed state.");
+
     private readonly string _directory;
     private readonly Func<int> _gameProcess;
     private readonly LabPlusSettings _settings;

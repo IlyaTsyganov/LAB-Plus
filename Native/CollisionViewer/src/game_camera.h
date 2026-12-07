@@ -4,8 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include "native_profile.h"
-
-struct GameCamera { float matrix[16]; float position[3]; };
+#include "camera_model.h"
 
 // Renderer/view members are selected by the audited executable profile.
 static bool readGameCamera(const WallMemory& memory,uintptr_t base,const GameProfile& profile,GameCamera& camera) {

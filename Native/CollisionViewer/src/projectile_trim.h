@@ -1,4 +1,5 @@
 #pragma once
+#include "view_geometry.h"
 
 // Local rendering experiment. Physics contents and the original snapshot are
 // untouched. Subtraction uses validated native convex planes, or a closed

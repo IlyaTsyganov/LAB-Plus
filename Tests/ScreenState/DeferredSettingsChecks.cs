@@ -5,6 +5,33 @@ using System.Text.Json;
 
 internal static class DeferredSettingsChecks
 {
+    internal static void MainSnapshotPreservesBrowserContract()
+    {
+        using var fixture = new Fixture();
+        LabPlusForm screen = fixture.Form;
+        using var projection = new ScreenStateAdapter(screen);
+        Func<IEnumerable<UiNode>, object[]> project = projection.Snapshot;
+        JsonElement Snapshot() => JsonSerializer.SerializeToElement(screen.WorkspaceSnapshot(project), WorkspacePresenter.Json);
+
+        var state = Snapshot();
+        Require(state.EnumerateObject().Select(property => property.Name).ToHashSet().SetEquals(
+            ["appVersion", "enabled", "shots", "projectileMode", "world", "triggers", "walls", "inspector", "disabled", "history",
+             "style", "distance", "gamePath", "gameVersion", "gameStatus", "viewerStatus", "desruStatus", "canLaunch", "preview",
+             "appearances", "lab", "labStatus"]),
+            "The main screen changed its browser contract: " + string.Join(", ", state.EnumerateObject().Select(property => property.Name)));
+        Require(state.GetProperty("enabled").GetBoolean() && state.GetProperty("distance").GetInt32() == 100 &&
+            state.GetProperty("preview").GetBoolean() && state.GetProperty("lab").GetProperty("tintOpacity").GetDouble() == 100,
+            "Main settings were not projected through the base screen contract.");
+
+        screen.DispatchWorkspace(JsonSerializer.SerializeToElement(new { kind = "navigate", page = "Saves" }));
+        state = Snapshot();
+        Require(state.GetProperty("saves").GetArrayLength() > 0,
+            "The main screen could not project its embedded Saves from the full owner tree.");
+        fixture.Send("setting", "distance", 155, slider: true);
+        Require(Snapshot().GetProperty("distance").GetInt32() == 155,
+            "An action through the screen contract did not update published main state.");
+    }
+
     internal static void SlidersPreviewBeforeSaving()
     {
         using var fixture = new Fixture();
@@ -135,7 +162,7 @@ internal static class DeferredSettingsChecks
 
         internal T Field<T>(string name) => (T)typeof(MainForm).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Form)!;
         internal void Send(string kind, string name, object value, bool slider = false) =>
-            Form.DispatchWorkspace(JsonSerializer.SerializeToElement(new { kind, name, value, deferSave = slider }));
+            ((LabPlusForm)Form).DispatchWorkspace(JsonSerializer.SerializeToElement(new { kind, name, value, deferSave = slider }));
         internal LabPlus.Hud.Models.LabSettings SavedHud() => JsonSerializer.Deserialize<LabPlus.Hud.Models.LabSettings>(File.ReadAllText(Hud.FilePath), LabPlus.Hud.Runtime.SettingsStore.Json)!;
         internal double SavedTint() => SavedHud().TintOpacity;
 

@@ -28,11 +28,12 @@ passed before the next stage started.
 | [#6](https://github.com/IlyaTsyganov/LAB-Plus/pull/6) | `codex/application-architecture` | `codex/deferred-slider-settings` |
 | [#7](https://github.com/IlyaTsyganov/LAB-Plus/pull/7) | `codex/memory-investigation` | `codex/application-architecture` |
 | [#8](https://github.com/IlyaTsyganov/LAB-Plus/pull/8) | `codex/patch-acceptance` | `codex/memory-investigation` |
+| [Boundary follow-up](https://github.com/IlyaTsyganov/LAB-Plus/tree/codex/architecture-boundaries) | `codex/architecture-boundaries` | `codex/patch-acceptance` |
 
-The complete prepared application is at the tip, `codex/patch-acceptance`.
+The complete prepared application is at the tip, `codex/architecture-boundaries`.
 Follow-on work based on the full stack starts there and targets that branch for
 review while the stack remains unmerged. Each existing PR keeps its listed base
-so its diff shows the corresponding stage. All seven PRs remain drafts.
+so its diff shows the corresponding stage. The PR stack remains in draft form.
 
 ## Prepared architecture stage
 
@@ -62,9 +63,11 @@ prevent clear ownership. Architecture checks protect meaningful dependency rules
 new projects, generic service frameworks and arbitrary file splitting are not
 acceptance criteria.
 
-Remaining native include-order coupling and presentation-specific projection live
-inside their documented owners. A further extraction needs a coherent operation,
-an explicit contract and regression evidence. Compatibility tables describe
+The boundary follow-up below separates screen projection from browser transport
+and extracts standalone camera, view geometry and volume-history contracts. Other
+native implementation headers still share the composition translation unit. A
+further extraction needs a coherent operation, an explicit contract and regression
+evidence. Compatibility tables describe
 different features and require coordinated validation; deduplication must preserve
 those distinctions instead of hiding them in an unverified universal table.
 
@@ -80,7 +83,7 @@ Local verification on 2026-12-01:
 | Check | Result and scope |
 | --- | --- |
 | Architecture | Passed scanner self-checks and compiled dependency rules: 575 types, no forbidden component edges or cycles; presentation cannot access HUD memory or hook implementation. |
-| Native build and fixtures | Both native DLLs built; all 26 automatic fixture executables passed and suite mapping/freshness checks passed. |
+| Native build and fixtures | Both native DLLs built; all 26 automatic fixture executables passed, along with source-to-binary mapping and binary-set checks. |
 | HUD | 413 checks passed, including five combined-launch policy checks and four shared-command contract checks. |
 | Launcher / updates / screen state | All Launcher fixtures, 33 update checks and 17/17 screen-state checks passed. |
 | InspectorPreview / VisualPreview | Passed real browser events, four main pages, tool windows and 125%/150% DPI checks. |
@@ -112,19 +115,20 @@ release workflow and `main` are unchanged.
 The [live patch record](patch-acceptance.md) tracks work after the architecture
 and memory checks. On 2026-12-02, 6.66 Rev 3.2 loaded Exultia and passed observed
 Viewer/HUD checks in two repeated launches, including a three-minute run without
-CDB. An initial unexplained exit remains open; no production fix or full-patch
-acceptance is claimed. On 2026-12-07, 3.1 passed the observed Exultia Viewer/HUD
+CDB. An initial exit was not diagnosed; no production fix or full-patch acceptance
+is claimed. On 2026-12-07, 3.1 passed the observed Exultia Viewer/HUD
 checks and three-minute camera observation with a temporary save set; the original
 user data was then restored and verified. On 2026-12-07 the maintainer excluded
 further in-game version checks from this task. The available 5.1, 6.66 Rev 2.2
 and 6.66 Rev 3 images therefore retain executable-image/fixture evidence only;
-their live behavior is unverified. The stack remains unmerged.
+their live behavior is unverified. The maintainer also excluded further
+investigation of that historical exit from this task. The stack remains unmerged.
 
 ## Handoff under the revised scope
 
 The planned code changes, contributor guides and recorded measurements are
-prepared in draft PRs #2 through #8. The Windows check for `8c3afd1` completed
-[successfully](https://github.com/IlyaTsyganov/LAB-Plus/actions/runs/47715413190):
+prepared in draft PRs #2 through #8. The final Windows check for `26dd0bf` completed
+[successfully](https://github.com/IlyaTsyganov/LAB-Plus/actions/runs/47793010660):
 both native libraries and all 26 automatic native suites, 33 update checks,
 Launcher fixtures, architecture rules, 18/18 screen-state fixtures, 413 HUD
 checks and the 29-file runtime package. The browser/DPI checks are recorded in
@@ -136,12 +140,41 @@ was not confirmed in those tested scopes; the report retains the limits of that
 conclusion. The build, architecture and contribution guides provide the entry
 path for subsequent work without relying on chat history.
 
-Remaining native include-order coupling and presentation-specific projection
-are the deliberate limits described above. The first 6.66 Rev 3.2 exit remains
-unexplained. Excluding more live sessions does not establish its cause or expand
-the tested compatibility scope. Keep these limitations visible during maintainer
-review; none is silently marked as fixed.
+The follow-up below addresses the remaining selected architecture boundaries.
+Historical game observations remain recorded; excluding more live sessions or
+crash investigation does not expand the tested compatibility scope.
 
 Merging the prepared branch stack into `main` and publishing a release remain
 separate maintainer decisions. No additional game launch or save switch is
 required by the revised task.
+
+## Architecture boundary follow-up
+
+Branch `codex/architecture-boundaries` starts from `codex/patch-acceptance` at
+`26dd0bf`. It completes the two selected follow-up changes without a Rust port,
+additional game sessions or changes to `main`.
+
+| Boundary | Result and regression protection |
+| --- | --- |
+| Screen versus browser transport | Forms own metadata, snapshots and custom actions through `LabPlusForm`. `WorkspacePresenter` has no concrete-screen selection. Four new headless checks preserve default/main JSON, embedded Saves, current roots and dynamic dialog metadata; a real WebView scenario exercises an otherwise unknown screen and both standard and custom actions. |
+| Native computation versus integration | `camera_model.h` and `view_geometry.h` own explicit camera/geometry inputs; inspector and volume history include their own dependencies. Two standalone fixtures protect visibility, range, ordering, exact selection, state transitions, generation reuse and geometry release without including the Vulkan layer. The camera byte layout is asserted. |
+
+The extracted calculations keep their existing floating-point evaluation order
+and candidate tie-break; retained volume times stay 64-bit. Consumers include the
+owning camera/view headers explicitly. This does not claim that every legacy
+native header is an independent library. Compatibility-table consolidation,
+dirty-state publication and a different build-system structure remain future
+changes requiring their own demonstrated need.
+
+Local verification on 2026-12-07 passed: both MSVC native builds, all 28 automatic
+native suites (all 29 test sources mapped, including the manual probe), 33 update
+checks, Launcher fixtures, architecture rules (576 local types), 22/22 screen
+checks, 413 HUD checks and the 29-file runtime package. VisualPreview passed the
+new contract scenario, existing browser actions, all tool windows and 125%/150%
+scales; InspectorPreview passed its isolated workflows. Generated screenshots
+were reviewed. Independent UI review and native integration review found no
+outstanding P1/P2 issues. The PR records the separate GitHub validation result.
+
+The agreed refactoring changes are ready for maintainer review. No remaining step
+in this scope requires a game launch, save switch, crash investigation or Rust
+migration. Review and any later merge/release decision remain separate.

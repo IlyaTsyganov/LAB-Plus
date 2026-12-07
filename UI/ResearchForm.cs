@@ -6,6 +6,9 @@ namespace LabPlus;
 
 internal sealed class ResearchForm : LabPlusForm
 {
+    internal override WorkspaceScreenDescription WorkspaceDescription =>
+        new("RESEARCH TIMELINE", "Record paths, mark observations and review the journal.");
+
     private readonly LabPlusSettings _settings;
     private readonly string _directory;
     private readonly Action _save;

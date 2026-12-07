@@ -5,6 +5,9 @@ namespace LabPlus;
 
 internal sealed class PracticeSaveForm : LabPlusForm
 {
+    internal override WorkspaceScreenDescription WorkspaceDescription =>
+        new("CHECKPOINT LIBRARY");
+
     private const int ActionWidth = 170;
     private const string DefaultSaveFolderHint = @"Default location: C:\Program Files (x86)\Steam\userdata\<SteamID>\782330\remote. Select the remote folder at this path; the location may differ if Steam is installed elsewhere.";
     private const string SteamCloudInstructions =

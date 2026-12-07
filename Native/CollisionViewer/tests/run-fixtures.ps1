@@ -27,8 +27,9 @@ if ($sourceDifference.Count -ne 0) {
     throw "Native test sources and build-viewer.cmd differ: $names"
 }
 
-# Only *Tests.exe are automated suites. Reject missing and stale executables
-# so a successful run cannot hide a partial build or an obsolete test binary.
+# Only *Tests.exe are automated suites. Reject missing or unexpected suite names.
+# This checks the binary set, not whether existing EXEs match current sources.
+# Rebuild after source or suite changes before running these fixtures.
 $expected = @($builtSuites.Executable | Where-Object { $_ -like '*Tests.exe' } | Sort-Object)
 if ($expected.Count -eq 0) { throw 'No automated native fixture executables were found.' }
 $actual = @(Get-ChildItem -LiteralPath $binaryDirectory -File -Filter '*Tests.exe' |
