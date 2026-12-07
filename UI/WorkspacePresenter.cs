@@ -111,7 +111,10 @@ internal sealed class WorkspacePresenter : IDisposable
     {
         if (_disposed || _browser.CoreWebView2 is null) return;
         object state = _form.WorkspaceSnapshot(_project);
-        string text = JsonSerializer.Serialize(new { kind = "state", state }, Json);
+        string text = JsonSerializer.Serialize(new
+        {
+            kind = "state", state, retainedIds = _projection.RetainedIds()
+        }, Json);
         if (!force && text == _lastState) return;
         _lastState = text; _browser.CoreWebView2.PostWebMessageAsJson(text);
     }

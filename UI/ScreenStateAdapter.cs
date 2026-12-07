@@ -30,6 +30,18 @@ internal sealed class ScreenStateAdapter : IDisposable
         return CaptureVisible(roots.Where(attached.Contains));
     }
 
+    internal string[] RetainedIds()
+    {
+        if (_disposed) return [];
+        // A custom screen may publish without projecting any controls. Ownership
+        // must still follow its complete model, including hidden and inactive nodes.
+        PruneDetachedState();
+        var ids = new string[_controls.Count + _nodes.Count];
+        _controls.Keys.CopyTo(ids, 0);
+        _nodes.Keys.CopyTo(ids, _controls.Count);
+        return ids;
+    }
+
     private object[] CaptureVisible(IEnumerable<UiNode> roots) => roots
         .Where(c => !c.IsDisposed && c.Visible && (c is not UiText || !string.IsNullOrWhiteSpace(c.Text)))
         .Select(Capture).ToArray();

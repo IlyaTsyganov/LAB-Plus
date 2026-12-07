@@ -111,6 +111,14 @@ unknown screen, checks its own metadata and sends ordinary and custom browser
 actions. The full preview includes that scenario. Headless screen-state checks
 also protect the main snapshot, embedded Saves and dynamic dialog metadata.
 
+Use `--browser-lifetime-only` after the output directory for the focused real
+WebView ownership scenario. It checks hidden/tab identity, retirement of controls
+and tree nodes, canceled callbacks, auxiliary DOM cleanup and collection after
+repeated changes, including reparenting a retained child. The full preview also
+includes it. Headless ScreenState checks cover complete-owner publication even
+when a custom screen does not project controls. `--saves-only` exercises the
+embedded checkpoint workflow with isolated data.
+
 The standalone native `ViewGeometryTests.exe` and `VolumeHistoryTests.exe` cover
 camera visibility/picking and retained geometry lifetime without including the
 Vulkan layer. Both are part of the normal build and automatic fixture runner.

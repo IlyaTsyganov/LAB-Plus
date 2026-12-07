@@ -8,6 +8,8 @@ internal static class Program
     private static int Main()
     {
         (string Name, Action Run)[] tests = [
+            ("browser identities follow the complete owner tree", BrowserLifetimeChecks.RetainedIdsFollowTheCompleteOwnerTree),
+            ("browser identities prune disposed roots without projection", BrowserLifetimeChecks.DisposedRootsArePrunedWithoutProjection),
             ("standard screen state preserves its protocol and current roots", WorkspaceContractChecks.DefaultScreenPreservesProtocolAndCurrentRoots),
             ("screens own custom state and actions through the base contract", WorkspaceContractChecks.ScreenOverridesOwnStateAndActions),
             ("dialog metadata tracks caption and compact state", WorkspaceContractChecks.DialogMetadataTracksCaptionAndCompactState),

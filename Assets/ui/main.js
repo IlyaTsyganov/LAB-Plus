@@ -54,6 +54,15 @@
     if(input.dataset.opacity&&input.value!=='')ui.send({kind:'appearance',name:input.dataset.opacity,opacity:Number(input.value)});
   });
   document.addEventListener('change',event=>{const input=event.target;if(input.matches('[data-window-size]'))ui.send({kind:'window-size',value:input.value});if(input.dataset.appearance&&!input.disabled)ui.send({kind:'appearance',name:input.dataset.appearance,color:input.value});});
-  window.chrome.webview.addEventListener('message',event=>{if(event.data.kind==='state'){state=event.data.state;render();ui.rendered();}else if(event.data.kind==='error')document.getElementById('feedback').textContent=event.data.text;});
+  window.chrome.webview.addEventListener('message', event => {
+    if (event.data.kind === 'state') {
+      ui.retainControls(event.data.retainedIds);
+      state = event.data.state;
+      render();
+      ui.rendered();
+    } else if (event.data.kind === 'error') {
+      document.getElementById('feedback').textContent = event.data.text;
+    }
+  });
   globalThis.labplusSnapshot=()=>({page,state});ui.wireWindow();ui.ready();
 })();

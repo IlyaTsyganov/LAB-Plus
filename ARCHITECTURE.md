@@ -91,6 +91,13 @@ The screen adapter keeps IDs for attached nodes, including hidden controls,
 inactive tabs and collapsed tree branches. Detached/disposed nodes and their
 caches are released. Stale input cannot restore a removed node.
 
+Each state envelope also carries retained identities from that complete owner,
+including when a custom screen skips control projection. The browser uses that
+ownership evidence to retire cached DOM, auxiliary elements and pending callbacks.
+It preserves attached hidden controls and their identity. A surviving subtree is
+detached from a retired DOM ancestor so the cache cannot retain the old hierarchy.
+Ownership changes participate in the presenter's unchanged-state check.
+
 `LabPlusForm` provides the ordinary window snapshot. Each tool owns its
 `WorkspaceScreenDescription`; dialogs derive their current title and compact
 state at publication time. `MainForm` owns its distinct JSON contract, including
