@@ -48,7 +48,7 @@
     "HUD helper validates existing adapters, commands and leases, not every displayed speed or feature.",
     "The existing executable and ABI guards were retained; no mod replacement or production fix was made.",
     "The unexplained initial 6.66 Rev 3.2 exit remains open.",
-    "Other installed patches still need their own live sessions.",
+    "The maintainer excluded further in-game version checks on 2026-12-07; 5.1, 6.66 Rev 2.2 and 6.66 Rev 3 retain image/fixture evidence only.",
     "Raw paths, game files, saves and logs remain private in ignored build output."
   ]
 }

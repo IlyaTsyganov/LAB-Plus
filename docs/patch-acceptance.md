@@ -3,6 +3,9 @@
 This record separates executable-image checks from actual game sessions. It does
 not approve merging the refactoring stack into `main` or publishing a release.
 
+On 2026-12-07 the maintainer excluded further in-game version checks from this
+task. This record preserves the completed observations and their coverage gaps.
+
 ## Available evidence
 
 | Version | Executable image | Actual game session |
@@ -10,7 +13,7 @@ not approve merging the refactoring stack into `main` or publishing a release.
 | 1.1 | Passed existing identity/layout checks | Exultia: Viewer/HUD, pause/reconnect, before/after performance and memory observations recorded in [PR #6](https://github.com/IlyaTsyganov/LAB-Plus/pull/6), [PR #7](https://github.com/IlyaTsyganov/LAB-Plus/pull/7) and the [memory report](benchmarks/memory-investigation.json). |
 | 3.1 | Passed existing identity/layout checks | Exultia: Filled Viewer at 80 metres, HUD-adapter checks and 181/181 ready camera samples over three minutes passed. Original user data was restored and verified after the test. |
 | 6.66 Rev 3.2 | Passed existing identity/layout checks | Exultia: two observed runs passed after one unexplained exit; see below. Full acceptance remains open. |
-| 5.1, 6.66 Rev 2.2, 6.66 Rev 3 | Passed existing identity/layout checks | Not yet exercised in this acceptance stage. |
+| 5.1, 6.66 Rev 2.2, 6.66 Rev 3 | Passed existing identity/layout checks | Not exercised; further in-game checks were excluded from the task on 2026-12-07. |
 
 The [image report](benchmarks/available-patch-images.json) records the exact scope
 and revision of those checks. Synthetic fixtures for other supported profiles do
@@ -65,7 +68,7 @@ exceeded the launcher's 30-second readiness budget. The displayed error allowed 
 retry; launching after Steam became ready succeeded. This startup limitation is
 separate from the 6.66 game-process exit after level loading.
 
-## Save handling and remaining work
+## Save handling and verification limits
 
 All installed versions use the same Steam AppID and save tree. Isolating LAB's
 settings does not isolate game saves. Before switching versions, the game, LAB
@@ -83,11 +86,11 @@ the return snapshot by size and SHA-256. Artificial filesystem fixtures checked
 hidden-file copying, roundtrip preservation, rejection of a changed active tree
 and rollback after a failed second-directory installation in both directions.
 
-Before testing an older patch, preserve its compatible profile/save state and
-decide how it will be isolated from the newer game's writes. Do not silently
-restore or downgrade the user's shared saves. Complete the other available live
-patch checks after that preparation.
+The 3.1 session was the last game session in this task. The prepared 5.1 LAB
+settings were not used to launch the game or switch its save data. No further
+game launches or save switches are scheduled. An untested patch's image/fixture
+result remains distinct from live acceptance.
 
-If the exit recurs, capture the failing stack and module, then compare the same
-scene/settings/mods with the prepared baseline. Change the owning component only
-after identifying a reproducible failure; retain the executable and ABI guards.
+If the unexplained exit is revisited in a separately authorized investigation,
+capture the failing stack and module before changing code. The current record
+does not identify a reproducible fault in an owning component.

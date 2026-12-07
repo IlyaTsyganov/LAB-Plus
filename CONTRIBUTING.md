@@ -65,13 +65,16 @@ Include any remaining limitations that matter to the reviewer.
 Review dependency cycles, mixed responsibilities, access to another component's
 mutable fields and interfaces that expose implementation details. These principles
 also appear in [deslop-please](https://github.com/deterministic-machines/deslop-please).
-Its CLI does not support C# or C++; architectural review and the repository's
-checks remain necessary for those components.
+The [reviewed revision](https://github.com/deterministic-machines/deslop-please/blob/45f3e0c867b1e06c941d918a4af13212326810ba/README.md)
+has no built-in C# or C++ frontend. Use architectural review and this repository's
+checks for those components.
 
-During the current staged refactor, use the predecessor branch listed in
-[the refactoring plan](docs/refactoring-plan.md). Keep proposals as drafts until
-review and acceptance are complete. A passing build is not permission to merge
-the stack into `main` or publish a release; those are separate maintainer decisions.
+[The refactoring plan](docs/refactoring-plan.md) lists the prepared branches and
+each PR's base. While that stack remains unmerged, follow-on work on the complete
+application starts from `codex/patch-acceptance` and targets that branch for review.
+Keep proposals as drafts until review and acceptance are complete. A passing
+build is not permission to merge the stack into `main` or publish a release;
+those are separate maintainer decisions.
 
 Never include personal game executables, user saves, credentials, local caches or
 build artifacts in a PR. Keep third-party licenses and notices with their sources.
