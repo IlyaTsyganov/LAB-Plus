@@ -28,12 +28,19 @@ passed before the next stage started.
 | [#6](https://github.com/IlyaTsyganov/LAB-Plus/pull/6) | `codex/application-architecture` | `codex/deferred-slider-settings` |
 | [#7](https://github.com/IlyaTsyganov/LAB-Plus/pull/7) | `codex/memory-investigation` | `codex/application-architecture` |
 | [#8](https://github.com/IlyaTsyganov/LAB-Plus/pull/8) | `codex/patch-acceptance` | `codex/memory-investigation` |
-| [Boundary follow-up](https://github.com/IlyaTsyganov/LAB-Plus/tree/codex/architecture-boundaries) | `codex/architecture-boundaries` | `codex/patch-acceptance` |
+| [#9](https://github.com/IlyaTsyganov/LAB-Plus/pull/9) | `codex/architecture-boundaries` | `codex/patch-acceptance` |
 
-The complete prepared application is at the tip, `codex/architecture-boundaries`.
-Follow-on work based on the full stack starts there and targets that branch for
-review while the stack remains unmerged. Each existing PR keeps its listed base
-so its diff shows the corresponding stage. The PR stack remains in draft form.
+The PR stack is recorded at `codex/architecture-boundaries`. On 2026-12-07 the
+maintainer chose to keep the refactored application as an experimental version
+instead of merging it into `main`. The maintained branch is
+[`codex/refactored-experimental`](https://github.com/IlyaTsyganov/LAB-Plus/tree/codex/refactored-experimental),
+created from the checked stack tip `8c58441`. It contains all PR #2–9 changes
+plus the current [coding reference](../AGENTS.md).
+
+Follow-on work starts from the experimental branch and targets that branch for
+review. Each existing PR keeps its listed base so its diff shows the corresponding
+stage. All eight PRs remain drafts, without auto-merge. No merge or release is
+planned as part of this experimental track.
 
 ## Prepared architecture stage
 

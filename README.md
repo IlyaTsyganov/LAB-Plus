@@ -71,11 +71,17 @@ Found a bug or have a suggestion? Open an [issue on GitHub](https://github.com/I
 ## Development
 
 Start with [BUILD.md](BUILD.md) for an isolated preview, prerequisites and checks.
+[AGENTS.md](AGENTS.md) gives coding rules and practical examples for contributors
+and AI agents, based on the refactored code.
 [ARCHITECTURE.md](ARCHITECTURE.md) maps components and ownership;
 [CONTRIBUTING.md](CONTRIBUTING.md) explains how to make and review a change.
 The [refactoring plan](docs/refactoring-plan.md) tracks the current branch stack
 and acceptance work. [Performance reports](docs/performance.md) state their
 workloads and measurement limits.
+
+The maintained experimental version is `codex/refactored-experimental`. It
+contains the complete PR #2–9 stack and the development guidance. Integration
+into `main` and release publication remain separate maintainer decisions.
 
 Every pull request, including a draft or a PR into a refactoring branch, runs
 **Pull request checks / Windows build and fixtures**. It builds the native code,

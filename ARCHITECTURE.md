@@ -4,6 +4,8 @@ LAB Plus uses a modular architecture within the existing C#, C++ and JavaScript
 projects. A component owns a feature or a resource; folders alone do not provide
 that ownership. Read [BUILD.md](BUILD.md) to run the application and checks, and
 [CONTRIBUTING.md](CONTRIBUTING.md) before changing a component.
+[AGENTS.md](AGENTS.md) turns these boundaries into coding rules and concrete
+extension recipes for contributors and AI agents.
 
 This document describes the refactoring branch. Its status and acceptance work
 are recorded in [the refactoring plan](docs/refactoring-plan.md). A proposed

@@ -3,6 +3,8 @@
 Start with [BUILD.md](BUILD.md) to run an isolated preview and a relevant fixture.
 Then read [ARCHITECTURE.md](ARCHITECTURE.md) for component ownership. You do not
 need a game installation to work on most UI, parsing and persistence changes.
+[AGENTS.md](AGENTS.md) is the shared coding reference for human contributors and
+AI agents, with existing examples and the rules for extending each component.
 
 ## Find the owner of a change
 
@@ -73,8 +75,9 @@ checks for those components.
 
 [The refactoring plan](docs/refactoring-plan.md) lists the prepared branches and
 each PR's base. While that stack remains unmerged, follow-on work on the complete
-application starts from `codex/architecture-boundaries` and targets that branch
-for review. [PR #9](https://github.com/IlyaTsyganov/LAB-Plus/pull/9), whose branch
+application starts from `codex/refactored-experimental` and targets that branch
+for review. It contains the full stack plus the development guidance.
+[PR #9](https://github.com/IlyaTsyganov/LAB-Plus/pull/9), whose branch
 is `codex/architecture-boundaries`, targets `codex/patch-acceptance`.
 Keep proposals as drafts until review and acceptance are complete. A passing
 build is not permission to merge the stack into `main` or publish a release;
