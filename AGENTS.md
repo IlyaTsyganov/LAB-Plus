@@ -1,203 +1,189 @@
-# Правила разработки LAB Plus
+# LAB Plus development guide
 
-Общая справка для разработчика и ИИ-агента. Она основана на существующей
-отрефакторенной версии C#, C++ и JavaScript, а не на предполагаемом новом фреймворке.
-Применяется ко всему репозиторию. Главный приоритет — читаемость, понятное владение
-состоянием и сохранение проверенного поведения.
+These instructions apply to the whole repository, including new features, bug
+fixes and refactoring. Prioritize readable code, clear ownership and verified
+behavior. Apply the rules to new and changed code; do not expand a small task into
+an unrelated rewrite to make all legacy code conform at once.
 
-## С чего начать
+## Before changing code
 
-1. Прочитай задачу и найди владельца изменяемого поведения по таблице ниже.
-2. Проследи существующий путь от входного действия до результата и освобождения
-   ресурсов. Открой ближайший рабочий пример, а не создавай параллельный механизм.
-3. Сверь направление зависимостей с [ARCHITECTURE.md](ARCHITECTURE.md).
-4. Выбери проверки по [BUILD.md](BUILD.md); правила подготовки изменений описаны
-   в [CONTRIBUTING.md](CONTRIBUTING.md).
+1. Read the task and trace the existing path from input to operation, output and
+   cleanup. Identify which component owns the behavior and its mutable state.
+2. Read [ARCHITECTURE.md](ARCHITECTURE.md) for the current component map and
+   dependency direction. Reuse an existing owner before adding another mechanism.
+3. Choose relevant checks from [BUILD.md](BUILD.md). Follow
+   [CONTRIBUTING.md](CONTRIBUTING.md) when preparing the change for review.
+4. For a feature, state the expected behavior and boundary. For a fix, identify
+   the failing condition. For a refactor, state which behavior must stay the same.
 
-Текущая рабочая версия — `codex/refactored-experimental`. Она содержит всю цепочку
-PR #2–9. Новые изменения начинай в отдельной ветке от неё; при открытии PR используй
-её как базу. Слияние в `main`, изменение базы существующих PR, публикация релиза
-и удаление веток требуют явной задачи на соответствующее действие. Текущий статус
-веток и доказательства проверок находятся в [плане](docs/refactoring-plan.md).
+The current integration target is `codex/refactored-experimental`. Start follow-on
+work in a separate branch from it and target it in draft PRs, unless the task
+specifies another feature branch. Merging into `main`, changing existing PR bases,
+publishing releases and deleting branches require an explicit task authorizing
+that action. Branch status and acceptance evidence belong in the
+[refactoring plan](docs/refactoring-plan.md), not in this guide.
 
-## Где должна жить логика
+## Architecture and responsibility
 
-| Что меняется | Владелец и граница |
+Use the same separation of responsibilities in C#, C++ and JavaScript:
+
+| Responsibility | Owns | Must not own |
+| --- | --- | --- |
+| Presentation | Screen state, input routing and rendering prepared results | Game compatibility decisions, process memory access or preference-file writes from browser code |
+| Feature or session | An operation, its policy, mutable state and lifetime | Another component's internal state or the details of drawing a screen |
+| External adapter | Validation and access at file, process, memory, ABI and IPC boundaries | UI decisions or unrelated feature policy |
+| Computation | Explicit input values and a returned result | Process discovery, UI controls, hidden I/O or unrelated mutable globals |
+| Shared contract | Values needed by independent consumers | Back-references to sessions, readers or renderers |
+
+Keep dependencies acyclic. The managed rules are enforced by
+[ArchitectureRules.cs](Tests/Architecture/ArchitectureRules.cs):
+
+- `Configuration`, `Updates`, `Hud.Models` and `Hud.Diagnostics` are independent
+  of other application components. `Game` may use `Configuration`.
+- HUD memory uses models and diagnostics; overlay may also use memory. HUD runtime
+  coordinates `Game` and HUD components. Lower layers do not depend on runtime.
+- Presentation may use configuration, game services, updates, HUD runtime and
+  shared models/diagnostics. It must not call HUD memory or overlay directly.
+- WinForms and WebView2 belong to presentation. `System.Drawing` value types in
+  HUD do not by themselves establish a UI dependency.
+
+Give a new namespace a defined place in this graph. A dependency-rule change needs
+an architectural reason and an updated explanation, not just a passing test.
+When consumers need the same data, use one production contract in a suitable
+shared owner; do not copy models or introduce a dependency cycle.
+
+A component should own one coherent operation or resource, with explicit inputs,
+outputs and cleanup. Split where this creates a useful boundary that can be
+explained and checked. A line-count target alone is not a reason to create a file,
+interface or project. Avoid generic managers, service locators, pass-through layers
+and an interface for every method. Keep the existing toolchain unless the task
+justifies changing it; the browser frontend currently needs no npm build.
+
+## Code style
+
+- Use 4 spaces in C# and C++, and 2 spaces in JavaScript. Put separate operations
+  and conditional branches on separate lines. Use braces for new multi-step
+  control flow; do not compress handlers or algorithms into single lines. A short
+  property or simple forwarding expression can remain an expression.
+- C#: use file-scoped namespaces, `PascalCase` types/methods, `camelCase`
+  parameters/locals and `_camelCase` private fields. C++: follow the existing
+  `PascalCase` types and `camelCase` functions/fields. JavaScript: use `camelCase`,
+  `const` by default and `let` for reassignment. Preserve established public names.
+- Name operations by their purpose and values by their meaning or units, for
+  example `FlushPendingSettings`, `distanceSquared` and `retentionMs`. Avoid vague
+  `data`, `helper` or `manager` names when the domain has a clearer term.
+- Keep orchestration readable: validate input, call the owner, apply the result.
+  Extract a named operation when it clarifies a separate decision or invariant;
+  do not hide a short, obvious sequence behind several forwarding methods.
+- Keep state private to its owner. Pass required values or a narrow collaborator
+  explicitly instead of reaching through another component's fields.
+- Comments explain a reason, constraint, unit, compatibility rule or lifetime.
+  Do not narrate the code or leave speculative future frameworks in comments.
+- Preserve surrounding line endings and formatting. Keep mechanical moves and
+  behavior changes distinguishable in review. Do not mix unrelated formatting,
+  renaming or generated-data changes into a focused patch.
+
+Use the repository's existing patterns as examples:
+[DeferredSave](UI/DeferredSave.cs) for a bounded policy with an explicit clock,
+[RuntimeLibraryIdentity](Game/RuntimeLibraryIdentity.cs) for cache ownership,
+[CombinedLaunchConfiguration](Hud/Runtime/CombinedLaunchConfiguration.cs) for
+coordination across services, and
+[spatial_index.h](Native/CollisionViewer/src/spatial_index.h) for computation with
+explicit inputs. Follow their boundaries rather than copying incidental details.
+
+## State, concurrency and resources
+
+- The creator of a timer, worker, subscription, handle or hook owns stopping and
+  releasing it on success, failure and cancellation. Make the close path clear.
+  Late callbacks must return safely after shutdown.
+- Change UI state on the UI thread. Background work publishes a result for the UI
+  dispatcher to apply. Do not block the UI while waiting for external work, such
+  as a pipe connection. Propagate cancellation to owned work.
+- Distinguish borrowed data from owned data. A borrowed pointer or view cannot
+  outlive its owner; a published snapshot retains the data needed by its consumers.
+  Prefer RAII in native code and explicit disposal at managed lifetime boundaries.
+- Hidden controls, inactive tabs and collapsed branches still belong to a screen.
+  Permanently removed or disposed elements must release IDs, caches, callbacks and
+  subscriptions. Stale input must not revive them. Give each screen tree one
+  identity/lifetime owner, including projections of its subtrees.
+- Every cache needs a key, invalidation conditions, a lifetime boundary and defined
+  failure behavior. A metadata/status cache must not replace content or identity
+  validation required before a sensitive operation such as launching a process.
+- Keep one authoritative model for settings. UI previews and delayed writes must
+  use the current model, preserve retry behavior and flush at required lifecycle
+  boundaries. An exported file is not another UI model. Separate file replacements
+  must not be described as a multi-file transaction.
+
+## Extending a feature safely
+
+Put a new action in the component that owns it. The screen describes its state and
+handles feature-specific actions; the presenter transports messages and the
+adapter projects ordinary controls. Do not add a switch on concrete form types to
+the presenter. JavaScript renders snapshots and sends actions through the existing
+workspace contract; it does not become a second service or persistence layer.
+
+For new settings, define defaults and normalization in the owning model/store,
+preserve old-file loading and use the existing persistence policy. For new native
+work, keep value models, pure computation, memory readers and Vulkan integration
+distinct. The Vulkan composition point wires these parts together; a new pure
+algorithm belongs with its inputs and result, not in that composition point.
+
+Validate external data at its boundary. Invalid or unavailable data needs an
+explicit outcome. Catch expected failures where recovery, diagnostics or a user
+message are possible. An explicit invalid/unavailable result is valid when the
+contract defines it. Do not mask a failure as successful or valid output, or use a
+fallback that bypasses validation. Cleanup catches must preserve the original
+error when the caller still needs it.
+
+Preserve compatibility contracts unless changing them is part of the task:
+
+- Serialized fields, defaults, message names, IDs, units, ABI layout and command
+  order. Update both sides of a cross-language contract and its checks together.
+- Executable fingerprints, layout/identity/token guards and child-process-only
+  configuration. Unknown layouts leave the feature unavailable. Do not merge
+  feature-specific compatibility tables on an assumption that offsets match.
+- Numeric operation order, rounding and sorting tie-breaks during extraction.
+  A deliberate change needs an explanation and a regression check.
+
+New standalone native headers include their own dependencies and are checked as
+the first include in a fixture without the Vulkan translation unit. Use production
+types in fixtures, not copied DTOs. Existing legacy implementation headers may
+still depend on a shared translation unit; do not claim they are all independent.
+Leave vendored headers, generated shaders/fonts and historical research data out
+of routine cleanup.
+
+## Verification and completion
+
+Tests should protect observable behavior, a contract, ownership or a failure path,
+not reproduce the implementation. Use synthetic inputs, temporary data, explicit
+clocks and narrow process callbacks where useful. Do not base correctness on sleep
+duration; real asynchronous preview waits must have a deadline.
+
+Select checks by the affected boundary using [BUILD.md](BUILD.md):
+
+| Change | Relevant checks |
 | --- | --- |
-| Состояние экрана и действия пользователя | `UI/*Form.cs`, модели `UI/State`. Форма вызывает сервис; проверка безопасного доступа к игре остаётся у сервиса. |
-| Браузерный транспорт | `UI/WorkspacePresenter.cs`. Публикация JSON, сообщения и работа с хостом; без выбора конкретных типов экранов. |
-| Проекция дерева элементов | `UI/ScreenStateAdapter.cs`. ID, отображение, маршрутизация обычных control/key-действий и освобождение кешей. |
-| HTML/CSS/JavaScript | `Assets/ui`. Отображение снимка и передача действий; без чтения памяти игры или файлов настроек. |
-| Основные настройки | `Configuration`. Модель, нормализация и сохранение JSON/Viewer INI. |
-| Запуск, процессы и игровые файловые протоколы | `Game`. Проверенная цель, внешние данные, операции и их ограничения. |
-| HUD | `Hud/Models` — общие данные и ABI; `Diagnostics` — журнал; `Memory` — чтение и layouts; `Overlay` — hooks и отрисовка; `Runtime` — сессии, сохранение и координация. |
-| Обновления программы | `Updates`. Проверка версии, пакет, установка и откат. |
-| Нативная сцена и вычисления | `Native/CollisionViewer/src`. Значения, геометрия, подготовка сцены и Vulkan-интеграция имеют разных владельцев. |
+| Documentation/comments | Links, consistency with source, whitespace; script syntax when applicable |
+| Managed dependency or type ownership | Architecture suite and affected behavior |
+| UI state/lifetime, settings save lifecycle or browser interaction | ScreenState suite; real WebView previews for affected browser behavior/layout |
+| Settings, launch or game file protocols | Launcher suite |
+| HUD, layout or ABI | HUD suite and compatibility checks |
+| Updates | Updates suite |
+| Native computation/integration | Rebuilt affected fixtures, native runner and relevant native integration build |
 
-Управляемые модули пока находятся в одной production-сборке. Их направление
-зависимостей проверяет [ArchitectureRules.cs](Tests/Architecture/ArchitectureRules.cs):
+Keep both native build scripts and the fixture runner consistent when adding a
+suite. Existing test executables do not prove changed sources were rebuilt.
+`dotnet build` alone does not build the native DLLs. Run the required PR checks;
+do not weaken guards, dependency rules or tests to get a green result.
 
-- `Configuration`, `Updates`, `Hud.Models`, `Hud.Diagnostics` независимы от остальных
-  компонентов приложения.
-- `Game` использует `Configuration`.
-- `Hud.Memory` использует Models/Diagnostics; `Hud.Overlay` — Memory/Models/Diagnostics;
-  `Hud.Runtime` координирует Game и компоненты HUD.
-- Presentation использует Configuration, Game, Updates, HUD Runtime и общие
-  Models/Diagnostics. Прямой доступ Presentation к HUD Memory/Overlay запрещён.
-- WinForms и WebView2 относятся к Presentation. `System.Drawing` в HUD само по себе
-  не означает зависимость от UI.
+Use isolated browser previews and inspect their screenshots. Game sessions and
+operations on real saves require a separately explicit task. Do not commit personal
+executables, saves, dumps, credentials, local caches or build outputs. Retain
+third-party licenses. Report unavailable checks honestly: a fixture or executable
+image check is not a game session, and a synthetic CPU measurement is not game FPS.
 
-Новый namespace должен иметь владельца в этих правилах. Изменение разрешённых
-зависимостей — архитектурное решение с объяснением, а не способ заглушить тест.
-Если два компонента нуждаются в одном контракте, выдели общего владельца этого
-контракта; не создавай встречные ссылки или вторую копию модели.
-
-## Стиль и размер компонентов
-
-- Для нового кода используй развёрнутую запись: 4 пробела в C#/C++, 2 в JavaScript.
-  Отделяй операции и ветви условия; не сжимай обработчик или алгоритм в одну строку.
-  Короткое свойство или простое перенаправление может оставаться выражением.
-- В C# придерживайся принятого file-scoped namespace, `PascalCase` для типов и
-  методов, `camelCase` для параметров и локальных переменных, `_camelCase` для
-  приватных полей. В C++ сохраняй используемые `PascalCase` типов и `camelCase`
-  функций/полей; не переименовывай публичные контракты ради оформления.
-- В JavaScript используй `camelCase` для функций и переменных, `const` по умолчанию
-  и `let`, когда значение меняется. Сохраняй существующий путь через `WorkspaceUI`
-  и сообщения WebView2; frontend сейчас не требует npm-сборки.
-- Давай имена по смыслу операции и единицам: `distanceSquared`, `retentionMs`,
-  `FlushPendingSettings`. По сигнатуре должно быть видно, что получает функция.
-- Один компонент отвечает за связную операцию или ресурс. Деление нужно там, где
-  можно назвать владельца, явные входы и проверяемый результат. Лимит строк сам
-  по себе не является причиной создавать новый файл, интерфейс или проект.
-- Выноси повторяющуюся политику в её существующего владельца. Не добавляй общий
-  service locator, универсальный manager, интерфейс для каждого метода или
-  обёртку, которая лишь перенаправляет те же параметры.
-- Комментарий объясняет причину, ограничение, единицы, ABI или время жизни.
-  Поясняй неочевидное решение; не пересказывай строку кода.
-- Сохраняй окончания строк и формат окружающего кода. Разворачивай изменяемую
-  логику для чтения, но не включай массовое форматирование соседних файлов в PR.
-  Механический перенос и изменение поведения делай различимыми при ревью.
-- Не редактируй vendored Vulkan headers, сгенерированные шейдеры/шрифты или
-  исторические исследовательские данные в рамках обычной уборки кода.
-
-Примеры развёрнутого кода: [DeferredSave](UI/DeferredSave.cs),
-[RuntimeLibraryIdentity](Game/RuntimeLibraryIdentity.cs),
-[CombinedLaunchConfiguration](Hud/Runtime/CombinedLaunchConfiguration.cs),
-[spatial_index.h](Native/CollisionViewer/src/spatial_index.h).
-
-## Состояние, потоки и ресурсы
-
-- Создатель таймера, worker, подписки, process handle или hook отвечает за его
-  остановку и освобождение. Укажи владельца и путь закрытия при добавлении ресурса.
-- UI-модель изменяется в UI-потоке. Фоновые задачи публикуют результат, а UI
-  применяет его через свой dispatcher. Поздний callback должен безопасно завершаться
-  после закрытия; UI нельзя блокировать ожиданием подключения к pipe.
-- Явно различай владение и заимствование. `Candidate` заимствует `Mesh` из снимка,
-  удерживаемого вызывающей стороной; `ViewFilter` заимствует камеру на время операции.
-  Опубликованная native-сцена удерживает геометрию и свой пространственный индекс.
-- Скрытый элемент, неактивная вкладка и свёрнутая ветвь всё ещё принадлежат экрану.
-  Отсоединённый или disposed-элемент должен освобождать ID, кеш и подписки; старое
-  сообщение не должно возвращать его к жизни.
-- Кеш должен иметь явный ключ, условия инвалидации, поведение при ошибке и границу
-  времени жизни. Статус DLL можно получать по кешу метаданных; подготовка запуска
-  обязана заново проверять содержимое, как в `RuntimeLibraryIdentity`.
-
-## Как расширять существующие части
-
-### Экран или действие браузера
-
-Форма задаёт `WorkspaceDescription`. Стандартный `WorkspaceSnapshot` проецирует
-её controls; переопределяй его, если нужен собственный JSON-контракт. Специальные
-действия принимает `DispatchWorkspace`; обычные controls и keys обрабатывает
-adapter. Не добавляй новый switch по типу формы в presenter.
-
-Проекция части экрана, например встроенного Saves, использует callback одного
-adapter полного экрана. Не создавай для того же дерева второго владельца ID.
-Сохраняй имена и смысл полей сообщений C#/JavaScript либо меняй обе стороны и
-проверяющий сценарий вместе. Рабочий пример границы —
-[WorkspaceContractChecks](Tests/ScreenState/WorkspaceContractChecks.cs).
-
-### Настройка
-
-Добавь поле, default и нормализацию в существующую модель/store; проверь чтение
-старых файлов. UI обращается к store, а browser assets не записывают файлы.
-`viewer.ini` — экспорт для игры, а не отдельный источник UI-состояния.
-
-Для существующих ползунков distance/tint сохраняется текущая политика: preview
-сразу, запись после 300 мс без движения; точный ввод и переключатели сохраняются
-сразу. Отложенная запись берёт актуальную модель. Перед запуском и нормальным
-закрытием выполняется flush; неудача оставляет изменение для явного повтора и
-отменяет закрытие до остановки рабочих ресурсов. JSON и INI заменяются отдельными
-файловыми операциями; не объявляй их общей транзакцией.
-
-### HUD или совместимость с игрой
-
-Новые чтения/layouts относятся к Memory, hooks — к Overlay, сессия и общая политика
-запуска — к Runtime. Общие значения не должны тянуть session или renderer обратно
-в Models. Используй [NativeHudCommands](Hud/Models/NativeHudCommands.cs) как единый
-каталог команд: порядок — часть ABI, а не сортируемый список названий.
-
-Сохраняй размеры, offsets, ID команд, fingerprint/layout guards, identity/token
-проверки протоколов и настройку только дочернего процесса. Неизвестный layout
-оставляет функцию недоступной. Таблицы совместимости разных функций нельзя
-объединять, предполагая одинаковые offsets без доказательства.
-
-### Нативное вычисление
-
-Используй production-типы из `scene_model.h`, `entity_identity.h`, `camera_model.h`.
-`spatial_index.h` строит принадлежащий результату индекс по переданным bounds;
-`view_geometry.h` отвечает за видимость и порядок кандидатов;
-`volume_inspector.h` — за выбор поверхности; `volume_history.h` — за сохранённые
-поколения и освобождение геометрии. `game_timer_model.h` содержит общие значения
-таймеров, `game_timer_math.h` — расчёты; чтение процесса остаётся в `game_timers.h`.
-`vulkan_layer.cpp` остаётся точкой композиции
-и Vulkan-адаптером, а не владельцем нового чистого алгоритма.
-
-Новый самостоятельный header должен явно включать свои зависимости и проверяться
-первым include в fixture без `vulkan_layer.cpp`. Используй RAII и явно описанное
-время жизни вместо ещё одного глобального изменяемого состояния. При переносе
-математики сохраняй порядок floating-point операций и tie-break сортировки;
-изменение этих правил требует отдельного объяснения и регрессионной проверки.
-Часть legacy implementation headers пока зависит от общего translation unit;
-не объявляй весь native-код независимыми библиотеками.
-
-## Ошибки и проверки
-
-Проверяй внешние данные на границе: файл, EXE, память процесса, ABI, JSON и IPC.
-Недоступность или ошибка должны иметь явный результат. Не превращай исключение
-в успех или пустой fallback, обходящий guard. Перехватывай ожидаемые исключения
-там, где есть восстановление, диагностика или сообщение пользователю; общий catch
-для cleanup должен сохранять ошибку, как инвалидация с последующим rethrow в кеше.
-
-Проверка защищает поведение, контракт, ownership или отказ, а не повторяет
-реализацию. Используй временные данные, явный clock/process callback и
-независимый ожидаемый ABI-порядок. Не основывай корректность на длительности
-sleep; ожидание реального async UI в preview должно иметь предел времени.
-
-| Изменение | Минимальная область проверки |
-| --- | --- |
-| Документация или только комментарии | Ссылки, соответствие исходникам и `git diff --check`; для PowerShell — синтаксис. |
-| Зависимость или перемещение управляемого типа | `Tests/Architecture/Architecture.Tests.csproj` и поведение затронутого компонента. |
-| UI-состояние, lifecycle или сохранение ползунков | `Tests/ScreenState/ScreenState.Tests.csproj`; при изменении browser-действий — VisualPreview. |
-| Настройки, запуск или игровые файловые протоколы | `Tests/Launcher/LauncherTests.csproj`. |
-| HUD, layout или ABI | `Tests/Hud/Hud.Tests.csproj`. |
-| Обновления программы | `Tests/Updates/Updates.Tests.csproj`. |
-| Native-вычисление/интеграция | Затронутые fixtures, пересборка и native runner по BUILD.md. |
-
-При добавлении `*_tests.cpp` обнови оба `build-viewer` скрипта. Runner проверяет
-набор имён источников/EXE, но не актуальность уже собранного EXE по содержимому
-исходника: после изменений нужна пересборка. Полный PR CI собирает обе DLL,
-выполняет наборы проверок и проверяет runtime-пакет. Один `dotnet build` native
-DLL не собирает. Точные команды и требования находятся в BUILD.md.
-
-Для UI используй preview с изолированными данными; просматривай созданные снимки.
-Игровые сессии и операции с реальными сохранениями должны быть отдельной явно
-поставленной задачей. Не включай личные EXE, saves, дампы, токены или build outputs
-в коммит. Не называй fixture/image-проверку игровой сессией, а CPU-замер — FPS.
-
-## Что сообщить при завершении задачи
-
-Кратко опиши изменённое поведение, владельца и границу, выполненные проверки и
-существенные ограничения. Для рефакторинга объясни, что именно стало понятнее и
-чем сохранено поведение. Покажи diff для ревью. Зелёный CI подтверждает выполненные
-проверки; решение о слиянии экспериментальной версии или релизе принимается отдельно.
+Before finishing, review the diff for ownership, dependency direction, contract
+changes, cleanup and unrelated churn. Update architecture/build/contributor docs
+when their facts change. Report the resulting behavior, the clearer boundary,
+checks run and material limitations, and provide the diff for review. A passing CI
+run confirms those checks; it does not authorize merging or releasing the change.
