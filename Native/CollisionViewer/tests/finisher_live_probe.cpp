@@ -39,7 +39,7 @@ int wmain(int argc,wchar_t** argv) {
   if(alive>=12)break;
  }
  printf("AI SUMMARY alive=%u readable=%u\n",alive,readable);
- SyncTargetReader reader(0);auto f=reader.capture(memory,base,*profile,level,camera,50,&lookup);
+ SyncTargetReader reader(syncTargetAction,syncAnimationSelection,0);auto f=reader.capture(memory,base,*profile,level,camera,50,&lookup);
  printf("FRAME phase=%s enemy=%s spheres=%zu ranges=%d detail=%s facing=%zu rules=%d candidates=%d aim=%d focus=%d\n",f.phase.c_str(),f.enemyDefinition.c_str(),f.spheres.size(),f.ranges.known,f.ranges.detail.c_str(),f.regions.size(),f.rulesCoherent,f.candidatesReady,f.aim.known,f.jointFocus.known);
  for(auto& s:syncPositionGuideLines(f))puts(s.c_str());
  if(replayReady)for(int action:{0,1}){

@@ -1,4 +1,5 @@
 #pragma once
+#include "entity_metadata.h"
 #include "level_identity.h"
 
 // CSC retains the native mod-change flag after an interrupted weapon handoff.
@@ -26,18 +27,6 @@ public:
     }
 };
 static ComboChainTracker& comboChainTracker() { static ComboChainTracker value;return value; }
-static bool comboChainWeaponClass(std::string type,const GraphLookup& lookup) {
-    std::unordered_set<std::string> seen;
-    uint32_t childSize=0x200000;
-    for(unsigned depth=0;depth<32&&!type.empty();++depth) {
-        if(!seen.insert(type).second)return false;
-        const auto& schema=lookup(type);
-        if(!schema.complete||!schema.size||schema.size>childSize)return false;
-        if(type=="idWeapon")return true;
-        childSize=schema.size;type=schema.parent;
-    }
-    return false;
-}
 static SpeedrunTechRow captureComboSwapChain(const WallMemory& memory,uintptr_t base,const GameProfile& profile,
                                             const LevelIdentity& level,uintptr_t player,const GraphLookup& lookup) {
     SpeedrunTechRow row{"csc","CSC","unavailable","Combo Swap Chain metadata unavailable"};

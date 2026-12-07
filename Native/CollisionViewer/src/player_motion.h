@@ -1,4 +1,5 @@
 #pragma once
+#include "vector_math.h"
 
 struct MotionLayout {
     uint32_t physics=~0u,type=~0u,map=~0u,origin=~0u,axis=~0u,localBounds=~0u,worldBounds=~0u,velocity=~0u;
@@ -8,9 +9,7 @@ struct MotionLayout {
         worldBounds!=~0u&&velocity!=~0u&&shape!=~0u&&shapePointer!=~0u&&shapeObject!=~0u&&shapeIndex!=~0u&&bytes&&bytes<=0x200000; }
 };
 static std::shared_ptr<const MotionLayout> motionMetadata;
-static Vec3 motionAdd(Vec3 a,Vec3 b) { return {a.x+b.x,a.y+b.y,a.z+b.z}; }
 static Vec3 motionSub(Vec3 a,Vec3 b) { return {a.x-b.x,a.y-b.y,a.z-b.z}; }
-static Vec3 motionScale(Vec3 a,float s) { return {a.x*s,a.y*s,a.z*s}; }
 static float motionDot(Vec3 a,Vec3 b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
 static Vec3 motionCross(Vec3 a,Vec3 b) { return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x}; }
 static float motionLength(Vec3 a) { return sqrtf(motionDot(a,a)); }
