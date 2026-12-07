@@ -556,6 +556,7 @@ static bool debugHudEngineVisible(const MeathookHudApi* api) {
 #include "game_timers.h"
 #include "speedrun_techs.h"
 #include "sync_target_preview.h"
+#include "sync_target_presentation.h"
 #include "invisible_numbers.h"
 #include "invisible_numbers_capture.h"
 #include "enemy_health_bars.h"
