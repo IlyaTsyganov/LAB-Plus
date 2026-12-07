@@ -182,6 +182,15 @@ explicit 64-bit millisecond value. These headers compile in standalone fixtures
 without Windows, Vulkan or `vulkan_layer.cpp`. Their consumers include the owning
 headers explicitly rather than relying on earlier definitions in that file.
 
+[game_timer_model.h](Native/CollisionViewer/src/game_timer_model.h) owns published
+timer values and the scaled game-time domain. [game_timer_math.h](Native/CollisionViewer/src/game_timer_math.h)
+receives numeric observations and calculates remaining time, current-clip deadlines
+and charge queues without Windows, Vulkan or a process reader. Both native integer
+truncations and the order of float operations follow the original calculations.
+`game_timers.h` retains reflection/profile guards and memory capture; unavailable
+data stays distinct from a ready or expired timer. Standalone math fixtures and
+the existing reader/integration fixtures protect these separate responsibilities.
+
 Other native implementation headers still share one translation unit and some
 include-order contracts. This is a real limitation, not an independent-library
 architecture. Extract cohesive types and operations with standalone fixtures;

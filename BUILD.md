@@ -114,6 +114,9 @@ also protect the main snapshot, embedded Saves and dynamic dialog metadata.
 The standalone native `ViewGeometryTests.exe` and `VolumeHistoryTests.exe` cover
 camera visibility/picking and retained geometry lifetime without including the
 Vulkan layer. Both are part of the normal build and automatic fixture runner.
+`GameTimerMathTests.exe` similarly checks the shared timer models and calculations,
+including native float truncations, invalid observations and charge queues, without
+including the Vulkan layer. The existing timer and interaction suites also remain.
 
 Inspect the generated screenshots as well as the exit status. These checks cover
 browser events, windows and DPI scaling; they are outside the PR workflow.

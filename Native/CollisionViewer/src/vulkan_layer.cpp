@@ -30,6 +30,7 @@ extern "C" {
 #include <vector>
 #include <share.h>
 #include "game_camera.h"
+#include "game_timer_model.h"
 #include "view_geometry.h"
 #include "shaders_spirv.h"
 #include "eternal_ui2_font.h"

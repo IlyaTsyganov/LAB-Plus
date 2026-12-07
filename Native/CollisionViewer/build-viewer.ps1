@@ -26,6 +26,7 @@ $suites = [ordered]@{
  'spatial_index_tests.cpp'='SpatialIndexTests';
  'view_geometry_tests.cpp'='ViewGeometryTests';
  'volume_history_tests.cpp'='VolumeHistoryTests';
+ 'game_timer_math_tests.cpp'='GameTimerMathTests';
  'projectile_trim_tests.cpp'='ProjectileTrimTests';
  'appearance_tests.cpp'='AppearanceTests'; 'practice_live_tests.cpp'='PracticeLiveTests'; 'viewer_behavior_tests.cpp'='ViewerBehaviorTests';
  'depth_tracker_tests.cpp'='DepthTrackerTests'; 'inspector_tests.cpp'='InspectorTests';

@@ -42,6 +42,9 @@ review. Each existing PR keeps its listed base so its diff shows the correspondi
 stage. All eight PRs remain drafts, without auto-merge. No merge or release is
 planned as part of this experimental track.
 
+The next finite set of development tasks, their owners and acceptance boundaries
+is listed in [the experimental refactoring backlog](refactoring-backlog.md).
+
 ## Prepared architecture stage
 
 Branch `codex/application-architecture` starts from `codex/deferred-slider-settings`
