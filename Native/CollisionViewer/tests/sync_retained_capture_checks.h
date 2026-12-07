@@ -23,7 +23,7 @@ static void checkRetainedCaptureLifecycle() {
     targetPut(scene.enemies[1].actor,0x56f0,targetAddress(behavior));targetPut(scene.enemies[1].actor,0x58a0,targetAddress(otherComponent));
     targetPut(otherComponent,0x18,scene.base+0x4000);targetPut(otherComponent,0x18+0x70,scene.level.map);memcpy(otherComponent.data()+0x18+0x3d2c,axis,36);targetPut(otherComponent,0x18+0xb0,Vec3{0,8,0});targetPut(scene.info,0x130,Vec3{0,8,0});
     std::unordered_map<std::string,GraphType> schemas;GraphLookup lookup=[&](const std::string& name)->const GraphType&{return schemas[name];};
-    SyncTargetReader reader{0};GameCamera camera{};camera.matrix[0]=camera.matrix[6]=camera.matrix[13]=1;
+    SyncTargetReader reader{syncTargetAction,syncAnimationSelection,0};GameCamera camera{};camera.matrix[0]=camera.matrix[6]=camera.matrix[13]=1;
     auto capture=[&](const GameCamera& view){return reader.capture(memory,scene.base,kProfile11,scene.level,view,50,&lookup);};
     const auto aimed=capture(camera);requireTarget(aimed.entity&&!aimed.retainedTarget&&aimed.ranges.known&&aimed.ranges.gloryKillTarget==6,"full native reader seeds retention only after finding an aimed enemy with verified ranges");
     auto away=camera;away.matrix[0]=away.matrix[13]=0;away.matrix[1]=away.matrix[12]=1;

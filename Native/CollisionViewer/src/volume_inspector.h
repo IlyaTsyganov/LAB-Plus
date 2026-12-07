@@ -1,4 +1,5 @@
 #pragma once
+#include "vector_math.h"
 #include "view_geometry.h"
 #include <algorithm>
 #include <cfloat>
@@ -7,9 +8,6 @@
 #include <vector>
 
 struct InspectorHit { const Mesh* mesh=nullptr; float distance=FLT_MAX; };
-static Vec3 subtract(Vec3 a,Vec3 b) { return {a.x-b.x,a.y-b.y,a.z-b.z}; }
-static Vec3 cross(Vec3 a,Vec3 b) { return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x}; }
-static float dot(Vec3 a,Vec3 b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
 static bool inspectorRay(const GameCamera& camera,Vec3& origin,Vec3& direction) {
     origin={camera.position[0],camera.position[1],camera.position[2]};
     // Intersection of the centre-screen clip X/Y planes also handles an

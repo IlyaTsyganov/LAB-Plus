@@ -22,7 +22,7 @@ int wmain(int argc,wchar_t** argv) {
             return at==addresses.end()?empty:schemas.emplace(name,readGraphType(memory,at->second,name)).first->second;
         };
         if(!syncPreviewLayouts(lookup))throw std::runtime_error("Production reflection guard rejected layout");
-        SyncTargetReader reader;std::ofstream output{std::filesystem::path(argv[4])};
+        SyncTargetReader reader{syncTargetAction,syncAnimationSelection};std::ofstream output{std::filesystem::path(argv[4])};
         output<<"#SYNC_TARGET_READ_ONLY\t"<<pid<<"\t"<<profile->name<<'\n';
         unsigned samples=0,targets=0;double total=0,maximum=0;const auto started=GetTickCount64();
         while(GetTickCount64()-started<seconds*1000ULL) {

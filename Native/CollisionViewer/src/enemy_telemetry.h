@@ -1,4 +1,6 @@
 #pragma once
+#include "entity_metadata.h"
+#include "reflection_schema.h"
 #include "level_identity.h"
 #include "observation_code_profiles.h"
 
@@ -37,9 +39,6 @@ struct EnemyTelemetryCapture {
     std::vector<EnemyTelemetryRow> enemies;
     std::vector<EnemyTelemetryRow> barEnemies;
 };
-static const GraphField* enemyTelemetryField(const GraphType& schema,const char* name) {
-    for(const auto& field:schema.fields) if(field.name==name) return &field; return nullptr;
-}
 struct EnemyTelemetryLayout {
     uint32_t think=~0u,name=~0u,stringData=~0u,removed=~0u;
     uint32_t spawnSize=0,actor=~0u,managedSize=0,ptr=~0u,token=~0u;
@@ -133,14 +132,6 @@ static EnemyTelemetryLayout resolveEnemyTelemetryLayout(const GraphLookup& looku
     bool primaryKnown=primary&&primary->size==24&&primary->type=="idList < idEncounterSpawn_t , TAG_IDLIST , false >"&&primary->ops.empty();
     layout.valid=!layout.pending&&layout.think!=~0u&&layout.name!=~0u&&layout.health!=~0u&&primaryKnown&&!layout.lists.empty();
     return layout;
-}
-static bool enemyTelemetryIdentity(const WallMemory& memory,uintptr_t base,const GameProfile& profile,const EntityReference& ref) {
-    struct Entry { uint32_t id,generation; uintptr_t entity,previous,next; } current{};
-    uintptr_t system=0,map=0,list=0; uint32_t count=0; unsigned char removed=1;
-    return ref&&memory.get(base+profile.gameSystemRva,system)&&memory.get(system+0x50,map)&&map==ref.map&&
-        memory.get(map+profile.mapEntitiesOffset,list)&&memory.get(map+profile.mapEntitiesOffset+8,count)&&count<=32768&&ref.slot>=list&&
-        (ref.slot-list)%sizeof(Entry)==0&&(ref.slot-list)/sizeof(Entry)<count&&memory.get(ref.slot,current)&&current.id==ref.id&&
-        current.generation==ref.generation&&current.entity==ref.address&&memory.get(ref.address+0xa4,removed)&&!removed;
 }
 static bool refreshEnemyTelemetryTop(const WallMemory& memory,uintptr_t base,const GameProfile& profile,const EnemyTelemetryRow& row,Vec3& freshTop) {
     if(row.physicsOffset==~0u||row.worldBoundsOffset==~0u||row.physicsMapOffset==~0u||!enemyTelemetryIdentity(memory,base,profile,row.entity)) return false;

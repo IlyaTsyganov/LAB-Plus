@@ -120,6 +120,11 @@ unavailable defaults, copy/move semantics, 64-bit capture times and shared geome
 lifetime. The frame header is its first include; prepared guide types remain
 incomplete throughout the fixture. It runs in the normal native fixture set.
 
+`ReflectionSchemaTests.exe` checks standalone schema defaults and borrowed lookup
+identity. `SyncTargetReaderTests.exe` includes the production reader first with
+its real Win32 adapter, without the Vulkan layer, and reuses the synthetic capture
+fixture shared with integration tests. Both run in the normal native fixture set.
+
 Inspect the generated screenshots as well as the exit status. These checks cover
 browser events, windows and DPI scaling; they are outside the PR workflow.
 Live game, per-patch behavior, GPU rendering and performance acceptance still

@@ -169,8 +169,16 @@ identity shared by runtime observations. The finisher contracts live in
 [sync_target_model.h](Native/CollisionViewer/src/sync_target_model.h). A target frame
 owns sampled values and shares immutable prepared geometry; its declaration does
 not import readers, geometry algorithms, Windows or Vulkan. Those consumers include
-the owning contracts explicitly. Reading, selection and HUD operations retain
-their existing owners.
+the owning contracts explicitly.
+
+[sync_target_reader.h](Native/CollisionViewer/src/sync_target_reader.h) owns guarded
+process acquisition, sampling caches, retained capture state and the bounded retry.
+It borrows settings slots from its longer-lived composition owner and loads them
+inside each attempt. Selection and HUD publication remain outside this reader.
+[reflection_schema.h](Native/CollisionViewer/src/reflection_schema.h) owns shared
+schema values and borrowed lookup results; graph readers and workers remain in
+their adapter. [vector_math.h](Native/CollisionViewer/src/vector_math.h) owns the
+existing shared value operations without importing a motion reader or renderer.
 
 [spatial_index.h](Native/CollisionViewer/src/spatial_index.h) owns the index result
 and construction algorithm. It receives bounds explicitly and does not depend on

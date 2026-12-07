@@ -1,4 +1,5 @@
 #pragma once
+#include "vector_math.h"
 #include "sync_geometry_model.h"
 
 static bool syncRangeFinite(Vec3 p) {return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&fabsf(p.x)<1e6f&&fabsf(p.y)<1e6f&&fabsf(p.z)<1e6f;}
@@ -124,4 +125,9 @@ static void appendSyncRangeVolume(const GameCamera& camera,const SyncRangeVolume
     const bool inside=syncRangeContains(volume,eye);
     auto triangle=[&](Vec3 a,Vec3 b,Vec3 c){const auto normal=cross(subtract(b,a),subtract(c,a));const float facing=dot(normal,subtract(eye,a));if(inside?facing>0:facing<0)return;append(a);append(b);append(c);};
     for(unsigned y=0;y<latitude;++y)for(unsigned x=0;x<longitude;++x){const auto a=points[y*(longitude+1)+x],b=points[y*(longitude+1)+x+1],c=points[(y+1)*(longitude+1)+x+1],d=points[(y+1)*(longitude+1)+x];if(y)triangle(a,c,b);if(y+1<latitude)triangle(a,d,c);}
+}
+
+static double syncSelectionDistance(Vec3 point, Vec3 site) {
+    const auto delta = subtract(point, site);
+    return sqrt(double(dot(delta, delta)));
 }
