@@ -19,7 +19,7 @@ internal static class CompactChecks
         await Check(main,"(()=>{const b=document.querySelector('[data-action=types]'),t=document.querySelector('[data-setting=triggers]');return b.getBoundingClientRect().top>=t.getBoundingClientRect().bottom&&getComputedStyle(b).borderTopWidth==='1px';})()","Types is not a button beneath the trigger switch");
         await Check(main,"(()=>{const s=document.querySelector('[data-setting=shots]').getBoundingClientRect(),m=document.querySelector('[data-setting=projectileMode]').getBoundingClientRect(),t=document.querySelector('[data-action=types]').getBoundingClientRect();return m.top>=s.bottom&&Math.abs(m.right-t.right)<1;})()",
             "Projectile mode must be beneath its switch and align with Types");
-        foreach(string page in new[]{"Viewer","LAB"})
+        foreach(string page in new[]{"Viewer","LAB","Other"})
         {
             await Script(main,$"document.querySelector('[data-screen={page}]').click()");await Sync(main);
             using(var layoutImage=File.Create(Path.Combine(output,"compact-layout-"+page.ToLowerInvariant()+".png")))
@@ -29,17 +29,19 @@ internal static class CompactChecks
             await Check(main,"getComputedStyle(document.querySelector('.lr-app')).borderTopWidth==='0px'","Red stripe remains");
             await Check(main,"!document.querySelector('[data-screen=Settings]')&&!document.body.innerText.includes('RESEARCH WORKSPACE')&&!document.body.innerText.includes('Diagnostics')","Removed UI remains");
         }
+        await Script(main,"document.querySelector('[data-screen=LAB]').click()");await Sync(main);
         await Script(main,"(()=>{for(const [key,value] of [['current.size','1.2'],['landing.size','2.3'],['vertical.size','3.4']]){const e=document.querySelector('[data-lab=\"'+key+'\"]');e.value=value;e.dispatchEvent(new Event('input',{bubbles:true}));}document.querySelector('[data-lab=verticalShowSign]').click();})()");await Sync(main);
         var hud=new LabPlus.Hud.Runtime.SettingsStore(Path.Combine(data,"hud")).Snapshot();
         if(hud.Current.Size!=1.2||hud.Landing.Size!=2.3||hud.Vertical.Size!=3.4||hud.VerticalShowSign)throw new Exception("LAB browser controls did not persist their independent settings");
         await Script(main,"document.querySelector('[data-help]').click()");await Sync(main);
-        foreach(string section in new[]{"Viewer","Research","Saves","LAB","Commands"})
+        foreach(string section in new[]{"Viewer","Research","Saves","LAB","Other","Commands"})
         {
             await Script(main,$"document.querySelector('[data-help-tab={section}]').click()");
             await Check(main,$"!document.querySelector('[data-help-panel={section}]').hidden","Help section did not open: "+section);
         }
         await Check(main,"document.querySelector('[data-help-panel=Commands]').innerText.includes('labplus_speedometer_sign_vertical')&&!document.querySelector('[data-help-panel=Commands]').innerText.includes('lab_speedometer')","Wrong console prefix in Help");
         await Check(main,"(()=>{const text=document.querySelector('[data-help-panel=LAB]').innerText;return text.includes('noclip')&&text.includes('notarget')&&text.includes('god')&&!/75%|quarter|baseline|snapshot|factory|six seconds/i.test(text);})()","Help exposes internal display implementation details");
+        await Check(main,"document.querySelector('[data-help-panel=Other]').innerText.includes('Alt-Tab')&&document.querySelector('[data-help-panel=Other]').innerText.includes('Display name')&&!document.querySelector('[data-help-panel=LAB]').innerText.includes('Alt-Tab')","Help did not move installation and input guidance to Other");
         await Check(main,"document.querySelector('[data-help-panel=Commands]').innerText.includes('labplus_debughud_scale')","Help is missing the debug HUD scale command");
         await Script(main,"document.querySelector('[data-help-close]').click();document.querySelector('[data-screen=Viewer]').click()");await Sync(main);
         await Check(main,"(()=>{const e=document.querySelector('select[data-setting=projectileMode]');return e.disabled&&e.value==='shotOnly'&&e.options.length===3;})()",
@@ -139,6 +141,6 @@ internal static class CompactChecks
         await Check(main,"!document.querySelector('[data-action=launch]').disabled","Refused preview launch did not restore the button");
         appSettings.GameInstallations=previousInstallations;appSettings.SelectedGameInstallationId=previousInstallationId;appSettings.GameExecutablePath=previousPath;typeof(MainForm).GetMethod("UpdateGameSelection",privateFlags)!.Invoke(main,null);typeof(MainForm).GetMethod("SaveSettings",privateFlags)!.Invoke(main,null);typeof(MainForm).GetMethod("RefreshProcessStatus",privateFlags)!.Invoke(main,null);hudStore.Update(s=>{s.LightingFix=true;return true;});await Sync(main);
         Console.WriteLine("PASS: all LAB window presets, immediate launch feedback and child-only combined lighting environment with the disabled switch respected.");
-        Console.WriteLine("PASS: Viewer and LAB fit Compact without scrolling; five Help sections; all four appearances and independent meter settings persist through the browser.");
+        Console.WriteLine("PASS: Viewer, LAB and Other fit Compact without scrolling; six Help sections; all four appearances and independent meter settings persist through the browser.");
     }
 }

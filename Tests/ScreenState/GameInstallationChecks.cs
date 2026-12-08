@@ -25,6 +25,14 @@ internal static class GameInstallationChecks
             JsonElement Snapshot() => JsonSerializer.SerializeToElement(form.WorkspaceSnapshot(projection.Snapshot), WorkspacePresenter.Json);
             void Send(object message) => form.DispatchWorkspace(JsonSerializer.SerializeToElement(message));
             var hud = (LabPlus.Hud.Runtime.SettingsStore)typeof(MainForm).GetField("_hudStore", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
+            Send(new { kind = "navigate", page = "Other" });
+            Require((string?)typeof(MainForm).GetField("_page", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form) == "Other",
+                "The main screen rejected Other navigation.");
+            Send(new { kind = "navigate", page = "Saves" });
+            var saves = (PracticeSaveForm)typeof(MainForm).GetField("_practiceSaves", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
+            Send(new { kind = "navigate", page = "Other" });
+            Require(!(bool)typeof(PracticeSaveForm).GetField("_runtimePolling", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(saves)!,
+                "Leaving Saves for Other retained inactive runtime polling.");
             Send(new { kind = "game-installation", action = "select", id = second.Id });
             var snapshot = Snapshot();
             Require(snapshot.GetProperty("gamePath").GetString() == second.ExecutablePath && hud.Snapshot().GamePath == second.ExecutablePath,

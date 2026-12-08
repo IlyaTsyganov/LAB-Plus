@@ -222,11 +222,18 @@ internal sealed class UiToolTip : IDisposable
 }
 // A zero fixed width preserves the plot's current width.
 internal readonly record struct UiPlotLayout(int FixedWidth, int MaximumHeight);
+internal readonly record struct UiPlotViewport(int MinimumHeight, int MaximumHeight);
 
 internal abstract class UiPlot : UiNode
 {
     internal virtual UiPlotLayout BrowserLayout => new(0, 300);
     internal virtual string? BrowserSvg => null;
+    internal virtual UiPlotViewport? BrowserViewport => null;
+    internal void ResizeBrowserViewport(int width, int height)
+    {
+        if (BrowserViewport is not { } limits) return;
+        Size = new(Math.Clamp(width, 160, 8192), Math.Clamp(height, limits.MinimumHeight, limits.MaximumHeight));
+    }
 
     protected UiPlot() { Size=new(800,280); }
 

@@ -138,8 +138,13 @@
       '<output id="tint-output">100%</output></span>' +
       '<input type="range" class="lr-range" min="0" max="100" step="1" data-lab="tintOpacity" aria-label="Red screen opacity">' +
       '<span class="lr-range-label"><span>Clear · 0%</span><span>Default · 100%</span></span></label>' +
-      '<details class="lr-installations"><summary class="lr-panel-title">Game installations and input</summary>' +
-      '<h3 class="lr-panel-title">Game installations</h3><p class="lr-small">Add installed versions, then choose one on the main tab. All versions share the game’s Steam saves.</p>' +
+      '</section>';
+  }
+
+  function buildOther() {
+    return buildHeading('Other', 'Game installations and input') +
+      '<section class="lr-panel lr-installations"><h3 class="lr-panel-title">Game installations</h3>' +
+      '<p class="lr-small">Add installed versions, then choose one in Viewer. All versions share the game’s Steam saves.</p>' +
       '<div class="lr-installation-controls"><label class="lr-path-field">Installation' +
       '<select class="control-select" data-game-installation="select" aria-label="Manage game installation"></select></label>' +
       '<button type="button" class="lr-btn" data-action="choose">+ Add executable</button>' +
@@ -147,10 +152,11 @@
       '<label class="lr-path-field">Display name<input type="text" class="control-field" maxlength="120" ' +
       'data-game-installation="rename" aria-label="Game installation display name"></label>' +
       '<p class="lr-small">Leave the name empty to use the detected game version.</p>' +
-      '<p id="installation-path" class="lr-small"></p>' +
+      '<p id="installation-path" class="lr-small"></p></section>' +
+      '<section class="lr-panel lr-input-options"><h3 class="lr-panel-title">Input</h3>' +
       '<label class="lr-toggle"><span>Windows 11 Alt-Tab / dossier workaround' +
       '<span class="lr-small">Experimental; requires in-game verification on Windows 11.</span></span>' +
-      '<input type="checkbox" class="lr-switch" data-preference="altTabDossierWorkaroundEnabled" aria-label="Windows 11 Alt-Tab / dossier workaround"></label></details></section>';
+      '<input type="checkbox" class="lr-switch" data-preference="altTabDossierWorkaroundEnabled" aria-label="Windows 11 Alt-Tab / dossier workaround"></label></section>';
   }
 
   function renderHeader() {
@@ -171,6 +177,7 @@
     content.innerHTML = page === 'Viewer' ? buildViewer()
       : page === 'Research' ? buildResearch()
       : page === 'LAB' ? buildLab()
+      : page === 'Other' ? buildOther()
       : buildHeading('Saves', 'Checkpoint library') + '<div id="saves-controls" class="saves-content"></div>';
     built = page;
 

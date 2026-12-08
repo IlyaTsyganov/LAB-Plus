@@ -114,6 +114,13 @@ Dialog Enter behavior follows the existing dialog metadata and accept-button
 contract. Common dimensions are captured before plot layout adjustment, preserving
 the existing first-snapshot and image-size behavior.
 
+`UiTable` owns its viewport height and optional user column widths. The browser
+supplies drag/keyboard layout requests; `ScreenStateAdapter` bounds them against
+the attached table and visible column identity. Sizing remains available for
+read-only or disabled content without enabling row actions. Browser drag listeners
+are retired with the table. Ordinary tool dimensions last for that screen's
+lifetime; the existing checkpoint preference additionally persists its height.
+
 [PracticeSaveListProjection](UI/PracticeSaveListProjection.cs) computes the list's
 account/category/search filter, stable column sort and selected row indices from
 explicit values. `PracticeSaveForm` retains its rows and selection; the existing

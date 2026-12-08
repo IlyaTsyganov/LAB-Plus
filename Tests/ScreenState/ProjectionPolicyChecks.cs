@@ -39,7 +39,7 @@ internal static class ProjectionPolicyChecks
         using var screen = new LabPlusForm();
         (UiPlot Plot, Size Expected)[] plots = [
             (new MotionPlot(), new(420, 300)),
-            (new EntityGraphCanvas(), new(420, 300)),
+            (new EntityGraphCanvas(), new(420, 420)),
             (new PlaneProjection("XY"), new(340, 280)),
             (new CustomLayoutPlot(), new(250, 160))
         ];
@@ -59,7 +59,7 @@ internal static class ProjectionPolicyChecks
                 && state.GetProperty("width").GetInt32() == 420
                 && state.GetProperty("height").GetInt32() == 420,
                 "A plot changed the dimensions captured before browser layout was applied.");
-            Require(plot.Size == expected && plot.MaximumSize == new Size(0, expected.Height)
+            Require(plot.Size == expected && plot.MaximumSize == new Size(0, plot.BrowserLayout.MaximumHeight)
                 && ImageSize(state) == expected,
                 "A plot's browser layout did not govern its rendered image dimensions.");
         }

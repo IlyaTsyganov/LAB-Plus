@@ -8,6 +8,7 @@ internal static class EntitySourceChecks
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     internal static async Task Run(LabPlusForm owner, string outputDirectory)
     {
+        await GraphViewportChecks.Run(owner, outputDirectory);
         string fixture = Path.Combine(outputDirectory, "entity-source-fixture-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(fixture);
         string installation = Path.Combine(fixture, "first"), map = "game/sp/test/test", identity = "100:200";
@@ -20,10 +21,13 @@ internal static class EntitySourceChecks
         Directory.CreateDirectory(Path.GetDirectoryName(original)!);
         File.WriteAllText(original, source);
         int process = 1234;
+        var focus = LabPlus.Game.GameWindowFocus.Foreground;
+        string aimed = "100:3";
+        bool publishGraph = true;
         string snapshot = Path.Combine(fixture, "entity-graph-1234.tsv");
         void WriteSnapshot() => File.WriteAllLines(snapshot,
         [
-            $"#LABPLUS_GRAPH_V1\t1234\t{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}\tlive\t{map}\t{identity}\t0\t0\t0\t100:3",
+            $"#LABPLUS_GRAPH_V1\t1234\t{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}\tlive\t{map}\t{identity}\t0\t0\t0\t{aimed}",
             "N\t100:3\texact_trigger\tidTrigger\tTrigger",
             "N\t101:3\tlater_entity\tidEncounterManager\tEncounter",
             "N\t102:3\trelay_2\tidTrigger\tRelay",
@@ -35,8 +39,8 @@ internal static class EntitySourceChecks
         ]);
         WriteSnapshot();
         using var writer = new System.Windows.Forms.Timer { Interval = 500 };
-        writer.Tick += (_, _) => WriteSnapshot(); writer.Start();
-        using var screen = new EntityGraphForm(fixture, () => process, () => executable) { ShowInTaskbar = false };
+        writer.Tick += (_, _) => { if (publishGraph) WriteSnapshot(); }; writer.Start();
+        using var screen = new EntityGraphForm(fixture, () => process, () => executable, _ => focus) { ShowInTaskbar = false };
         try
         {
             screen.Show(owner);
@@ -78,6 +82,24 @@ internal static class EntitySourceChecks
             screen.Workspace.Browser.ZoomFactor = 1;
             await Script(screen, "graphMode.selectedIndex=0;graphMode.dispatchEvent(new Event('change',{bubbles:true}))");
             await WaitBrowser(screen, "graphXml().querySelectorAll('g[data-node]').length===2");
+            focus = LabPlus.Game.GameWindowFocus.Background;
+            aimed = "";
+            WriteSnapshot();
+            await Refresh(screen);
+            await WaitBrowser(screen, "document.getElementById('control-root').textContent.includes('Game in background') && graphXml().querySelectorAll('g[data-node]').length===2 && document.querySelectorAll('.source-selected').length>0");
+            publishGraph = false;
+            File.Delete(snapshot);
+            await Refresh(screen);
+            await WaitBrowser(screen, "graphXml().querySelectorAll('g[data-node]').length===2 && document.querySelectorAll('.source-selected').length>0");
+            focus = LabPlus.Game.GameWindowFocus.Foreground;
+            publishGraph = true;
+            WriteSnapshot();
+            await Refresh(screen);
+            await WaitBrowser(screen, "graphXml().querySelectorAll('g[data-node]').length===0 && !document.querySelector('.source-selected')");
+            aimed = "100:3";
+            WriteSnapshot();
+            await Refresh(screen);
+            await WaitBrowser(screen, "graphXml().querySelectorAll('g[data-node]').length===2 && document.querySelectorAll('.source-selected').length>0");
             var list = Descendants(screen).OfType<UiList>().Single(node => node is not UiSelect);
             int later = list.Items.Cast<LabPlus.Game.EntityGraphNode>().ToList().FindIndex(node => node.Name == "later_entity");
             await Script(screen, $"document.querySelectorAll('.control-list [data-index]')[{later}]?.click()");

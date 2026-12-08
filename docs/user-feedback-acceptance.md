@@ -21,9 +21,10 @@ with their stated limits, not new runtime verification.
 
 ## Resulting behavior
 
-The main Viewer tab selects a saved executable installation. LAB's advanced
-Game installations and input section adds executables, edits display names and
-removes profiles. Empty names follow the detected game version. Detection reuses
+The main Viewer tab selects a saved executable installation. The separate Other
+tab adds executables, edits display names and removes profiles; its Input section
+contains the optional Windows 11 Alt-Tab / dossier workaround. Empty names follow
+the detected game version. Detection reuses
 the existing 22-build executable adapter, never the folder name. A stored version
 label does not replace feature-specific compatibility checks.
 
@@ -113,3 +114,34 @@ commit and remote CI result; this file records local evidence.
   feature availability. Existing firewall, executable identity and Steam gates
   still apply. The selected installation does not isolate the game's shared
   Steam saves; this task performs no save switch.
+
+## Follow-up feedback: interface corrections
+
+The subsequent review found clipped node names, graph stretching when the outer
+window changed size, a lost crosshair selection while the game was minimized,
+and history-only geometry intercepting the inspector ray.
+
+- Node rectangles now measure the complete name and class. Column positions and
+  connection endpoints use the resulting widths; SVG and hit testing agree.
+- The graph has an explicit height grip with keyboard controls. Outer-window
+  resizing changes its viewport without stretching the image, changing zoom or
+  moving graph coordinates. Fit remains an explicit action.
+- Confirmed game-background state retains the last selected entity, graph and
+  matching source highlight, including a stale or temporarily unreadable snapshot.
+  Known process/map/world changes still clear it. A foreground crosshair miss
+  clears the selection normally.
+- With Disabled volumes off, disabled, removed, unavailable and retained geometry
+  cannot be selected by the inspector, even when history remains visible.
+- All ordinary tables expose a height grip and pointer/keyboard column separators.
+  Dimensions survive snapshot/data refreshes, and retired controls cancel drags.
+  Tool-table dimensions belong to the screen lifetime; checkpoint height keeps
+  its existing persisted preference.
+- Other is a separate main tab containing Game installations and Input, including
+  the Windows 11 Alt-Tab option. These controls have been removed from LAB.
+
+Follow-up local checks: the full real WebView scenario passed all main pages and
+tool windows at 100%, 125% and 150%; the focused table scenario and focused entity
+scenario passed; screenshots were inspected. Launcher, Architecture (641 types),
+ScreenState (36/36), HUD (413), Updates (33) and InspectorPreview passed. The
+standalone native picking fixture was rebuilt and passed. These checks do not
+establish gameplay acceptance of a replacement AI freeze mechanism.

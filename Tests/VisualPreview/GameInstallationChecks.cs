@@ -34,7 +34,14 @@ internal static class GameInstallationChecks
             await Publish(main);
             await Check(main, "document.getElementById('game-installation').selectedOptions[0].textContent==='5.1'",
                 "The main tab did not display the detected selected version.");
-            await Script(main, "document.querySelector('[data-screen=LAB]').click();document.querySelector('.lr-installations').open=true");
+            await Check(main, "[...document.querySelectorAll('[data-screen]')].map(button=>button.dataset.screen).join(',')==='Viewer,Research,Saves,LAB,Other'",
+                "Other is missing from the main navigation.");
+            await Script(main, "document.querySelector('[data-screen=LAB]').click()");
+            await Check(main, "!document.querySelector('.lr-installations') && !document.querySelector('[data-preference=altTabDossierWorkaroundEnabled]')",
+                "Installation or input settings remain in LAB.");
+            await Script(main, "document.querySelector('[data-screen=Other]').click()");
+            await Check(main, "document.querySelector('[data-screen=Other]').getAttribute('aria-current')==='page' && document.querySelectorAll('.lr-installations,.lr-input-options').length===2 && !document.querySelector('.lr-installations summary')",
+                "Other did not expose both settings sections directly.");
             await Select(main, first.Id);
             await Script(main, "(()=>{const name=document.querySelector('[data-game-installation=rename]');name.value='Practice <1.1>';name.dispatchEvent(new Event('change',{bubbles:true}));})()");
             await Wait(() => store.Load().SelectedGameInstallation?.Name == "Practice <1.1>");
@@ -52,7 +59,9 @@ internal static class GameInstallationChecks
                 await Check(reopened, "(()=>{const select=document.getElementById('game-installation');return select.value===" +
                     JsonSerializer.Serialize(second.Id) + " && [...select.options].some(option=>option.textContent==='Practice <1.1>');})()",
                     "Restart lost the selected installation or custom display name.");
-                await Script(reopened, "document.querySelector('[data-screen=LAB]').click();document.querySelector('.lr-installations').open=true");
+                await Script(reopened, "document.querySelector('[data-screen=Other]').click()");
+                await Check(reopened, "document.querySelector('[data-preference=altTabDossierWorkaroundEnabled]').checked===" +
+                    JsonSerializer.Serialize(!originalWorkaround), "Restart lost the independent Other input preference.");
                 await Select(reopened, first.Id);
                 await ShowInstallations(reopened);
                 await Capture(reopened, output, "game-installations");
@@ -63,6 +72,10 @@ internal static class GameInstallationChecks
                     await Check(reopened, "document.documentElement.scrollWidth<=document.documentElement.clientWidth+1",
                         "Game installation controls overflow horizontally at browser zoom " + zoom);
                     await Capture(reopened, output, "game-installations-" + (int)(zoom * 100));
+                    await Script(reopened, "document.querySelector('.lr-input-options').scrollIntoView({block:'end'})");
+                    await Check(reopened, "(()=>{const input=document.querySelector('[data-preference=altTabDossierWorkaroundEnabled]'),r=input.getBoundingClientRect();return r.width>0&&r.top>=0&&r.bottom<=innerHeight&&document.documentElement.scrollWidth<=document.documentElement.clientWidth+1;})()",
+                        "Other input option is unavailable or overflows at browser zoom " + zoom);
+                    await Capture(reopened, output, "other-input-" + (int)(zoom * 100));
                 }
                 reopened.Close();
             }
@@ -72,7 +85,7 @@ internal static class GameInstallationChecks
             await Check(main, "labplusSnapshot().state.gameVersion==='Unavailable' && document.getElementById('game-installation').title===" + JsonSerializer.Serialize(firstPath),
                 "A missing selected executable was silently replaced or shown as available.");
             if (settings.SelectedGameInstallation?.Name != "Practice <1.1>") throw new Exception("Missing file erased its custom name.");
-            await Script(main, "document.querySelector('[data-screen=LAB]').click();document.querySelector('.lr-installations').open=true");
+            await Script(main, "document.querySelector('[data-screen=Other]').click()");
             await Script(main, "document.querySelector('[data-game-installation=remove]').click()");
             await Wait(() => settings.GameInstallations.All(item => item.Id != first.Id));
             await Select(main, second.Id);
@@ -81,7 +94,7 @@ internal static class GameInstallationChecks
             await Script(main, "chrome.webview.postMessage({kind:'game-installation',action:'select',id:" + JsonSerializer.Serialize(first.Id) + "})");
             await Publish(main);
             if (settings.SelectedGameInstallationId == first.Id) throw new Exception("Removed installation accepted a stale browser event.");
-            Console.WriteLine("PASS: actual WebView installation selection, detected naming, rename, restart persistence, legacy migration, missing paths, removal and 125%/150% layout. No game launched.");
+            Console.WriteLine("PASS: Other main navigation, settings moved out of LAB, actual WebView installation selection, detected naming, rename, restart persistence, legacy migration, missing paths, removal and 125%/150% layout. No game launched.");
         }
         finally
         {
@@ -116,7 +129,7 @@ internal static class GameInstallationChecks
             await Ready(migrated);
             await Check(migrated, "document.getElementById('game-installation').options.length===1 && document.getElementById('game-installation').selectedOptions[0].textContent==='1.1'",
                 "The old single-path config was not detected and selected in the real main tab.");
-            await Script(migrated, "document.querySelector('[data-screen=LAB]').click();document.querySelector('.lr-installations').open=true");
+            await Script(migrated, "document.querySelector('[data-screen=Other]').click()");
             await Script(migrated, "(()=>{const name=document.querySelector('[data-game-installation=rename]');name.value='Migrated';name.dispatchEvent(new Event('change',{bubbles:true}));})()");
             await Wait(() => store.Load().SelectedGameInstallation?.Name == "Migrated");
             if (store.Load().ViewDistanceMeters != 175 || store.Load().GameExecutablePath != path || store.Load().GameInstallations.Count != 1)
@@ -163,9 +176,9 @@ internal static class GameInstallationChecks
     }
     private static async Task ShowInstallations(MainForm form)
     {
-        await Script(form, "document.querySelector('.lr-installations').open=true;document.querySelector('.lr-installations').scrollIntoView({block:'start'})");
+        await Script(form, "document.querySelector('.lr-installations').scrollIntoView({block:'start'})");
         await Check(form, "['select[data-game-installation]','input[data-game-installation=rename]','[data-action=choose]','[data-game-installation=remove]'].every(selector=>{const r=document.querySelector(selector).getBoundingClientRect();return r.width>0&&r.top>=0&&r.bottom<=innerHeight;})",
-            "Expanded installation selection, name, add and remove controls are not visible.");
+            "Other installation selection, name, add and remove controls are not visible.");
         await Check(form, "[...document.querySelectorAll('.lr-installation-controls .lr-btn')].every(button=>{const box=button.getBoundingClientRect(),style=getComputedStyle(button),range=document.createRange();range.selectNodeContents(button);const text=range.getBoundingClientRect();return text.left>=box.left+parseFloat(style.paddingLeft)-0.5&&text.right<=box.right-parseFloat(style.paddingRight)+0.5;})",
             "An installation button is too narrow for its visible text.");
         await Check(form, "(()=>{const boxes=[...document.querySelectorAll('.lr-installation-controls select,.lr-installation-controls button')].map(e=>e.getBoundingClientRect());return boxes.every((a,i)=>boxes.every((b,j)=>i===j||a.bottom<=b.top||b.bottom<=a.top||a.right<=b.left||b.right<=a.left));})()",

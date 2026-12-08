@@ -176,6 +176,8 @@ dotnet run --project Tests/Launcher/LauncherTests.csproj --configuration Release
 
 See [the feedback acceptance record](docs/user-feedback-acceptance.md) for final
 results, supported scope and separate Windows 11/in-game acceptance.
+`--table-sizing-only` exercises common table column/height dragging, keyboard
+adjustments, snapshot retention and disposal in an isolated real WebView window.
 The [source adapter record](docs/entity-source.md) explains active archive
 selection; the [input and AI record](docs/user-feedback-input-ai.md) documents
 the experimental workaround, global command and offline image-audit command.

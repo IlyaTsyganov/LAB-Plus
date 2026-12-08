@@ -44,11 +44,13 @@ static bool rayBounds(Vec3 origin,Vec3 direction,const float* bounds,float limit
     }
     return true;
 }
-static InspectorHit pickInspectorVolume(const GameCamera& camera,const std::vector<Candidate>& visible,float limit) {
+static InspectorHit pickInspectorVolume(const GameCamera& camera,const std::vector<Candidate>& visible,float limit,bool includeInactive=false) {
     InspectorHit result; result.distance=limit; Vec3 origin{},direction{};
     if(!inspectorRay(camera,origin,direction)) return result;
     for(const Candidate& candidate:visible) {
         const Mesh& mesh=*candidate.mesh;
+        // History can remain visible without becoming a crosshair target.
+        if(!includeInactive&&(mesh.historical||mesh.volumeState!=EntityStatus::Enabled)) continue;
         if(!mesh.entity||!mesh.geometry||!rayBounds(origin,direction,mesh.bounds,result.distance)) continue;
         const auto& points=mesh.geometry->triangles;
         for(size_t i=0;i+2<points.size();i+=3)

@@ -10,7 +10,11 @@ internal sealed class EntityGraphCanvas : UiPlot
 {
     private sealed record Target(RectangleF Bounds, string Key, bool Selected);
     private sealed record Connection(PointF Start, PointF First, PointF Second, PointF End, string Description);
-    private const float NodeWidth = 220, NodeHeight = 42, RowGap = 10, ColumnGap = 72, HeaderHeight = 26;
+    private const float MinimumNodeWidth = 220, NodeHeight = 58, RowGap = 10, ColumnGap = 72, HeaderHeight = 26;
+    private readonly Font _nodeFont = new("Segoe UI", 13, FontStyle.Regular, GraphicsUnit.Pixel);
+    private readonly Font _classFont = new("Segoe UI", 12, FontStyle.Regular, GraphicsUnit.Pixel);
+    private readonly Dictionary<string, float> _nodeWidths = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Name, string Class, float Width)> _measurements = new(StringComparer.Ordinal);
     private EntityGraphSnapshot? _graph;
     private string? _selected;
     private string[] _incoming = [], _outgoing = [];
@@ -33,6 +37,8 @@ internal sealed class EntityGraphCanvas : UiPlot
     private string? _hovered;
     private RectangleF Viewport => new(12, 36, Math.Max(1, ClientSize.Width - 24), Math.Max(1, ClientSize.Height - 66));
     public event Action<string>? NodeClicked;
+    internal override UiPlotLayout BrowserLayout => new(0, 1200);
+    internal override UiPlotViewport? BrowserViewport => new(180, 1200);
 
     internal override string BrowserSvg
     {
@@ -86,16 +92,12 @@ internal sealed class EntityGraphCanvas : UiPlot
                 else
                 {
                     Text($"INCOMING ({_incoming.Length})", 0, 17, "#c0c0c0");
-                    Text($"OUTGOING ({_outgoing.Length})", 2 * (NodeWidth + ColumnGap), 17, "#c0c0c0");
+                    float outgoingX = _targets.Where(target => !target.Selected && target.Bounds.Left > _targets[^1].Bounds.Left).Select(target => target.Bounds.Left).DefaultIfEmpty(_bounds.Width - MinimumNodeWidth).Min();
+                    Text($"OUTGOING ({_outgoing.Length})", outgoingX, 17, "#c0c0c0");
                 }
-                int index = 0;
                 foreach (var target in _targets)
                 {
                     var box = target.Bounds;
-                    string clip = "node" + index++;
-                    xml.WriteStartElement("clipPath"); xml.WriteAttributeString("id", clip);
-                    xml.WriteStartElement("rect"); Attribute("x", box.X + 6); Attribute("y", box.Y);
-                    Attribute("width", box.Width - 12); Attribute("height", box.Height); xml.WriteEndElement(); xml.WriteEndElement();
                     xml.WriteStartElement("g");
                     xml.WriteAttributeString("data-node", target.Key);
                     xml.WriteStartElement("title"); xml.WriteString($"{_graph.Nodes[target.Key].Display}\n{_graph.Nodes[target.Key].Class} · {target.Key}"); xml.WriteEndElement();
@@ -103,9 +105,12 @@ internal sealed class EntityGraphCanvas : UiPlot
                     Attribute("width", box.Width); Attribute("height", box.Height);
                     xml.WriteAttributeString("fill", target.Selected ? "#684c19" : "#2a414a");
                     xml.WriteAttributeString("stroke", target.Selected ? "#ffd700" : "#46bed2"); xml.WriteEndElement();
-                    xml.WriteStartElement("g"); xml.WriteAttributeString("clip-path", $"url(#{clip})");
-                    Text(_graph.Nodes[target.Key].Display, box.X + 6, box.Y + 26, "#dcdcdc");
-                    xml.WriteEndElement(); xml.WriteEndElement();
+                    Text(_graph.Nodes[target.Key].Display, box.X + 12, box.Y + 23, "#dcdcdc");
+                    xml.WriteStartElement("g");
+                    xml.WriteAttributeString("font-size", "12");
+                    Text(_graph.Nodes[target.Key].Class, box.X + 12, box.Y + 43, "#b0c2ca");
+                    xml.WriteEndElement();
+                    xml.WriteEndElement();
                 }
             }
             xml.WriteEndElement(); xml.WriteEndElement(); xml.WriteEndElement(); xml.Flush();
@@ -129,7 +134,14 @@ internal sealed class EntityGraphCanvas : UiPlot
         _graph = graph; _selected = selected;
         string[] incoming = Neighbors(true), outgoing = Neighbors(false);
         var chain = _chainMode ? EntityGraphProjection.Chain(graph, selected) : null;
-        bool changed = newSelection || !_incoming.SequenceEqual(incoming) || !_outgoing.SequenceEqual(outgoing)
+        var displayed = chain is not null ? chain.Nodes.Select(node => node.Key)
+            : incoming.Concat(outgoing).Concat(selected is not null && graph?.Nodes.ContainsKey(selected) == true ? [selected] : []).Distinct(StringComparer.Ordinal);
+        var widths = displayed.ToDictionary(key => key, key => MeasureNode(graph!.Nodes[key]), StringComparer.Ordinal);
+        bool widthChanged = widths.Count != _nodeWidths.Count || widths.Any(pair => !_nodeWidths.TryGetValue(pair.Key, out float value) || pair.Value != value);
+        _nodeWidths.Clear();
+        foreach (var pair in widths) _nodeWidths.Add(pair.Key, pair.Value);
+        foreach (string key in _measurements.Keys.Where(key => !widths.ContainsKey(key)).ToArray()) _measurements.Remove(key);
+        bool changed = newSelection || widthChanged || !_incoming.SequenceEqual(incoming) || !_outgoing.SequenceEqual(outgoing)
             || (chain is not null && (_chain is null || !chain.Nodes.SequenceEqual(_chain.Nodes)));
         _chain = chain;
         _incoming = incoming; _outgoing = outgoing;
@@ -139,38 +151,56 @@ internal sealed class EntityGraphCanvas : UiPlot
             if (chain is { Nodes.Count: > 0 })
             {
                 int columns = chain.Nodes.Max(node => node.Layer) + 1;
+                var columnWidths = Enumerable.Range(0, columns).Select(layer => chain.Nodes.Where(node => node.Layer == layer).Max(node => _nodeWidths[node.Key])).ToArray();
+                var columnStarts = new float[columns];
+                for (int column = 1; column < columns; column++) columnStarts[column] = columnStarts[column - 1] + columnWidths[column - 1] + ColumnGap;
                 int rows = chain.Nodes.GroupBy(node => node.Layer).Max(layer => layer.Count());
                 float height = rows * (NodeHeight + RowGap) - RowGap;
-                _bounds = new(0, 0, columns * NodeWidth + (columns - 1) * ColumnGap + 80, HeaderHeight + height);
+                _bounds = new(0, 0, columnStarts[^1] + columnWidths[^1] + 80, HeaderHeight + height);
                 foreach (var layer in chain.Nodes.GroupBy(node => node.Layer))
                 {
                     float top = HeaderHeight + (rows - layer.Count()) * (NodeHeight + RowGap) / 2;
                     foreach (var node in layer)
-                        _targets.Add(new(new(node.Layer * (NodeWidth + ColumnGap), top + node.Order * (NodeHeight + RowGap), NodeWidth, NodeHeight), node.Key, node.Key == selected));
+                        _targets.Add(new(new(columnStarts[node.Layer], top + node.Order * (NodeHeight + RowGap), _nodeWidths[node.Key], NodeHeight), node.Key, node.Key == selected));
                 }
             }
             else if (graph is not null && selected is not null && graph.Nodes.ContainsKey(selected))
             {
                 float rows = Math.Max(1, Math.Max(incoming.Length, outgoing.Length));
                 float height = rows * (NodeHeight + RowGap) - RowGap;
-                _bounds = new(0, 0, 3 * NodeWidth + 2 * ColumnGap, HeaderHeight + height);
+                float incomingWidth = incoming.Select(key => _nodeWidths[key]).DefaultIfEmpty(MinimumNodeWidth).Max();
+                float selectedWidth = _nodeWidths[selected];
+                float outgoingWidth = outgoing.Select(key => _nodeWidths[key]).DefaultIfEmpty(MinimumNodeWidth).Max();
+                float middleX = incomingWidth + ColumnGap;
+                float outgoingX = middleX + selectedWidth + ColumnGap;
+                _bounds = new(0, 0, outgoingX + outgoingWidth, HeaderHeight + height);
                 float middle = HeaderHeight + height / 2;
                 void Side(string[] keys, float x)
                 {
                     float top = middle - (keys.Length * (NodeHeight + RowGap) - RowGap) / 2;
                     for (int i = 0; i < keys.Length; ++i)
-                        _targets.Add(new(new(x, top + i * (NodeHeight + RowGap), NodeWidth, NodeHeight), keys[i], false));
+                        _targets.Add(new(new(x, top + i * (NodeHeight + RowGap), _nodeWidths[keys[i]], NodeHeight), keys[i], false));
                 }
-                Side(incoming, 0); Side(outgoing, 2 * (NodeWidth + ColumnGap));
-                _targets.Add(new(new(NodeWidth + ColumnGap, middle - NodeHeight / 2, NodeWidth, NodeHeight), selected, true));
+                Side(incoming, 0); Side(outgoing, outgoingX);
+                _targets.Add(new(new(middleX, middle - NodeHeight / 2, selectedWidth, NodeHeight), selected, true));
             }
             else _bounds = RectangleF.Empty;
         }
         BuildConnections();
         if (newSelection) { _autoFit = true; StopPanning(); }
-        if (_autoFit) UpdateFit();
+        if (newSelection && _autoFit) UpdateFit();
         _fit.Enabled = _targets.Count > 0;
         Invalidate();
+    }
+    private float MeasureNode(EntityGraphNode node)
+    {
+        if (_measurements.TryGetValue(node.Key, out var cached) && cached.Name == node.Display && cached.Class == node.Class) return cached.Width;
+        const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        int name = TextRenderer.MeasureText(node.Display, _nodeFont, new Size(int.MaxValue, int.MaxValue), flags).Width;
+        int className = TextRenderer.MeasureText(node.Class, _classFont, new Size(int.MaxValue, int.MaxValue), flags).Width;
+        float width = Math.Max(MinimumNodeWidth, Math.Max(name, className) + 32);
+        _measurements[node.Key] = (node.Display, node.Class, width);
+        return width;
     }
     public void SetChainMode(bool enabled)
     {
@@ -225,7 +255,8 @@ internal sealed class EntityGraphCanvas : UiPlot
         base.OnResize(e);
         if (_fit is null) return;
         _fit.Location = new(Math.Max(0, ClientSize.Width - _fit.Width - 8), 4);
-        if (_autoFit) UpdateFit();
+        // Resizing changes the viewport only. Fit is an explicit user action;
+        // neither its last scale nor a manual pan/zoom is recalculated here.
         Invalidate();
     }
     private PointF World(Point point) => new((point.X - _offset.X) / _zoom, (point.Y - _offset.Y) / _zoom);
@@ -258,9 +289,10 @@ internal sealed class EntityGraphCanvas : UiPlot
             else
             {
                 g.DrawString($"INCOMING ({_incoming.Length})", Font, caption, new PointF(0, 0));
-                g.DrawString($"OUTGOING ({_outgoing.Length})", Font, caption, new PointF(2 * (NodeWidth + ColumnGap), 0));
+                float outgoingX = _targets.Where(target => !target.Selected && target.Bounds.Left > _targets[^1].Bounds.Left).Select(target => target.Bounds.Left).DefaultIfEmpty(_bounds.Width - MinimumNodeWidth).Min();
+                g.DrawString($"OUTGOING ({_outgoing.Length})", Font, caption, new PointF(outgoingX, 0));
             }
-            using var format = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+            using var format = new StringFormat { Trimming = StringTrimming.None, FormatFlags = StringFormatFlags.NoWrap };
             using var text = new SolidBrush(ForeColor);
             using var nodeFill = new SolidBrush(Color.FromArgb(42, 65, 74));
             using var focusFill = new SolidBrush(Color.FromArgb(104, 76, 25));
@@ -274,7 +306,8 @@ internal sealed class EntityGraphCanvas : UiPlot
                 if (!screen.IntersectsWith(Viewport)) continue;
                 g.FillRectangle(target.Selected ? focusFill : nodeFill, rect);
                 g.DrawRectangle(target.Selected ? focusBorder : nodeBorder, rect.X, rect.Y, rect.Width, rect.Height);
-                g.DrawString(_graph.Nodes[target.Key].Display, Font, text, RectangleF.Inflate(rect, -6, -3), format);
+                g.DrawString(_graph.Nodes[target.Key].Display, _nodeFont, text, new PointF(rect.Left + 12, rect.Top + 8), format);
+                g.DrawString(_graph.Nodes[target.Key].Class, _classFont, caption, new PointF(rect.Left + 12, rect.Top + 28), format);
             }
         }
         finally { g.Restore(state); }
@@ -340,5 +373,14 @@ internal sealed class EntityGraphCanvas : UiPlot
         }
         finally { _browserPointer = false; }
     }
-    protected override void Dispose(bool disposing) { if (disposing) _tooltip.Dispose(); base.Dispose(disposing); }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _tooltip.Dispose();
+            _nodeFont.Dispose();
+            _classFont.Dispose();
+        }
+        base.Dispose(disposing);
+    }
 }

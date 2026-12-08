@@ -169,6 +169,8 @@ internal sealed class ScreenStateAdapter : IDisposable
                 if (plot.Height > cap) plot.Height = cap;
                 node["kind"] = "canvas";
                 node["image"] = Picture(plot);
+                node["viewport"] = plot.BrowserViewport is { } viewport
+                    ? new { width = plot.Width, height = plot.Height, minimum = viewport.MinimumHeight, maximum = viewport.MaximumHeight } : null;
                 node["actions"] = CaptureVisible(plot.Controls);
                 break;
             case UiStack panel:
@@ -185,7 +187,8 @@ internal sealed class ScreenStateAdapter : IDisposable
         var columns = grid.Columns.Cast<UiTableColumn>().Where(c => c.Visible).OrderBy(c => c.DisplayIndex).ToArray();
         node["columns"] = columns.Select(c => new
         {
-            index = c.Index, text = c.HeaderText, sortable = c.SortMode == DataGridViewColumnSortMode.Programmatic,
+            index = c.Index, text = c.HeaderText, width = c.UserWidth,
+            minimum = Math.Clamp(c.MinimumWidth, 64, 2000), sortable = c.SortMode == DataGridViewColumnSortMode.Programmatic,
             sort = c.Index == grid.SortColumn ? grid.SortDirection.ToString().ToLowerInvariant() : "none"
         }).ToArray();
         node["resize"] = grid.ResizableHeight
@@ -252,7 +255,7 @@ internal sealed class ScreenStateAdapter : IDisposable
             return;
         }
         if (!_controls.TryGetValue(id, out var control) || control.IsDisposed) return;
-        if (!control.Enabled && action != "table-height") return;
+        if (!control.Enabled && action is not ("table-height" or "table-column" or "plot-viewport")) return;
         switch (action)
         {
             case "click" when control is UiAction button: button.PerformClick(); break;
@@ -283,6 +286,11 @@ internal sealed class ScreenStateAdapter : IDisposable
                 else { grid.CurrentCell = grid.Rows[row].Cells[column]; grid.Rows[row].Selected = true; }
                 if (action == "row-double") grid.DoubleClickCell(row,column);
                 break;
+            case "table-column" when control is UiTable resizedColumn:
+                if (message.TryGetProperty("column", out var resizeColumn) && resizeColumn.TryGetInt32(out int resizedColumnIndex)
+                    && message.TryGetProperty("width", out var columnWidth) && columnWidth.TryGetInt32(out int width))
+                    resizedColumn.ResizeColumn(resizedColumnIndex, width);
+                break;
             case "table-height" when control is UiTable { ResizableHeight: true } resized:
                 if (message.TryGetProperty("height", out var tableHeight) && tableHeight.TryGetInt32(out int height))
                     resized.RequestResize(height);
@@ -300,6 +308,11 @@ internal sealed class ScreenStateAdapter : IDisposable
             case "more" when control is UiTable grid: _limits[grid] = Math.Min(grid.RowCount, _limits.GetValueOrDefault(grid, 200) + 200); break;
             case "mouse" when control is UiPlot plot:
                 Mouse(plot, message);
+                break;
+            case "plot-viewport" when control is UiPlot { BrowserViewport: not null } resizedPlot:
+                if (message.TryGetProperty("width", out var viewportWidth) && viewportWidth.TryGetInt32(out int plotWidth)
+                    && message.TryGetProperty("height", out var viewportHeight) && viewportHeight.TryGetInt32(out int plotHeight))
+                    resizedPlot.ResizeBrowserViewport(plotWidth, plotHeight);
                 break;
             case "source-scroll" when control is UiSourceText source:
                 if (message.TryGetProperty("document", out var document) && document.GetString() == source.DocumentId

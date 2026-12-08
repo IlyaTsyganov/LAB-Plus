@@ -83,6 +83,18 @@ static void picking() {
     expect(!pickInspectorVolume(camera, candidates, 3).mesh, "surfaces outside the requested range are rejected");
     expect(!pickInspectorVolume(camera, candidates, 4).mesh, "selection stays strictly inside the range limit");
 
+    for (auto state : {EntityStatus::Disabled, EntityStatus::Removed, EntityStatus::Unavailable}) {
+        nearMesh.volumeState = state;
+        expect(pickInspectorVolume(camera, candidates, 20).mesh == &farMesh,
+            "disabled/history surfaces cannot hide an active volume when disabled volumes is off");
+        expect(pickInspectorVolume(camera, candidates, 20, true).mesh == &nearMesh,
+            "explicit inactive inspection can select visible retained geometry");
+    }
+    nearMesh.volumeState = EntityStatus::Enabled;
+    nearMesh.historical = true;
+    expect(pickInspectorVolume(camera, candidates, 20).mesh == &farMesh, "retained geometry is not a live crosshair target");
+    nearMesh.historical = false;
+
     camera.position[0] = camera.position[1] = .9f;
     expect(!pickInspectorVolume(camera, candidates, 20).mesh, "a bounds hit without a triangle hit does not select empty space");
     camera = forwardCamera();

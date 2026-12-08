@@ -28,6 +28,10 @@ internal static class Program
             try
             {
                 await main.Workspace!.Ready.WaitAsync(TimeSpan.FromSeconds(30));
+                if (args.Contains("--table-sizing-only"))
+                {
+                    await TableSizingChecks.Run(main); exit = 0; return;
+                }
                 if (args.Contains("--installations-only"))
                 {
                     await GameInstallationChecks.Run(main, data, output); exit = 0; return;
@@ -79,6 +83,7 @@ internal static class Program
                 }
                 await WorkspaceContractChecks.Run(main);
                 await WorkspacePrepareChecks.Run(main);
+                await TableSizingChecks.Run(main);
                 await BrowserLifetimeChecks.Run(main);
                 await Settle(main); await CompactChecks.Run(main,data,output);
                 await GameInstallationChecks.Run(main, data, output);
@@ -87,7 +92,7 @@ internal static class Program
                 await Capture(main, output, "main-viewer");
                 var checks = new List<object>();
                 checks.Add(await Inspect(main, "main-viewer"));
-                foreach (string page in new[] { "Research", "Saves", "LAB", "Viewer" })
+                foreach (string page in new[] { "Research", "Saves", "LAB", "Other", "Viewer" })
                 { await Script(main, $"document.querySelector('[data-screen={page}]').click()"); await Settle(main); checks.Add(await Inspect(main, "main-" + page.ToLowerInvariant())); await Capture(main, output, "main-" + page.ToLowerInvariant()); }
                 await Script(main, "document.querySelector('[data-setting=walls]').click()"); await Settle(main);
                 if (!new SettingsStore(data).Load().ShowInvisibleWalls) throw new Exception("Browser switch did not persist through the C# settings handler.");
@@ -134,7 +139,7 @@ internal static class Program
                 }
                 if(startupErrors.Count>0)throw new AggregateException(startupErrors);
                 File.WriteAllText(Path.Combine(output, "dom-checks.json"), JsonSerializer.Serialize(checks, new JsonSerializerOptions { WriteIndented = true }));
-                Console.WriteLine("PASS: browser controls persist settings; Viewer/Research/Saves/LAB and 11 child windows rendered with the shared CSS.");
+                Console.WriteLine("PASS: browser controls persist settings; Viewer/Research/Saves/LAB/Other and child windows rendered with the shared CSS.");
                 exit = 0;
             }
             catch(Exception ex) { Console.Error.WriteLine(ex); Console.Error.WriteLine("Browser stage: " + main.Workspace?.StartupStage); if(main.Workspace?.Browser.CoreWebView2 is not null)Console.Error.WriteLine(await main.Workspace.Browser.ExecuteScriptAsync("JSON.stringify({url:location.href,ready:document.readyState,visible:document.visibilityState,files:[...document.scripts].map(s=>s.src),body:document.body.innerText})")); }

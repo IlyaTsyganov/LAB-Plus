@@ -8,7 +8,10 @@ internal static class Program
     private static int Main()
     {
         (string Name, Action Run)[] tests = [
+            ("entity graph preserves full labels and fixed graph scale while resizing", EntityGraphFollowChecks.CompleteLabelsAndStableViewportGeometry),
+            ("background graph retention distinguishes focus from real transitions", EntityGraphFollowChecks.BackgroundRetentionDistinguishesRealTransitions),
             ("source viewport rejects stale document and removed control input", SourceViewportChecks.DocumentIdentityGuardsReadOnlyScrolling),
+            ("all tables resize without changing content or accepting retired input", TableSizingChecks.SizingPreservesRowsAndRejectsRetiredInput),
             ("game installation selection owns launch and attachment paths", GameInstallationChecks.SelectionOwnsLaunchAndAttachmentPath),
             ("browser identities follow the complete owner tree", BrowserLifetimeChecks.RetainedIdsFollowTheCompleteOwnerTree),
             ("browser identities prune disposed roots without projection", BrowserLifetimeChecks.DisposedRootsArePrunedWithoutProjection),

@@ -10,6 +10,8 @@ internal sealed class EntityGraphForm : LabPlusForm
     private readonly string _directory;
     private readonly Func<int> _gameProcess;
     private readonly Func<string> _gameExecutable;
+    private readonly Func<int, GameWindowFocus> _gameFocus;
+    private bool _retainedBackground;
     private readonly UiSourceText _source = new() { Dock = DockStyle.Fill };
     private readonly UiText _sourceStatus = new() { Text = "Waiting for a fresh current-level snapshot.", Presentation = "entity-source-status" };
     private readonly UiText _sourceSelection = new() { Text = "Select an entity to locate its exact declaration.", Presentation = "entity-source-status" };
@@ -37,10 +39,13 @@ internal sealed class EntityGraphForm : LabPlusForm
 
     public EntityGraphForm(string directory, Func<int> gameProcess) : this(directory, gameProcess, null) { }
 
-    public EntityGraphForm(string directory, Func<int> gameProcess, Func<string>? gameExecutable)
+    public EntityGraphForm(string directory, Func<int> gameProcess, Func<string>? gameExecutable) : this(directory, gameProcess, gameExecutable, null) { }
+
+    public EntityGraphForm(string directory, Func<int> gameProcess, Func<string>? gameExecutable, Func<int, GameWindowFocus>? gameFocus)
     {
         _directory = directory; _gameProcess = gameProcess;
         _gameExecutable = gameExecutable ?? (() => "");
+        _gameFocus = gameFocus ?? ForegroundGameWindow.Read;
         Text = "LAB Plus — Entity links"; ClientSize = new Size(1180, 740); MinimumSize = new Size(1050, 660);
         StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false;
         BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro; Font = LabPlusTheme.Ui(10f);
@@ -142,34 +147,46 @@ internal sealed class EntityGraphForm : LabPlusForm
         try
         {
             int process = _gameProcess();
-            if (process != _process) { _process = process; _snapshot = null; _selected = null; Populate(); DrawSelection(); }
-            RefreshSource();
-            if (process <= 0) { _status.Text = "The selected game is not running. Launch it through LAB Plus."; return; }
+            if (process != _process)
+            {
+                _process = process;
+                _snapshot = null;
+                _selected = null;
+                _retainedBackground = false;
+                RefreshSource();
+                Populate(); DrawSelection();
+            }
+            if (process <= 0) { RefreshSource(); _status.Text = "The selected game is not running. Launch it through LAB Plus."; return; }
             EntityGraphSnapshot.Request(_directory, process);
             var snapshot = await Task.Run(() => EntityGraphSnapshot.Read(_directory, process));
             if (IsDisposed) return;
-            if (_gameProcess() != process) { _snapshot = null; _selected = null; RefreshSource(); Populate(); DrawSelection(); _status.Text = "Game process changed. Waiting for new data…"; return; }
-            if (_snapshot?.MapIdentity != snapshot?.MapIdentity || _snapshot?.Map != snapshot?.Map) _selected = null;
-            _snapshot = snapshot;
+            if (_gameProcess() != process) { _snapshot = null; _selected = null; _retainedBackground = false; RefreshSource(); Populate(); DrawSelection(); _status.Text = "Game process changed. Waiting for new data…"; return; }
+            var view = EntityGraphFollowPolicy.Apply(_snapshot, snapshot, _selected, _follow.Checked, _gameFocus(process), DateTimeOffset.UtcNow);
+            _snapshot = view.Snapshot;
+            _selected = view.Selected;
+            _retainedBackground = view.RetainedBackground;
             RefreshSource();
-            if (snapshot is { Ready: true })
-            {
-                if (_follow.Checked && snapshot.IsFresh(DateTimeOffset.UtcNow)) _selected = snapshot.Selected.Length > 0 ? snapshot.Selected : null;
-                if (_selected is not null && !snapshot.Nodes.ContainsKey(_selected)) _selected = null;
-            }
-            else _selected = null;
             Populate(); DrawSelection();
+            snapshot = _snapshot;
             bool fresh = snapshot?.IsFresh(DateTimeOffset.UtcNow) == true;
             _status.ForeColor = fresh ? ForeColor : Color.FromArgb(245, 190, 90);
-            _canvas.Enabled = _edges.Enabled = fresh && snapshot?.Ready == true;
+            _canvas.Enabled = _edges.Enabled = (fresh || _retainedBackground) && snapshot?.Ready == true;
             _entities.ForeColor = fresh ? ForeColor : Color.Gray;
             _status.Text = snapshot is null ? "Waiting for the updated viewer layer. Enable Collision Viewer, then restart the game through LAB Plus."
-                : $"{(fresh ? snapshot.Phase switch { "live" => "Observed references", "metadata_pending" => "Resolving entity metadata…", "loading" => "Loading / no active level", "waiting_meathook" => "Waiting for compatible meathook / game-frame callback", "metadata_unavailable" => "Entity metadata unavailable", _ => snapshot.Phase } : "Stale snapshot — last captured references")}" +
+                : $"{(_retainedBackground ? "Game in background — retained selection and graph" : fresh ? snapshot.Phase switch { "live" => "Observed references", "metadata_pending" => "Resolving entity metadata…", "loading" => "Loading / no active level", "waiting_meathook" => "Waiting for compatible meathook / game-frame callback", "metadata_unavailable" => "Entity metadata unavailable", _ => snapshot.Phase } : "Stale snapshot — last captured references")}" +
                   $" · {snapshot.Nodes.Count} entities · {snapshot.Edges.Count} links · {snapshot.Pending} pending types · {snapshot.Unavailable} unavailable · {snapshot.Limited} scan limits\n{snapshot.Map}";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            if (!IsDisposed) { _snapshot = null; _selected = null; RefreshSource(); Populate(); DrawSelection(); _status.Text = "Waiting for a readable graph snapshot…"; }
+            if (!IsDisposed)
+            {
+                var view = EntityGraphFollowPolicy.Apply(_snapshot, null, _selected, _follow.Checked, _gameFocus(_process), DateTimeOffset.UtcNow);
+                _snapshot = view.Snapshot;
+                _selected = view.Selected;
+                _retainedBackground = view.RetainedBackground;
+                RefreshSource(); Populate(); DrawSelection();
+                _status.Text = _retainedBackground ? "Game in background — retained last graph; waiting for a readable snapshot." : "Waiting for a readable graph snapshot…";
+            }
         }
         finally { _busy = false; }
     }
@@ -181,7 +198,7 @@ internal sealed class EntityGraphForm : LabPlusForm
         try { snapshot.ExportJson(dialog.FileName); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { WorkspaceDialog.Show(this, ex.Message, "Export failed"); }
     }
-    private string SourceContext => _snapshot is { Ready: true } graph && graph.IsFresh(DateTimeOffset.UtcNow)
+    private string SourceContext => _snapshot is { Ready: true } graph && (graph.IsFresh(DateTimeOffset.UtcNow) || _retainedBackground)
         ? $"{_gameExecutable()}\n{graph.Process}\n{graph.MapIdentity}\n{graph.Map}" : "";
 
     private void ClearSource(string context)

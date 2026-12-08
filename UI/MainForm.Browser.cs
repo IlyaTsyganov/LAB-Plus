@@ -32,7 +32,7 @@ internal sealed partial class MainForm
                 break;
             case "navigate":
                 string page = message.GetProperty("page").GetString() ?? "Viewer";
-                if (page is "Viewer" or "Research" or "Saves" or "LAB") ShowPage(page);
+                if (page is "Viewer" or "Research" or "Saves" or "LAB" or "Other") ShowPage(page);
                 break;
             case "lab-setting":
                 ApplyLabSetting(message);
