@@ -1,6 +1,8 @@
 using LabPlus;
 using Microsoft.Web.WebView2.Core;
+using System.ComponentModel;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 internal static class EntitySourceChecks
@@ -11,6 +13,7 @@ internal static class EntitySourceChecks
         await GraphViewportChecks.Run(owner, outputDirectory);
         string fixture = Path.Combine(outputDirectory, "entity-source-fixture-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(fixture);
+        CheckAtomicSnapshotPublication(fixture);
         string installation = Path.Combine(fixture, "first"), map = "game/sp/test/test", identity = "100:200";
         string executable = Path.Combine(installation, "DOOMEternalx64vk.exe");
         string SourcePath(string root, string level) => Path.Combine(root, "overrides", "maps", level.Replace('/', Path.DirectorySeparatorChar) + ".entities");
@@ -26,7 +29,7 @@ internal static class EntitySourceChecks
         string selectionKind = "crosshair";
         bool publishGraph = true;
         string snapshot = Path.Combine(fixture, "entity-graph-1234.tsv");
-        void WriteSnapshot() => File.WriteAllLines(snapshot,
+        bool WriteSnapshot() => TryPublishSnapshot(snapshot,
         [
             $"#LABPLUS_GRAPH_V1\t1234\t{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}\tlive\t{map}\t{identity}\t0\t0\t0\t{aimed}\t{selectionKind}",
             "N\t100:3\texact_trigger\tidTrigger\tTrigger",
@@ -38,7 +41,7 @@ internal static class EntitySourceChecks
             "E\t102:3\t103:3\ttarget\tEntity pointer",
             "E\t103:3\t101:3\towners[0]\tEntity pointer"
         ]);
-        WriteSnapshot();
+        if (!WriteSnapshot()) throw new Exception("Initial graph fixture snapshot publication failed.");
         using var writer = new System.Windows.Forms.Timer { Interval = 500 };
         writer.Tick += (_, _) => { if (publishGraph) WriteSnapshot(); }; writer.Start();
         using var screen = new EntityGraphForm(fixture, () => process, () => executable, _ => focus) { ShowInTaskbar = false };
@@ -180,6 +183,39 @@ internal static class EntitySourceChecks
     }
 
     private static IEnumerable<UiNode> Descendants(UiNode node) => node.Controls.SelectMany(child => new[] { child }.Concat(Descendants(child)));
+    [DllImport("kernel32.dll", EntryPoint = "MoveFileExW", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool MoveSnapshot(string source, string destination, uint flags);
+
+    private static bool TryPublishSnapshot(string path, string[] lines)
+    {
+        // Match native writeEntityGraph: fully close a temporary snapshot before
+        // replacement. A concurrent production reader may briefly deny rename;
+        // retain the previous complete publication and retry on the next tick.
+        string temporary = path + ".tmp";
+        File.WriteAllLines(temporary, lines);
+        if (MoveSnapshot(temporary, path, 1 /* MOVEFILE_REPLACE_EXISTING */)) return true;
+        int error = Marshal.GetLastWin32Error();
+        // MoveFileEx can return access denied for a reader that shares Read but
+        // not Delete, as exercised below. Initial publication must succeed and
+        // all later state assertions await publication, so a permanent denial
+        // still fails the scenario rather than being presented as success.
+        if (error is 5 or 32 or 33) return false;
+        throw new Win32Exception(error, "Unable to publish the isolated graph fixture snapshot.");
+    }
+    private static void CheckAtomicSnapshotPublication(string directory)
+    {
+        string path = Path.Combine(directory, "atomic-publication-check.tsv");
+        if (!TryPublishSnapshot(path, ["old complete snapshot"])) throw new Exception("Initial fixture publication failed.");
+        using (var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            if (TryPublishSnapshot(path, ["new complete snapshot"]) || File.ReadAllText(path).TrimEnd() != "old complete snapshot")
+                throw new Exception("A sharing conflict did not preserve the previous complete fixture snapshot.");
+        }
+        if (!TryPublishSnapshot(path, ["new complete snapshot"]) || File.ReadAllText(path).TrimEnd() != "new complete snapshot")
+            throw new Exception("Fixture snapshot publication did not recover after the reader closed.");
+        Console.WriteLine("PASS: fixture snapshot publication is atomic; a Windows sharing conflict preserves the old snapshot and retries after the reader closes.");
+    }
     private static async Task Refresh(EntityGraphForm screen)
     {
         await Wait(() => !(bool)typeof(EntityGraphForm).GetField("_busy", Private)!.GetValue(screen)!);
