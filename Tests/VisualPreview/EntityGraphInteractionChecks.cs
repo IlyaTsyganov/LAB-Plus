@@ -4,7 +4,7 @@ using System.Text.Json;
 
 internal static class EntityGraphInteractionChecks
 {
-    internal static async Task Run(EntityGraphForm screen, string output)
+    internal static async Task Run(EntityGraphForm screen, EntityFileForm file, string output)
     {
         Task<string> Script(string code) => screen.Workspace!.Browser.ExecuteScriptAsync(code);
         async Task Browser(string expression)
@@ -25,19 +25,13 @@ internal static class EntityGraphInteractionChecks
             globalThis.chainTransform=()=>graphXml().querySelector('[transform]').getAttribute('transform');
             globalThis.chainBoxes=()=>JSON.stringify([...graphXml().querySelectorAll('[data-node]')].map(node=>{
               const box=node.querySelector('rect');return [node.getAttribute('data-node'),...['x','y','width','height'].map(name=>box.getAttribute(name))];}));
-            globalThis.graphColumnsAligned=()=>{
-              const left=document.querySelector('[data-presentation="entity-graph-entities"]').getBoundingClientRect();
-              const right=document.querySelector('[data-presentation="entity-graph-detail-column"]').getBoundingClientRect();
-              const source=document.querySelector('.control-source').closest('.control-group').getBoundingClientRect();
-              return Math.abs(left.top-right.top)<2&&Math.abs(left.bottom-right.bottom)<2&&source.top>=left.bottom&&source.top-left.bottom<45;
-            };
             document.querySelector('.graph-viewport').scrollIntoView({block:'center'});
             globalThis.chainBeforeZoom=chainTransform();
             const image=document.querySelector('.graph-viewport img'),r=image.getBoundingClientRect();
             image.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2,deltaY:-120}));
             })();
             """);
-        await Browser("chainTransform()!==chainBeforeZoom && graphColumnsAligned()");
+        await Browser("chainTransform()!==chainBeforeZoom");
         string position = JsonSerializer.Deserialize<string>(await Script("JSON.stringify((()=>{const r=document.querySelector('.graph-viewport img').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})())"))!;
         using (var point = JsonDocument.Parse(position))
         {
@@ -64,40 +58,18 @@ internal static class EntityGraphInteractionChecks
             image.dispatchEvent(new MouseEvent('click',{bubbles:true,button:0,clientX:r.left+x*r.width/Number(svg.documentElement.getAttribute('width')),clientY:r.top+y*r.height/Number(svg.documentElement.getAttribute('height'))}));
             })();
             """);
-        await Browser("graphXml().querySelector('[data-node=\"101:3\"] rect').getAttribute('stroke')==='#ffd700' && [...document.querySelectorAll('.source-selected')].some(line=>line.textContent.includes('entityDef later_entity'))");
-        await Browser("chainTransform()===chainBeforeClick && chainBoxes()===chainBoxesBeforeClick");
-        await Script("""
-            (() => {
-            globalThis.beforeGraphGripListHeight=document.querySelector('[data-presentation="entity-graph-entities"]').getBoundingClientRect().height;
-            const grip=document.querySelector('.graph-viewport-grip');
-            for(let i=0;i<3;i++)grip.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
-            })();
-            """);
-        await Browser("graphColumnsAligned() && document.querySelector('[data-presentation=\"entity-graph-entities\"]').getBoundingClientRect().height>=beforeGraphGripListHeight+50 && chainTransform()===chainBeforeClick");
-        await Script("""
-            (() => {
-            globalThis.beforeTableGripListHeight=document.querySelector('[data-presentation="entity-graph-entities"]').getBoundingClientRect().height;
-            const grip=document.querySelector('[data-presentation="entity-graph-detail-column"] .control-table-grip');
-            for(let i=0;i<3;i++)grip.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
-            })();
-            """);
-        await Browser("graphColumnsAligned() && document.querySelector('[data-presentation=\"entity-graph-entities\"]').getBoundingClientRect().height>=beforeTableGripListHeight+50");
-        await Script("globalThis.beforeGraphWindowWidth=innerWidth");
-        screen.ClientSize = new(1320, 850);
-        screen.Workspace!.Publish(true);
-        await Browser("innerWidth>beforeGraphWindowWidth && graphColumnsAligned() && chainTransform()===chainBeforeClick");
-        await Script("globalThis.graphScaleOriginalWidth=innerWidth");
-        foreach (double scale in new[] { 1.25, 1.5 })
+        await Browser("graphXml().querySelector('[data-node=\"101:3\"] rect').getAttribute('stroke')==='#ffd700'");
+        for (int attempt = 0; ; attempt++)
         {
-            await Script("globalThis.beforeGraphScaleWidth=innerWidth");
-            screen.Workspace.Browser.ZoomFactor = scale;
-            await Browser("innerWidth<beforeGraphScaleWidth && graphColumnsAligned()");
+            if (JsonSerializer.Deserialize<bool?>(await file.Workspace!.Browser.ExecuteScriptAsync("[...document.querySelectorAll('.source-selected')].some(line=>line.textContent.includes('entityDef later_entity'))")) == true) break;
+            if (attempt == 400) throw new TimeoutException("The independent Entity file window did not follow the clicked graph node.");
+            await Task.Delay(50);
         }
-        screen.Workspace.Browser.ZoomFactor = 1;
-        await Browser("Math.abs(innerWidth-graphScaleOriginalWidth)<2 && graphColumnsAligned()");
-        await Script("document.querySelector('[data-presentation=\"entity-graph-workspace\"]').scrollIntoView({block:'start'})");
-        using (var image = File.Create(Path.Combine(output, "entity-graph-chain-stable-selection-list-height.png")))
-            await screen.Workspace.Browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, image);
+        await Browser("chainTransform()===chainBeforeClick && chainBoxes()===chainBoxesBeforeClick");
+        using (var image = File.Create(Path.Combine(output, "entity-graph-chain-stable-selection.png")))
+            await screen.Workspace!.Browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, image);
+        using (var image = File.Create(Path.Combine(output, "entity-file-follows-graph-selection.png")))
+            await file.Workspace!.Browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, image);
         // Node clicks intentionally stop following. Restore it through the real
         // control event so subsequent native-observation checks remain separate.
         await Script("""
@@ -106,6 +78,6 @@ internal static class EntityGraphInteractionChecks
             follow.checked=true;follow.dispatchEvent(new Event('change',{bubbles:true}));
             })();
             """);
-        Console.WriteLine("PASS: full-chain node click preserves zoom, pan and node coordinates while source/highlight update; entity list fills graph/table block through sizing and 125/150% browser scale.");
+        Console.WriteLine("PASS: full-chain node click preserves zoom, pan and node coordinates while the independent Entity file window follows the exact declaration.");
     }
 }

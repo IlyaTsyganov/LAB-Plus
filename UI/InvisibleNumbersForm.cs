@@ -31,7 +31,7 @@ internal sealed class InvisibleNumbersForm : LabPlusForm
     {
         _settings = settings; _directory = directory; _save = save; _gameProcess = gameProcess;
         Text = "LAB Plus - Invisible numbers"; ClientSize = new(1060, 760); MinimumSize = new(800, 600);
-        StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterParent;
         Font = LabPlusTheme.Ui(10f); BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro;
         var layout = new UiGrid { Dock = DockStyle.Fill, Padding = new(12), ColumnCount = 1, RowCount = 8 };
         layout.ColumnStyles.Add(new(SizeType.Percent, 100));

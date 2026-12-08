@@ -31,7 +31,7 @@ internal sealed class FinisherVisualizerForm : LabPlusForm
     internal FinisherVisualizerForm(LabPlusSettings settings, string directory, Action save, Func<int> gameProcess)
     {
         _settings=settings;_directory=directory;_save=save;_gameProcess=gameProcess;
-        Text="LAB Plus — " + FinisherGuide.Title;ClientSize=new(920,800);MinimumSize=new(680,580);ShowInTaskbar=false;
+        Text="LAB Plus — " + FinisherGuide.Title;ClientSize=new(920,800);MinimumSize=new(680,580);
         StartPosition=FormStartPosition.CenterParent;
         var layout=new UiStack { Dock=DockStyle.Fill, Presentation="finisher-layout" };Controls.Add(layout);
         var options=new UiToolbar { WrapContents=true };

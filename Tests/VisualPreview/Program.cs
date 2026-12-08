@@ -21,13 +21,22 @@ internal static class Program
         using var context=new ApplicationContext();
         int exit = 1;
         long settingsClock = 0;
-        using var main = new MainForm(() => settingsClock) { ShowInTaskbar = false };
+        using var main = new MainForm(() => settingsClock);
+        if (!args.Contains("--taskbar-only")) main.ShowInTaskbar = false;
         if (args.Contains("--offscreen")) { main.StartPosition = FormStartPosition.Manual; main.Location = new Point(-12000, -12000); }
         main.Shown += async (_, _) =>
         {
             try
             {
                 await main.Workspace!.Ready.WaitAsync(TimeSpan.FromSeconds(30));
+                if (args.Contains("--taskbar-only"))
+                {
+                    await TaskbarWindowChecks.Run(main, data, output); exit = 0; return;
+                }
+                if (args.Contains("--entity-layout-only"))
+                {
+                    await EntityLayoutChecks.Run(main, output); exit = 0; return;
+                }
                 if (args.Contains("--table-sizing-only"))
                 {
                     await TableSizingChecks.Run(main); exit = 0; return;
@@ -92,6 +101,7 @@ internal static class Program
                 await Settle(main); await CompactChecks.Run(main,data,output);
                 await GameInstallationChecks.Run(main, data, output);
                 await EntitySourceChecks.Run(main, output);
+                await EntityLayoutChecks.Run(main, output);
                 await SourceSearchChecks.Run(main, output);
                 await SliderSettingsChecks.Run(main, data, milliseconds => settingsClock += milliseconds);
                 await Capture(main, output, "main-viewer");

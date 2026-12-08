@@ -45,15 +45,25 @@ internal static class EntitySourceChecks
         using var writer = new System.Windows.Forms.Timer { Interval = 500 };
         writer.Tick += (_, _) => { if (publishGraph) WriteSnapshot(); }; writer.Start();
         using var screen = new EntityGraphForm(fixture, () => process, () => executable, _ => focus) { ShowInTaskbar = false };
+        EntityFileForm? file = null;
         try
         {
             screen.Show(owner);
             await Wait(() => screen.Workspace is not null);
             await screen.Workspace!.Ready.WaitAsync(TimeSpan.FromSeconds(30));
-            await WaitBrowser(screen, "document.querySelector('.control-source .source-selected')?.textContent.includes('entity') === true");
-            await Check(screen, "!globalThis.sourceInjected && document.querySelectorAll('.control-source script').length===0", "Entity text was interpreted as browser markup.");
+            await Check(screen, "!document.querySelector('.control-source') && [...document.querySelectorAll('button')].filter(button=>button.textContent==='Entity file').length===1", "Entity source remained embedded in the graph or its toolbar action was duplicated.");
+            await Script(screen, "[...document.querySelectorAll('button')].find(button=>button.textContent==='Entity file').click()");
+            await Wait(() => CurrentFile(screen) is { IsDisposed: false });
+            file = CurrentFile(screen)!;
+            await Wait(() => file.Workspace is not null);
+            await file.Workspace!.Ready.WaitAsync(TimeSpan.FromSeconds(30));
+            await Script(screen, "[...document.querySelectorAll('button')].find(button=>button.textContent==='Entity file').click()");
+            await WaitBrowser(file, "document.querySelector('.control-source .source-selected')?.textContent.includes('entity') === true");
+            if (!ReferenceEquals(file, CurrentFile(screen))) throw new Exception("Repeated Entity file action created a second window.");
+            await Check(file!, "!globalThis.sourceInjected && document.querySelectorAll('.control-source script').length===0", "Entity text was interpreted as browser markup.");
             await Check(screen, "document.querySelector('.control-canvas img').src.startsWith('data:image/svg+xml;base64,')", "Graph browser projection is still raster.");
-            await Script(screen, "globalThis.graphBefore = document.querySelector('.control-canvas img').src; globalThis.sourceOld=document.querySelector('.control-source').dataset.document;");
+            await Script(screen, "globalThis.graphBefore = document.querySelector('.control-canvas img').src;");
+            await Script(file, "globalThis.sourceOld=document.querySelector('.control-source').dataset.document;");
             await Check(screen, """
                 (() => {
                   const svg = new DOMParser().parseFromString(atob(graphBefore.split(',')[1]), 'image/svg+xml');
@@ -76,7 +86,7 @@ internal static class EntitySourceChecks
                 "Full logic chain lost the third hop, duplicated a cycle node or omitted the actual back edge.");
             await Check(screen, "document.getElementById('control-root').textContent.includes('including structural/owner fields') && document.getElementById('control-root').textContent.includes('Not execution order')",
                 "Full-chain mode implied execution order or hid structural references.");
-            await EntityGraphInteractionChecks.Run(screen, outputDirectory);
+            await EntityGraphInteractionChecks.Run(screen, file, outputDirectory);
             await Wait(() => Descendants(screen).OfType<UiToggle>().Single(node => node.Text == "Follow crosshair").Checked);
             await Refresh(screen);
             foreach (double scale in new[] { 1d, 1.25, 1.5 })
@@ -92,42 +102,66 @@ internal static class EntitySourceChecks
             aimed = "";
             WriteSnapshot();
             await Refresh(screen);
-            await WaitBrowser(screen, "document.getElementById('control-root').textContent.includes('Last observed volume') && graphXml().querySelectorAll('g[data-node]').length===2 && document.querySelectorAll('.source-selected').length>0");
+            await WaitBrowser(screen, "document.getElementById('control-root').textContent.includes('Last observed volume') && graphXml().querySelectorAll('g[data-node]').length===2");
+            await WaitBrowser(file!, "document.querySelectorAll('.source-selected').length>0");
             focus = LabPlus.Game.GameWindowFocus.Background;
             aimed = "100:3";
             selectionKind = "last-observed";
             WriteSnapshot();
             await Refresh(screen);
-            await WaitBrowser(screen, "document.getElementById('control-root').textContent.includes('Last observed volume') && document.querySelectorAll('.source-selected').length>0");
+            await WaitBrowser(screen, "document.getElementById('control-root').textContent.includes('Last observed volume')");
+            await WaitBrowser(file!, "document.querySelectorAll('.source-selected').length>0");
             publishGraph = false;
             File.Delete(snapshot);
             await Refresh(screen);
-            await WaitBrowser(screen, "graphXml().querySelectorAll('g[data-node]').length===2 && document.querySelectorAll('.source-selected').length>0");
+            await WaitBrowser(screen, "graphXml().querySelectorAll('g[data-node]').length===2");
+            await WaitBrowser(file!, "document.querySelectorAll('.source-selected').length>0");
             focus = LabPlus.Game.GameWindowFocus.Foreground;
             publishGraph = true;
             aimed = "";
             selectionKind = "crosshair";
             WriteSnapshot();
             await Refresh(screen);
-            await WaitBrowser(screen, "graphXml().querySelectorAll('g[data-node]').length===2 && document.querySelector('.source-selected') !== null");
+            await WaitBrowser(screen, "graphXml().querySelectorAll('g[data-node]').length===2");
+            await WaitBrowser(file!, "document.querySelectorAll('.source-selected').length>0");
             aimed = "100:3";
             WriteSnapshot();
             await Refresh(screen);
-            await WaitBrowser(screen, "graphXml().querySelectorAll('g[data-node]').length===2 && document.querySelectorAll('.source-selected').length>0");
+            await WaitBrowser(screen, "graphXml().querySelectorAll('g[data-node]').length===2");
+            await WaitBrowser(file!, "document.querySelectorAll('.source-selected').length>0");
             var list = Descendants(screen).OfType<UiList>().Single(node => node is not UiSelect);
             int later = list.Items.Cast<LabPlus.Game.EntityGraphNode>().ToList().FindIndex(node => node.Name == "later_entity");
             await Script(screen, $"document.querySelectorAll('.control-list [data-index]')[{later}]?.click()");
             // Select through the production browser protocol; list markup may change.
             string listId = await ReadString(screen, "document.querySelector('.control-list').dataset.control");
             await Script(screen, $"chrome.webview.postMessage({{kind:'control',id:{JsonSerializer.Serialize(listId)},action:'select',value:{later}}})");
-            await WaitBrowser(screen, "document.querySelector('.control-source .source-selected')?.textContent.includes('entity') && document.querySelector('.control-source').scrollTop > 12000");
-            await Check(screen, "[...document.querySelectorAll('.source-selected')].some(line=>line.textContent.includes('entityDef later_entity')) && ![...document.querySelectorAll('.source-selected')].some(line=>line.textContent.includes('exact_trigger'))", "Source selection did not match the exact graph entity.");
-            await Script(screen, "document.querySelector('.control-source').scrollTop=0");
-            await WaitBrowser(screen, "document.querySelector('.source-line[data-line=\"0\"]')?.textContent.includes('Version 7') === true");
-            await Script(screen, "[...document.querySelectorAll('button')].find(button=>button.textContent==='Go to selected entity').click()");
-            await WaitBrowser(screen, "document.querySelector('.control-source').scrollTop>12000 && [...document.querySelectorAll('.source-selected')].some(line=>line.textContent.includes('later_entity'))");
-            await Script(screen, "document.querySelector('.control-source').scrollIntoView({block:'center'})");
-            await Capture(screen, Path.Combine(outputDirectory, "entity-source-selection.png"));
+            await WaitBrowser(file!, "document.querySelector('.control-source .source-selected')?.textContent.includes('entity') && document.querySelector('.control-source').scrollTop > 12000");
+            await Check(file!, "[...document.querySelectorAll('.source-selected')].some(line=>line.textContent.includes('entityDef later_entity')) && ![...document.querySelectorAll('.source-selected')].some(line=>line.textContent.includes('exact_trigger'))", "Source selection did not match the exact graph entity.");
+            await Script(file!, "document.querySelector('.control-source').scrollTop=0");
+            await WaitBrowser(file!, "document.querySelector('.source-line[data-line=\"0\"]')?.textContent.includes('Version 7') === true");
+            await Script(file!, "[...document.querySelectorAll('button')].find(button=>button.textContent==='Go to selected entity').click()");
+            await WaitBrowser(file!, "document.querySelector('.control-source').scrollTop>12000 && [...document.querySelectorAll('.source-selected')].some(line=>line.textContent.includes('later_entity'))");
+            await Script(file!, "document.querySelector('.control-source').scrollIntoView({block:'center'})");
+            await Capture(file!, Path.Combine(outputDirectory, "entity-source-selection.png"));
+
+            var retiredFile = file!;
+            string retiredDocument = await ReadString(retiredFile, "document.querySelector('.control-source').dataset.document");
+            await Script(retiredFile, "setTimeout(()=>document.querySelector('[data-window=\"close\"]').click(),0)");
+            await Wait(() => retiredFile.IsDisposed && CurrentFile(screen) is null);
+            if (screen.IsDisposed) throw new Exception("Closing Entity file closed its graph owner.");
+            await Script(screen, "[...document.querySelectorAll('button')].find(button=>button.textContent==='Entity file').click()");
+            await Wait(() => CurrentFile(screen) is { IsDisposed: false });
+            file = CurrentFile(screen)!;
+            await Wait(() => file.Workspace is not null);
+            await file.Workspace!.Ready.WaitAsync(TimeSpan.FromSeconds(30));
+            await WaitBrowser(file, "document.querySelector('.control-source').scrollTop>12000 && [...document.querySelectorAll('.source-selected')].some(line=>line.textContent.includes('entityDef later_entity'))");
+            if (ReferenceEquals(file, retiredFile) || await ReadString(file, "document.querySelector('.control-source').dataset.document") == retiredDocument)
+                throw new Exception("Reopening Entity file reused retired controls/document instead of rebinding the current graph selection.");
+            await Script(file, "globalThis.sourceOld=document.querySelector('.control-source').dataset.document");
+            file.WindowState = System.Windows.Forms.FormWindowState.Minimized;
+            await Script(screen, "[...document.querySelectorAll('button')].find(button=>button.textContent==='Entity file').click()");
+            await Wait(() => file.WindowState != System.Windows.Forms.FormWindowState.Minimized);
+            if (!ReferenceEquals(file, CurrentFile(screen))) throw new Exception("Activating a minimized Entity file created another instance.");
 
             // Exercise the file-picker result with a fictional chosen path, then
             // use actual browser actions for reload and switching back.
@@ -135,44 +169,46 @@ internal static class EntitySourceChecks
             Directory.CreateDirectory(Path.GetDirectoryName(manual)!);
             string manualText = source.Replace("class = \"idEncounterManager\";", "class = \"idEncounterManager\"; // manual revision 1");
             File.WriteAllText(manual, manualText);
-            typeof(EntityGraphForm).GetField("_manualSourcePath", Private)!.SetValue(screen, manual);
-            typeof(EntityGraphForm).GetMethod("RefreshSource", Private)!.Invoke(screen, [true]);
-            await WaitBrowser(screen, "document.getElementById('control-root').textContent.includes('Manually selected extracted source') && document.querySelector('.control-source').textContent.includes('manual revision 1')");
+            typeof(EntityFileForm).GetField("_manualSourcePath", Private)!.SetValue(file, manual);
+            typeof(EntityFileForm).GetMethod("RefreshSource", Private)!.Invoke(file, [true]);
+            await WaitBrowser(file!, "document.getElementById('control-root').textContent.includes('Manually selected extracted source') && document.querySelector('.control-source').textContent.includes('manual revision 1')");
             File.WriteAllText(manual, manualText.Replace("revision 1", "revision 2 updated"));
             await Refresh(screen);
-            await WaitBrowser(screen, "document.querySelector('.control-source').textContent.includes('manual revision 2 updated')");
-            await Script(screen, "globalThis.manualDocument=document.querySelector('.control-source').dataset.document;[...document.querySelectorAll('button')].find(button=>button.textContent==='Reload source').click()");
-            await WaitBrowser(screen, "document.querySelector('.control-source').dataset.document!==manualDocument && document.querySelector('.control-source').textContent.includes('manual revision 2 updated')");
+            await WaitBrowser(file!, "document.querySelector('.control-source').textContent.includes('manual revision 2 updated')");
+            await Script(file!, "globalThis.manualDocument=document.querySelector('.control-source').dataset.document;[...document.querySelectorAll('button')].find(button=>button.textContent==='Reload source').click()");
+            await WaitBrowser(file!, "document.querySelector('.control-source').dataset.document!==manualDocument && document.querySelector('.control-source').textContent.includes('manual revision 2 updated')");
             File.Delete(manual);
             await Refresh(screen);
-            await WaitBrowser(screen, "document.querySelectorAll('.source-line').length===0");
+            await WaitBrowser(file!, "document.querySelectorAll('.source-line').length===0");
             File.WriteAllText(manual, manualText.Replace("revision 1", "revision 3 recovered"));
             await Refresh(screen);
-            await WaitBrowser(screen, "document.querySelector('.control-source').textContent.includes('manual revision 3 recovered')");
-            await Script(screen, "[...document.querySelectorAll('button')].find(button=>button.textContent==='Use installation source').click()");
-            await WaitBrowser(screen, "document.getElementById('control-root').textContent.includes('Installation source — not a live runtime dump') && document.querySelectorAll('.source-line').length>0 && !document.querySelector('.control-source').textContent.includes('manual revision')");
+            await WaitBrowser(file!, "document.querySelector('.control-source').textContent.includes('manual revision 3 recovered')");
+            await Script(file!, "[...document.querySelectorAll('button')].find(button=>button.textContent==='Use installation source').click()");
+            await WaitBrowser(file!, "document.getElementById('control-root').textContent.includes('Installation source — not a live runtime dump') && document.querySelectorAll('.source-line').length>0 && !document.querySelector('.control-source').textContent.includes('manual revision')");
 
             // Installation changes clear the old document even with the same PID/map.
             executable = Path.Combine(fixture, "missing-installation", "DOOMEternalx64vk.exe");
             await Refresh(screen);
-            await WaitBrowser(screen, "document.querySelectorAll('.source-line').length===0 && document.querySelector('.control-source').dataset.document!==sourceOld");
-            await Check(screen, "!document.querySelector('.source-selected')", "Installation change retained a previous source highlight.");
+            await WaitBrowser(file!, "document.querySelectorAll('.source-line').length===0 && document.querySelector('.control-source').dataset.document!==sourceOld");
+            await Check(file!, "!document.querySelector('.source-selected')", "Installation change retained a previous source highlight.");
             executable = Path.Combine(installation, "DOOMEternalx64vk.exe");
             await Refresh(screen);
-            await WaitBrowser(screen, "document.querySelectorAll('.source-line').length>0");
+            await WaitBrowser(file!, "document.querySelectorAll('.source-line').length>0");
             File.Delete(original);
             await Refresh(screen);
-            await WaitBrowser(screen, "document.querySelectorAll('.source-line').length===0");
+            await WaitBrowser(file!, "document.querySelectorAll('.source-line').length===0");
             File.WriteAllText(original, source);
             await Refresh(screen);
-            await WaitBrowser(screen, "document.querySelectorAll('.source-line').length>0");
+            await WaitBrowser(file!, "document.querySelectorAll('.source-line').length>0");
             map = "game/sp/other/other"; identity = "300:400"; WriteSnapshot();
             await Refresh(screen);
-            await WaitBrowser(screen, "document.querySelectorAll('.source-line').length===0 && !document.querySelector('.source-selected')");
+            await WaitBrowser(file!, "document.querySelectorAll('.source-line').length===0 && !document.querySelector('.source-selected')");
             process = 0;
             await Refresh(screen);
-            await WaitBrowser(screen, "document.querySelectorAll('.source-line').length===0");
-            Console.WriteLine("PASS: real WebView SVG graph/zoom, Adjacent links / Full logic chain third-hop/cycle mode, literal source, exact highlight/scroll, full-file virtual navigation and map/installation/missing-file/process reset.");
+            await WaitBrowser(file!, "document.querySelectorAll('.source-line').length===0");
+            screen.Close();
+            await Wait(() => file!.IsDisposed);
+            Console.WriteLine("PASS: separate Entity file window open/activate, graph/inspector declaration synchronization, source lifetime and real WebView SVG graph/zoom, Adjacent links / Full logic chain third-hop/cycle mode, literal source, exact highlight/scroll, full-file virtual navigation and map/installation/missing-file/process reset.");
         }
         finally
         {
@@ -182,12 +218,15 @@ internal static class EntitySourceChecks
         }
     }
 
+    private static EntityFileForm? CurrentFile(EntityGraphForm graph) =>
+        (EntityFileForm?)typeof(EntityGraphForm).GetField("_entityFile", Private)!.GetValue(graph);
+
     private static IEnumerable<UiNode> Descendants(UiNode node) => node.Controls.SelectMany(child => new[] { child }.Concat(Descendants(child)));
     [DllImport("kernel32.dll", EntryPoint = "MoveFileExW", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool MoveSnapshot(string source, string destination, uint flags);
 
-    private static bool TryPublishSnapshot(string path, string[] lines)
+    internal static bool TryPublishSnapshot(string path, string[] lines)
     {
         // Match native writeEntityGraph: fully close a temporary snapshot before
         // replacement. A concurrent production reader may briefly deny rename;

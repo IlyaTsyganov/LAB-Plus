@@ -14,6 +14,8 @@ internal static class Program
             ("whole source literal search handles case, navigation and cancellation", SourceSearchChecks.WholeFileLiteralNavigationAndCancellation),
             ("source search and height reject retired documents and controls", SourceSearchChecks.SearchAndHeightRespectDocumentAndControlLifetime),
             ("all tables resize without changing content or accepting retired input", TableSizingChecks.SizingPreservesRowsAndRejectsRetiredInput),
+            ("opt-in split sizing rejects stale input and preserves bounded width", SplitLayoutChecks.WidthIsOptInBoundedAndOwnedByTheCurrentSplit),
+            ("entity file owns its separate window and rejects retired contexts", EntityFileChecks.SourceWindowLifetimeAndContextRebinding),
             ("game installation selection owns launch and attachment paths", GameInstallationChecks.SelectionOwnsLaunchAndAttachmentPath),
             ("browser identities follow the complete owner tree", BrowserLifetimeChecks.RetainedIdsFollowTheCompleteOwnerTree),
             ("browser identities prune disposed roots without projection", BrowserLifetimeChecks.DisposedRootsArePrunedWithoutProjection),

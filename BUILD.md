@@ -164,6 +164,8 @@ workflow uses isolated synthetic executables and does not launch a game:
 dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-profiles --installations-only
 dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-entities --entity-source-only
 dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-search --source-search-only
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-layout --entity-layout-only
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-taskbar --taskbar-only
 ```
 
 Read-only production probes can inspect an explicitly supplied local executable

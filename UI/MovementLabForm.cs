@@ -47,7 +47,7 @@ internal sealed class MovementLabForm : LabPlusForm
     {
         _settings = settings; _directory = directory; _save = save; _gameProcess = gameProcess; _store = new(directory); _saved = _store.Load().ToList();
         Text = "LAB Plus — Player collider & attempt comparison"; ClientSize = new Size(1220, 790); MinimumSize = new Size(1100, 720);
-        StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false; AutoScaleMode = AutoScaleMode.Font;
+        StartPosition = FormStartPosition.CenterParent;  AutoScaleMode = AutoScaleMode.Font;
         BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro; Font = LabPlusTheme.Ui(10f);
         var layout = new UiGrid { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 8 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));

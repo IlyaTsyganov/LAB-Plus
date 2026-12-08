@@ -277,3 +277,45 @@ The draft PR and package manifest record the final complete verification.
 Real in-game acceptance of this retention correction and Windows 11 Alt-Tab
 remains separate from these fixtures. AI behavior is unchanged from the
 user-confirmed v3 implementation.
+
+## v5: independent entity-file window and flexible Entity Links
+
+Entity Links now opens the raw source through **Entity file**. One separate file
+window owns its document, search, source-height control, manual-file choice and
+cancellable I/O. Graph/inspector selection supplies an immutable context and
+continues to locate the exact declaration. Repeated opening activates the same
+window, including restoring it from minimized state. Closing the file leaves the
+graph active; reopening creates fresh controls bound to the current selection.
+Closing the graph disposes its file window. Query, manual-file choice and height
+belong to the open file window and are not persisted across closing it.
+
+The Entity Links list and reference table now follow the available window
+height. The graph retains its own height grip, zoom and pan; the reference table
+fills the remaining space and keeps column-width controls. A vertical splitter
+changes list width and moves the graph/table together. Pointer and focused-grip
+keyboard input are bounded by both column minima. A short window scrolls the
+workspace rather than shrinking graph contents or hiding the table's minimum.
+Other tables retain their previous manual height controls.
+
+Nonmodal tools have independent native taskbar windows and descriptive captions.
+Their logical parent still owns cleanup after accepted closing, including a
+child still preparing; a canceled close keeps children alive. Minimizing the
+main window no longer hides these tools, and activation restores a minimized
+tool. Modal prompts keep native ownership without duplicate taskbar items;
+prewarmed hosts and embedded Saves do not create extra taskbar entries.
+
+The first production Release build passed with zero warnings and errors. The
+focused separate-file and layout WebView checks passed, including exact source
+selection, close/reopen, minimized activation, splitter dragging and 125%/150%.
+The focused ordinary-desktop taskbar scenario also passed production constructors
+for the main window and eleven tools: native APPWINDOW set, TOOLWINDOW absent,
+no native owner, unique captions and prepared pooled WebViews. It checked
+independent minimization/restoration, modal Cancel, canceled parent closing,
+accepted cleanup, embedded Saves and closing a parent during child preparation.
+Restricted-desktop controller creation failed before binding; the ordinary
+desktop run passed without changing production code. These are isolated window
+checks, not a game session. The
+final draft PR and package manifest record the complete focused/full regression
+results and exact commit. No native C++ or AI behavior changed in this step; the
+v4 full native build and its 38 suites remain applicable to the unchanged sources.
+No additional gameplay acceptance is inferred from this UI work.

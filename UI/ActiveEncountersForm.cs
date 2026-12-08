@@ -29,7 +29,7 @@ internal sealed class ActiveEncountersForm : LabPlusForm
         _directory = directory; _gameProcess = gameProcess;
         Text = "LAB Plus — Active encounters";
         ClientSize = new Size(1190, 570); MinimumSize = new Size(900, 420);
-        StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterParent;
         BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro; Font = LabPlusTheme.Ui(10f);
         AutoScaleMode = AutoScaleMode.Font;
         var layout = new UiGrid { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 4 };

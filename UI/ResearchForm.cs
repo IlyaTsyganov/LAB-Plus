@@ -31,7 +31,7 @@ internal sealed class ResearchForm : LabPlusForm
         Text = "LAB Plus — Research timeline & player path";
         StartPosition = FormStartPosition.CenterParent; ClientSize = new Size(1120, 650); MinimumSize = new Size(920, 500);
         BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro; Font = LabPlusTheme.Ui(10f);
-        AutoScaleMode = AutoScaleMode.Font; ShowInTaskbar = false;
+        AutoScaleMode = AutoScaleMode.Font;
         var layout = new UiGrid { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 6 };
         foreach (float height in new[] { 38f, 38f, 34f }) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));

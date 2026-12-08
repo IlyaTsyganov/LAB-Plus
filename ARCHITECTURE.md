@@ -106,6 +106,16 @@ by its one adapter for the complete screen, so projecting a subtree does not
 replace the adapter's lifetime owner. A new screen can supply metadata, custom
 state and actions without changing the transport.
 
+Each nonmodal workspace has an independent native taskbar window and caption.
+`LabPlusForm` tracks its logical owner and children for lifetime cleanup, without
+assigning a native owner that would hide the tool when the main window minimizes.
+Canceled parent closing leaves children alive; accepted closing/disposal releases
+them, including a child still preparing. Activation restores minimized windows.
+Unbound prewarmed hosts never enter the taskbar. Modal dialogs retain native
+ownership and no duplicate taskbar entry; embedded Saves creates no native host.
+Taskbar policy is bound before presenter preparation so a native handle change
+does not invalidate an already published workspace.
+
 Screen descriptions also own the long-text collapse policy, inherited from the
 nearest screen when controls are embedded. `UiPlot` owns its browser layout limits
 and pointer dispatch; concrete plots override those small contracts. The adapter
@@ -323,8 +333,12 @@ Entity Links supplies SVG through the plot's optional vector projection, retaini
 the existing generic pointer contract. `Game/EntityTextDocument.cs` indexes exact
 authored declarations without I/O. `Game/LevelEntitySource.cs` reads bounded
 installation files/archives and uses that installation's Oodle library without
-redistributing it. `EntityGraphForm` owns the asynchronous source read, cancellation,
-installation/process/map identity, selection and source viewport. The browser
+redistributing it. `EntityGraphForm` owns graph selection and supplies immutable
+`EntityFileContext` values to one separately opened `EntityFileForm`. The file
+window owns asynchronous source reads, cancellation, installation/process/map
+identity, search, manual-source choice and source viewport. Closing it releases
+its document and work; reopening binds the graph's current context to new controls.
+Closing the graph disposes its file window. The browser
 receives bounded line windows and requests scrolling through `UiSourceText`; it
 does not read game files. Missing or ambiguous source data never produces an
 approximate entity highlight.
@@ -344,6 +358,12 @@ The optional V1 selection provenance distinguishes `crosshair` from
 `last-observed`, while the parser still accepts older ten-field snapshots.
 Full-chain node navigation preserves the existing layout anchor and transform;
 selection changes do not imply Fit.
+
+Entity Links opts into `UiSplit.BrowserResizableSplitter`. Its bounded pixel
+width belongs to that split's screen lifetime; browser resize/drag messages
+cannot resize an unrelated or retired split. Its entity list fills the workspace,
+and the reference table fills the remaining height below the independently sized
+graph. Other tables retain their manual height policy.
 
 See [the feedback acceptance record](docs/user-feedback-acceptance.md) for the
 change's evidence and outstanding gameplay checks.

@@ -15,9 +15,20 @@ height grip (180–1200 CSS pixels). Arrow keys resize it; Home/End select its
 limits. Changing viewport or window dimensions preserves the graph's zoom, pan
 and node dimensions. SVG pixels stay CSS pixels instead of stretching an old
 viewBox to a different width. Fit graph explicitly recalculates the view.
-The entity list fills the complete graph/reference-table block above the source
-panel and keeps its own scrollbar. Resizing either graph or table grows that
-list to the same block height.
+The entity list fills the available Entity Links window height and keeps its own
+scrollbars. The reference table fills the remaining space below the graph; it
+keeps column-width grips, while its height follows the window. Increasing the
+graph's own height gives the table less space. If the window is too short for the
+graph and the table's 112-pixel minimum, the workspace scrolls rather than hiding
+rows or shrinking graph contents.
+
+A vertical separator changes the list width by dragging left/right, or with
+Left/Right/Home/End while focused. The list and detail pane have minimum widths
+of 220 and 320 CSS pixels. Width stays with the open window across snapshot
+updates and outer resizes. This is an explicit opt-in split contract: other
+tool-window splits keep their previous layout. Resize observers, pending updates
+and captured drag listeners are released when the split leaves its owner tree.
+Changing window, list or table dimensions preserves graph zoom, pan and node size.
 
 The **Adjacent links** view keeps the selected entity's immediate incoming and
 outgoing neighbors. **Full logic chain** follows the entire connected component
@@ -39,11 +50,23 @@ Fit graph and selecting another entity remain available in either mode.
 Clicking a displayed Full logic chain vertex preserves zoom, pan, node positions
 and the original capped admission root; only selection, details and source change.
 
-The source panel reads `maps/<current map>.entities` from the selected game
-installation. It displays the original text through bounded 220-line windows,
+The **Entity file** toolbar button opens or activates one separate Entity File
+window for the current Entity Links window. Source controls are created and owned
+by that window; they are not moved between screens. It reads
+`maps/<current map>.entities` from the selected game installation and displays
+the original text through bounded 220-line windows,
 with line numbers and full-file scrolling. The document stays in the Game-owned
 source adapter/model; browser code renders literal text and requests viewports.
 It does not read files, write settings or interpret entity text as HTML.
+
+Graph/inspector selection changes update that open file window through an
+immutable process/installation/map/world/entity context. The exact declaration
+is highlighted and scrolled into view without opening a second copy of the
+window. Closing Entity File cancels its reads/searches and retires its controls;
+opening it again creates a fresh screen bound to the graph's current selection.
+Closing Entity Links also disposes its file window. Process/map/installation
+changes cancel old work and clear or replace the document before a late result
+can appear. An unavailable current context is labelled as the last known source.
 
 The source has a permanently visible literal search field, a Match case checkbox,
 Previous/Next buttons and a match counter. Search covers the complete raw file,
@@ -59,8 +82,9 @@ search keyboard shortcuts or hidden search panels.
 
 A separate source-height grip resizes the viewport between 160 and 900 CSS pixels.
 Pointer dragging and focused-grip Up/Down/Home/End work independently of window,
-graph and table sizing. The height stays with the open screen across document
-reloads; it is not saved to game or application settings. Retiring the control
+graph and table sizing. Manual source choice, search and height stay with the
+open file window across same-context reloads; they are not persisted across its
+close/reopen or saved to game/application settings. Retiring the control
 cancels its debounce timers and drag listeners.
 
 With Follow crosshair enabled, the volume inspector's exact graph key selects

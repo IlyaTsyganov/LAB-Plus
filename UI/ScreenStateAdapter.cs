@@ -151,6 +151,9 @@ internal sealed class ScreenStateAdapter : IDisposable
             case UiSplit split:
                 node["kind"] = "split"; node["vertical"] = split.Orientation == Orientation.Vertical;
                 node["ratio"] = Math.Clamp(split.SplitterDistance / (double)Math.Max(1, split.Orientation == Orientation.Vertical ? split.Width : split.Height), .18, .82);
+                node["splitResize"] = split.BrowserResizableSplitter && split.Orientation == Orientation.Vertical
+                    ? new { distance = split.SplitterDistance, minimum = split.BrowserFirstMinimum,
+                        secondMinimum = split.BrowserSecondMinimum, grip = UiSplit.BrowserSplitterWidth } : null;
                 node["children"] = new[] { Capture(split.Panel1), Capture(split.Panel2) }; break;
             case UiToolbar flow:
                 node["kind"] = flow.FlowDirection is FlowDirection.TopDown or FlowDirection.BottomUp ? "column" : "toolbar";
@@ -264,7 +267,7 @@ internal sealed class ScreenStateAdapter : IDisposable
             return;
         }
         if (!_controls.TryGetValue(id, out var control) || control.IsDisposed) return;
-        if (!control.Enabled && action is not ("table-height" or "table-column" or "plot-viewport" or "source-height")) return;
+        if (!control.Enabled && action is not ("table-height" or "table-column" or "plot-viewport" or "source-height" or "split-width")) return;
         switch (action)
         {
             case "click" when control is UiAction button: button.PerformClick(); break;
@@ -338,6 +341,11 @@ internal sealed class ScreenStateAdapter : IDisposable
             case "source-height" when control is UiSourceText resizedSource:
                 if (message.TryGetProperty("height", out var sourceHeight) && sourceHeight.TryGetInt32(out int requestedSourceHeight))
                     resizedSource.ResizeViewport(requestedSourceHeight);
+                break;
+            case "split-width" when control is UiSplit resizedSplit:
+                if (message.TryGetProperty("distance", out var splitDistance) && splitDistance.TryGetInt32(out int distance)
+                    && message.TryGetProperty("extent", out var splitExtent) && splitExtent.TryGetInt32(out int extent))
+                    resizedSplit.ResizeBrowserSplitter(distance, extent);
                 break;
         }
         _form.Workspace?.Publish(true);

@@ -102,6 +102,22 @@ body{font-family:'LP UI';font-size:16px}
 #labplus-refined [data-presentation="entity-graph-workspace"]{align-items:stretch}
 #labplus-refined [data-presentation="entity-graph-list-column"]{position:relative;align-self:stretch;min-height:0}
 #labplus-refined .control-list[data-presentation="entity-graph-entities"]{position:absolute;inset:0;min-height:0;max-height:none;box-sizing:border-box;overflow:auto}
+#labplus-refined .control-split{display:grid;gap:0;align-items:stretch;min-width:0}
+#labplus-refined .control-split-first,#labplus-refined .control-split-second{display:flex;flex-direction:column;min-width:0;min-height:0}
+#labplus-refined .control-split-first>.control-node,#labplus-refined .control-split-second>.control-node{flex:1;min-height:0}
+#labplus-refined .control-split-grip{cursor:ew-resize;touch-action:none;position:relative;background:var(--lr-bg);align-self:stretch}
+#labplus-refined .control-split-grip::after{content:'';position:absolute;top:calc(50% - 24px);left:4px;width:2px;height:48px;background:var(--lr-muted)}
+#labplus-refined .control-split-grip:is(:hover,:focus-visible){background:var(--lr-elevated);outline:1px solid var(--lr-gold);outline-offset:-1px}
+#labplus-refined .control-node[data-kind="split"][aria-disabled="true"] .control-split-grip{pointer-events:auto}
+#labplus-refined .research-window[data-tool="EntityGraphForm"] .research-content{display:flex;flex-direction:column}
+#labplus-refined .research-window[data-tool="EntityGraphForm"] .lr-heading-row{flex:none}
+#labplus-refined .research-window[data-tool="EntityGraphForm"] #control-root{flex:1;min-height:0}
+#labplus-refined [data-presentation="entity-graph-layout"]{flex:1;min-height:0;gap:8px}
+#labplus-refined [data-presentation="entity-graph-layout"]>[data-presentation="entity-graph-workspace"]{flex:1;min-height:min-content}
+#labplus-refined [data-presentation="entity-graph-detail-column"]>[data-presentation="entity-graph-details-grid"]{flex:1;display:grid;grid-template-rows:auto auto auto minmax(112px,1fr);gap:8px;min-height:0}
+#labplus-refined [data-presentation="entity-graph-details"]{font-size:12px;line-height:1.4}
+#labplus-refined [data-presentation="entity-graph-edges"]{min-height:112px;max-height:none;height:auto;align-self:stretch;contain:size}
+#labplus-refined [data-presentation="entity-graph-footer"]{flex:none;font-size:11px}
 #labplus-refined .control-canvas{position:relative}
 #labplus-refined .canvas-actions{position:absolute;right:8px;top:4px}
 #labplus-refined .canvas-actions .lr-btn{font-size:12px;min-height:26px;padding:3px 8px;background:var(--lr-elevated)}

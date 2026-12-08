@@ -91,6 +91,17 @@
         cleanups.push(source.dispose);
         break;
       }
+      case 'split': {
+        if (n.splitResize) {
+          const split = resizableSplit(n.id);
+          e = split.element;
+          e.splitView = split;
+          cleanups.push(split.dispose);
+        } else {
+          e = element('div');
+        }
+        break;
+      }
       case 'canvas': {
         e=element('div','control-canvas');const image=element('img');image.draggable=false;image.alt='Interactive research plot';e.append(image);
         const mouse=(phase,event)=>{const r=image.getBoundingClientRect();const button=phase==='up'||phase==='click'?(event.button===2?2:event.button===0?1:0):(event.buttons&2)?2:(event.buttons&1)?1:0;control(n.id,'mouse',{phase,x:(event.clientX-r.left)/Math.max(1,r.width),y:(event.clientY-r.top)/Math.max(1,r.height),button,delta:phase==='wheel'?-Math.sign(event.deltaY)*120:0});};
@@ -163,13 +174,134 @@
         Array.from(nav.children).forEach((b,i)=>b.classList.toggle('selected',i===n.selected));appendChildren(e.lastChild,n.children||[]);break;
       }
       case 'group':text(e.firstChild,n.text);appendChildren(e.lastChild,n.children||[]);break;
+      case 'split':
+        if (e.splitView) {
+          e.classList.add('control-split');
+          e.splitView.update(n);
+        } else {
+          e.className = 'control-node control-grid';
+          e.style.gridTemplateColumns = n.vertical ? `minmax(180px,${n.ratio}fr) minmax(0,${1-n.ratio}fr)` : '1fr';
+          appendChildren(e, n.children || []);
+        }
+        break;
       default:
         e.className='control-node '+(n.kind==='toolbar'?'control-toolbar':n.kind==='grid'||n.kind==='split'?'control-grid':'control-column');
         if(n.kind==='grid')e.style.gridTemplateColumns=(n.columns||['1fr']).join(' ');
-        if(n.kind==='split')e.style.gridTemplateColumns=n.vertical?`minmax(180px,${n.ratio}fr) minmax(0,${1-n.ratio}fr)`:'1fr';
         appendChildren(e,n.children||[]);break;
     }
     return e;
+  }
+  function resizableSplit(id) {
+    const outer = element('div', 'control-split');
+    const first = element('div', 'control-split-first');
+    const second = element('div', 'control-split-second');
+    const grip = element('div', 'control-split-grip');
+    grip.tabIndex = 0;
+    grip.setAttribute('role', 'separator');
+    grip.setAttribute('aria-orientation', 'vertical');
+    grip.setAttribute('aria-label', 'Resize left pane width');
+    grip.title = 'Drag left or right; use Left/Right, Home or End when focused.';
+    outer.append(first, grip, second);
+    let minimum = 100, secondMinimum = 160, gripWidth = 10;
+    let width = 270, serverWidth = 270, requestedWidth = null;
+    let publishedWidth = 0, publishedExtent = 0;
+    let drag = null, pending = null, disposed = false;
+    function extent() {
+      // The first projection renders before attachment, when clientWidth is 0.
+      // Preserve the model's requested width until a real viewport is measured.
+      const available = Math.round(outer.clientWidth) || width + secondMinimum + gripWidth;
+      return Math.max(minimum + secondMinimum + gripWidth, available);
+    }
+    function maximum() {
+      return Math.max(minimum, extent() - gripWidth - secondMinimum);
+    }
+    function resize(distance) {
+      width = Math.min(maximum(), Math.max(minimum, Math.round(distance)));
+      outer.style.gridTemplateColumns = `${width}px ${gripWidth}px minmax(${secondMinimum}px,1fr)`;
+      grip.setAttribute('aria-valuemin', String(minimum));
+      grip.setAttribute('aria-valuemax', String(maximum()));
+      grip.setAttribute('aria-valuenow', String(width));
+    }
+    function publish() {
+      if (disposed || !outer.isConnected) return;
+      resize(width);
+      const available = extent();
+      if (available === publishedExtent && width === publishedWidth) return;
+      publishedWidth = width;
+      publishedExtent = available;
+      if (width !== serverWidth) requestedWidth = width;
+      control(id, 'split-width', { distance: width, extent: available });
+    }
+    function queue() {
+      clearTimeout(pending);
+      pending = setTimeout(publish, 30);
+    }
+    function finish() {
+      if (!drag) return;
+      const pointer = drag.pointer;
+      drag.listeners.abort();
+      drag = null;
+      if (grip.hasPointerCapture(pointer)) grip.releasePointerCapture(pointer);
+      publish();
+    }
+    grip.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || drag || disposed) return;
+      event.preventDefault();
+      grip.focus({ preventScroll: true });
+      const pointer = event.pointerId, x = event.clientX, original = width;
+      const listeners = new AbortController();
+      drag = { pointer, listeners };
+      const options = { capture: true, signal: listeners.signal };
+      window.addEventListener('pointermove', move => {
+        if (move.pointerId !== pointer) return;
+        if (!(move.buttons & 1)) { finish(); return; }
+        resize(original + move.clientX - x);
+        queue();
+      }, options);
+      window.addEventListener('pointerup', up => {
+        if (up.pointerId !== pointer) return;
+        resize(original + up.clientX - x);
+        finish();
+      }, options);
+      window.addEventListener('pointercancel', cancel => { if (cancel.pointerId === pointer) finish(); }, options);
+      window.addEventListener('blur', finish, options);
+      try { grip.setPointerCapture(pointer); }
+      catch (error) { if (error.name !== 'NotFoundError') throw error; }
+    });
+    grip.addEventListener('keydown', event => {
+      if (disposed || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      resize(event.key === 'Home' ? minimum : event.key === 'End' ? maximum() : width + (event.key === 'ArrowRight' ? 24 : -24));
+      publish();
+    });
+    const observer = new ResizeObserver(queue);
+    observer.observe(outer);
+    return {
+      element: outer,
+      update(state) {
+        const limits = state.splitResize;
+        minimum = limits.minimum;
+        secondMinimum = limits.secondMinimum;
+        gripWidth = limits.grip;
+        serverWidth = limits.distance;
+        if (requestedWidth === serverWidth) requestedWidth = null;
+        if (!drag && requestedWidth === null) width = serverWidth;
+        resize(width);
+        appendChildren(first, state.children.slice(0, 1));
+        appendChildren(second, state.children.slice(1, 2));
+        queue();
+      },
+      dispose() {
+        disposed = true;
+        clearTimeout(pending);
+        observer.disconnect();
+        if (drag) {
+          drag.listeners.abort();
+          if (grip.hasPointerCapture(drag.pointer)) grip.releasePointerCapture(drag.pointer);
+          drag = null;
+        }
+      }
+    };
   }
   function sourceView(id) {
     const outer=element('div','control-source-shell'), toolbar=element('div','source-search');
