@@ -214,7 +214,8 @@ internal sealed class ScreenStateAdapter : IDisposable
             if (grid.Rows[row].IsNewRow) continue;
             var values = columns.Select(c => Convert.ToString(grid.Rows[row].Cells[c.Index].FormattedValue, System.Globalization.CultureInfo.CurrentCulture) ?? "").ToArray();
             rows.Add(new { index = row, values, titles=columns.Select(c=>grid.CellTip(row,c.Index)).ToArray(), selected = grid.Rows[row].Selected,
-                subtitle=grid.Rows[row].Subtitle, note=grid.Rows[row].Note, unavailable=grid.Rows[row].Unavailable });
+                subtitle=grid.Rows[row].Subtitle, note=grid.Rows[row].Note, unavailable=grid.Rows[row].Unavailable,
+                tone=grid.Rows[row].Tone.ToString().ToLowerInvariant() });
         }
         node["rows"] = rows; node["total"] = grid.RowCount;
         node["selected"] = grid.CurrentCell?.RowIndex ?? -1;

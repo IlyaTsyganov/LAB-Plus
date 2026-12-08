@@ -9,6 +9,7 @@ internal static class ProtectedCvarTests
 {
     internal static void Run(Action<bool,string> check)
     {
+        CvarSamplerTests.Run(check);
         var layout = new NativeCvarLayout(16,64,0,8,12,16,24,32,512,1024,2048,4096,8192);
         check(ProtectedCvarMonitor.IsProtected(512,layout) && !ProtectedCvarMonitor.IsProtected(0,layout), "Only cheat-protected cvars enter the HUD");
         foreach(int excluded in new[] {1024,2048,4096,8192})

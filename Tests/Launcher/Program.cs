@@ -182,6 +182,7 @@ string? inheritedSteamAppId = Environment.GetEnvironmentVariable("SteamAppId");
 try
 {
     MotionChecks.Run(temporary);
+    EncounterInspectorChecks.Run(temporary);
     var commandStore = new SettingsStore(Path.Combine(temporary, "canonical-commands"));
     var commandDefinitions = Regex.Matches(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "labplus_cvar_definitions.h")),
         """\{"([^"]+)",L"([^"]+)","([^"]+)",(\d+),(\d+),(\d+),nullptr,"[^"]+"\}""");
@@ -443,6 +444,7 @@ try
     LifecycleChecks.Run();
     DossierInputChecks.Run();
     EntitySourceChecks.Run();
+    EncounterScriptChecks.Run();
     EntityGraphProjectionChecks.Run();
     GameInstallationChecks.Run(temporary, (timestamp, size, rva, valid) => Fixture(timestamp, size, rva, valid));
     RuntimeLibraryChecks.Run(temporary);

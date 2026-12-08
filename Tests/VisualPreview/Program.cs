@@ -33,6 +33,14 @@ internal static class Program
                 {
                     await TaskbarWindowChecks.Run(main, data, output); exit = 0; return;
                 }
+                if (args.Contains("--encounter-inspector-only"))
+                {
+                    await EncounterInspectorPreview.Run(main, output); exit = 0; return;
+                }
+                if (args.Contains("--lab-refresh-only"))
+                {
+                    await LiveRefreshChecks.Run(main, output); exit = 0; return;
+                }
                 if (args.Contains("--entity-layout-only"))
                 {
                     await EntityLayoutChecks.Run(main, output); exit = 0; return;
@@ -107,6 +115,8 @@ internal static class Program
                 await EntitySourceChecks.Run(main, output);
                 await EntityLayoutChecks.Run(main, output);
                 await EntityFileLayoutChecks.Run(main, output);
+                await EncounterInspectorPreview.Run(main, output);
+                await LiveRefreshChecks.Run(main, output);
                 await SourceSearchChecks.Run(main, output);
                 await SliderSettingsChecks.Run(main, data, milliseconds => settingsClock += milliseconds);
                 await Capture(main, output, "main-viewer");

@@ -15,6 +15,9 @@ public sealed class EntityTextDocument
     public int EntityCount => _entities.Values.Sum(spans => spans.Count);
     public string Text => _text;
 
+    internal IReadOnlyList<EntityTextSpan> FindDeclarations(string name) =>
+        _entities.TryGetValue(name, out var matches) ? matches.AsReadOnly() : Array.Empty<EntityTextSpan>();
+
     public int LineAtOffset(int offset)
     {
         int index = Array.BinarySearch(_lines, Math.Clamp(offset, 0, _text.Length));
@@ -51,7 +54,12 @@ public sealed class EntityTextDocument
         return result;
     }
 
-    public static EntityTextDocument Parse(string text)
+    // Raw subsections (for example one eventCall item) have no entityDef of
+    // their own. Keep the same text/window bounds without inventing a wrapper.
+    public static EntityTextDocument PlainText(string text) =>
+        new(text, IndexLines(text).ToArray(), new(StringComparer.Ordinal));
+
+    private static List<int> IndexLines(string text)
     {
         if (text.Length > LevelEntitySourceReader.MaximumBytes || text.IndexOf('\0') >= 0)
             throw new InvalidDataException("Invalid entity source size or embedded NUL.");
@@ -63,6 +71,12 @@ public sealed class EntityTextDocument
             lines.Add(i + 1); start = i + 1;
         }
         if (lines.Count > 1000000) throw new InvalidDataException("Entity source line limit exceeded.");
+        return lines;
+    }
+
+    public static EntityTextDocument Parse(string text)
+    {
+        var lines = IndexLines(text);
         var entities = new Dictionary<string, List<EntityTextSpan>>(StringComparer.Ordinal);
         using var tokens = Tokens(text).GetEnumerator();
         bool Next(out Token token)

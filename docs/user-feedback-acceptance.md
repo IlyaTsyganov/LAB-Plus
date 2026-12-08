@@ -352,3 +352,77 @@ physical test window; replacing it with a short document recovered without a
 blank top. This is browser-layout emulation, not an actual 5,400-pixel monitor.
 The draft PR and package manifest record the final full verification and commit.
 Real Windows 11 Alt-Tab acceptance remains outstanding.
+
+## v7: separate Encounter Inspector and faster LAB observations
+
+**Active encounters → Encounter Inspector** opens a separate reusable taskbar
+window for the selected manager. Its tabs distinguish copied runtime commands
+and blocking waits, authored scripts/events with exact original source, and
+actors observed since connection. Unknown events and extra arguments stay
+readable. Full-manager source also retains exit-trigger and unfamiliar fields.
+Static source can remain available when live command inspection is unsupported.
+
+The initial runtime reader supports the audited retail 1.1 executable. Maintain
+target, cumulative spawn counter, total budget, tracked references and confirmed
+observed living actors are separate values; unavailable/partial reads do not
+become zero. Waits are highlighted, including AND/OR child relationships, but no
+unverified universal end-condition/completion flag is invented. Source events are
+not coloured as executed merely because they precede another event. Runtime
+labels do not establish an exact authored event match.
+
+Actors use validated current-map identities and explicit death flags. Zero
+component HP alone does not declare a living boss phase dead. Missing actors are
+unobserved, not automatically killed. Confirmed deaths and selection survive
+transient read failures. Known process/world/manager changes require explicit
+reselection; stale or out-of-order results cannot rebind the screen. History is
+bounded to 2,048 identities and does not reconstruct events before connection.
+The [inspector contract](encounter-inspector.md) records the protocol, bounds,
+semantics, compatibility and source references.
+
+Read-only executable inspection confirmed 34 fields, five RTTI identities and
+eight guarded code regions, including independent current-map token/pointer
+lookup. The reproducible audit rejects private changed consumers and checks ASLR
+relocations. A read-only live-map probe confirmed lookup relationships and
+loaded-image fingerprints; it observed no nonnull encounter actor links and is
+not a combat test. No native predicate, console command, input or game-memory
+write was issued for this investigation.
+
+At the user's clarified boundary, only LAB/Debug HUD observation latency was
+changed: live LAB windows poll at 100 ms and publish completed results directly;
+native manager capture/HUD formatting and new inspector capture use 100 ms.
+Protected-cvar current values move from 500 to 100 ms with sequential reads,
+unchanged-page coalescing, cached registry discovery and failure backoff.
+Separate LAB lighting control changes from 200 to 100 ms. Existing faster native
+number, pose, sync and movement paths are preserved. Collision Viewer geometry,
+volume inspector, Entity Links, catalogue discovery, the shared Viewer settings
+poll and safety/game-clock/save/Steam timing keep their previous schedules.
+
+An isolated real WebView measurement with the generic presenter timer stopped
+observed 12 TSV-to-visible-DOM updates averaging 109.6 ms, maximum 122.6 ms.
+Those measurements include probe overhead and do not establish game latency or
+FPS. Polling still cannot guarantee observing every short-lived actor or death.
+
+The full UI run found an existing source-window race: a preloaded declaration's
+scroll was consumed while its viewport was detached. A deterministic
+load-before-Show case reproduced it. Pending scroll now waits for an attached,
+visible viewport, preserving the original reopen/highlight assertions. The
+existing four-argument Active Encounters constructor is retained, including the
+reflection-based overview fixture.
+
+Final local verification passed: Release build without warnings/errors,
+Launcher, architecture (710 types), 44/44 ScreenState, 421 HUD and 33 update
+checks; both MSVC libraries and all 39 native suites. After the last reference/I/O
+guard changes, the production DLL and both affected encounter suites were
+freshly rebuilt and the 39-suite runner passed again. Existing unrelated native
+compiler warnings remain. The full real WebView workflow, InspectorPreview,
+focused source/search/layout checks and separate inspector at 100%/125%/150%
+passed; screenshots were inspected. Independent managed/native reviews closed
+the identified ownership, identity, stale-data and selection issues.
+
+The draft PR and package manifest record the exact commit, remote CI result and
+runtime hashes. Real retail 1.1 encounter combat and performance verification
+remain required; this build is a candidate for that check. The earlier confirmed
+AI freeze cycle is unchanged, and real Windows 11 dossier acceptance remains
+outstanding. The Wiki patch still awaits approval and was not published. No
+experimental-base merge, release or source-branch push is authorized by these
+checks.

@@ -10,6 +10,9 @@ internal sealed class ActiveEncountersForm : LabPlusForm
 
     private readonly string _directory;
     private readonly Func<int> _gameProcess;
+    private readonly Func<string>? _gameExecutable;
+    private EncounterInspectorForm? _inspector;
+    private readonly UiAction _inspect = new() { Text = "Encounter Inspector", Enabled = false };
     private readonly LabPlusSettings _settings;
     private readonly Action _save;
     private readonly UiToggle _hud = new() { Text = "Show in-game HUD", AutoSize = true, Margin = new Padding(10, 4, 0, 0) };
@@ -17,16 +20,20 @@ internal sealed class ActiveEncountersForm : LabPlusForm
     private readonly UiToggle _inactive = new() { Text = "Show inactive managers", AutoSize = true, Margin = new Padding(10, 4, 0, 0) };
     private readonly UiText _status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
     private readonly UiTable _grid = new();
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 250 };
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = UiRefreshCadence.LiveMilliseconds };
     private ActiveEncounterSnapshot? _snapshot;
     private List<ActiveEncounter> _visible = [];
     private bool _busy;
     private bool _syncingHud;
 
     public ActiveEncountersForm(LabPlusSettings settings, string directory, Action save, Func<int> gameProcess)
+        : this(settings, directory, save, gameProcess, null) { }
+
+    public ActiveEncountersForm(LabPlusSettings settings, string directory, Action save, Func<int> gameProcess, Func<string>? executable)
     {
         _settings = settings; _save = save;
         _directory = directory; _gameProcess = gameProcess;
+        _gameExecutable = executable;
         Text = "LAB Plus — Active encounters";
         ClientSize = new Size(1190, 570); MinimumSize = new Size(900, 420);
         StartPosition = FormStartPosition.CenterParent;
@@ -44,6 +51,8 @@ internal sealed class ActiveEncountersForm : LabPlusForm
         _hud.Checked = settings.ShowActiveEncountersHud;
         _hud.CheckedChanged += (_, _) => { if (!_syncingHud) { _settings.ShowActiveEncountersHud = _hud.Checked; _save(); } };
         filters.Controls.Add(_hud);
+        _inspect.Click += (_, _) => OpenInspector();
+        filters.Controls.Add(_inspect);
         filters.Controls.Add(new UiText { Text = "Updates automatically", AutoSize = true, Margin = new Padding(16, 5, 0, 0), ForeColor = Color.Silver });
         layout.Controls.Add(filters, 0, 0); layout.Controls.Add(_status, 0, 1);
         _grid.Dock = DockStyle.Fill; _grid.ReadOnly = true; _grid.VirtualMode = true;
@@ -66,6 +75,8 @@ internal sealed class ActiveEncountersForm : LabPlusForm
         {
             if (e.RowIndex >= 0 && e.RowIndex < _visible.Count) e.ToolTipText = _visible[e.RowIndex].DisplayName + "\n" + _visible[e.RowIndex].Manager;
         };
+        _grid.SelectionChanged += (_, _) => UpdateInspectorAction();
+        _grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) OpenInspector(); };
         layout.Controls.Add(_grid, 0, 2);
         layout.Controls.Add(new UiText { Text = "Active follows meathook's manager-update criterion. It does not by itself prove a combat encounter is in progress.\nConsole: labplus_encounters_list · HUD cvar: labplus_encounters_show 0/1. Unknown reference names remain technical.",
             Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = new Font(Font.FontFamily, 9f) }, 0, 3);
@@ -104,15 +115,61 @@ internal sealed class ActiveEncountersForm : LabPlusForm
         {
             if (!IsDisposed) { _snapshot = null; Filter(); _status.Text = "Waiting for a readable encounter snapshot…"; }
         }
-        finally { _busy = false; }
+        finally
+        {
+            _busy = false;
+            if (!IsDisposed) Workspace?.Publish();
+        }
     }
 
     private void Filter()
     {
+        int selectedIndex = _grid.CurrentCell?.RowIndex ?? -1;
+        var selected = selectedIndex >= 0 && selectedIndex < _visible.Count ? _visible[selectedIndex] : null;
+        _grid.CurrentCell = null;
         _visible = _snapshot?.Select(_inactive.Checked, _search.Text).ToList() ?? [];
         int first = _grid.FirstDisplayedScrollingRowIndex;
         _grid.RowCount = _visible.Count; _grid.Invalidate();
         if (first >= 0 && first < _grid.RowCount) _grid.FirstDisplayedScrollingRowIndex = first;
+        if (selected is not null)
+        {
+            int current = _visible.FindIndex(row => row.Id == selected.Id && row.Generation == selected.Generation && row.Manager == selected.Manager);
+            if (current >= 0) _grid.CurrentCell = _grid.Rows[current].Cells[0];
+        }
+        UpdateInspectorAction();
     }
-    protected override void Dispose(bool disposing) { if (disposing) _timer.Dispose(); base.Dispose(disposing); }
+
+    private void UpdateInspectorAction()
+    {
+        int row = _grid.CurrentCell?.RowIndex ?? -1;
+        _inspect.Enabled = _snapshot is { Ready: true } snapshot && snapshot.IsFresh(DateTimeOffset.UtcNow)
+            && row >= 0 && row < _visible.Count;
+    }
+
+    private void OpenInspector()
+    {
+        UpdateInspectorAction();
+        if (!_inspect.Enabled || _grid.CurrentCell is not { } cell) return;
+        var selected = _visible[cell.RowIndex];
+        if (_inspector is not { IsDisposed: false })
+        {
+            var window = new EncounterInspectorForm(_directory, _gameProcess, _gameExecutable, selected, _snapshot!.Map);
+            _inspector = window;
+            window.FormClosed += (_, _) => { if (ReferenceEquals(_inspector, window)) _inspector = null; };
+        }
+        _inspector.BindManager(selected, _snapshot!.Map);
+        if (_inspector.Visible) _inspector.Activate();
+        else _inspector.Show(this);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _timer.Dispose();
+            _inspector?.Dispose();
+            _inspector = null;
+        }
+        base.Dispose(disposing);
+    }
 }

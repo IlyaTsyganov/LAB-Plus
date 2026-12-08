@@ -372,3 +372,9 @@ body{font-family:'LP UI';font-size:16px}
 #labplus-refined .lr-installation-controls .lr-path-field{flex:1;min-width:170px}
 #labplus-refined .lr-installation-controls .lr-btn{width:auto;min-width:max-content;flex:0 0 auto;white-space:nowrap}
 #labplus-refined #installation-path{overflow-wrap:anywhere;user-select:text}
+
+/* Optional prepared row semantics; ordinary tables retain their default tone. */
+#labplus-refined .control-grid-table tr.table-tone-positive td{color:#8ce5a0}
+#labplus-refined .control-grid-table tr.table-tone-negative td{color:#e49a9a}
+#labplus-refined .control-grid-table tr.table-tone-muted td{color:#9aa0a8}
+#labplus-refined .control-grid-table tr.table-tone-accent td{color:#f0cd82}

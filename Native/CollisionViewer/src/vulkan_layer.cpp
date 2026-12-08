@@ -563,6 +563,7 @@ static bool debugHudEngineVisible(const MeathookHudApi* api) {
 #include "sync_target_presentation.h"
 #include "invisible_numbers.h"
 #include "invisible_numbers_capture.h"
+#include "encounter_inspector.h"
 #include "enemy_health_bars.h"
 #include "debug_hud_render.h"
 static bool debugHudSmokeTest() { static const bool active=[] { wchar_t value[8]{}; return GetEnvironmentVariableW(L"LABPLUS_TEST_DEBUG_HUD",value,8)&&value[0]==L'1'; }(); return active; }
@@ -1144,6 +1145,7 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue,const VkPr
     if(testMode) updateViewerSettings();
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()) labConsole().connect();
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()) activeEncounters().connect();
+    if(!smokeTest()&&!sceneTest()&&!occlusionCase()) encounterInspector().connect();
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()) invisibleNumbers().connect();
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()&&showSupportHud.load()) supportPlaneHud().report();
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()) entityGraph().connect();

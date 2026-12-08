@@ -1,4 +1,4 @@
-#include "../src/level_identity.h"
+#include "../src/encounter_inspector_model.h"
 #include "../src/vulkan_layer.cpp"
 #include <cstdarg>
 static std::unordered_map<unsigned,std::string> hudRows;
@@ -10,7 +10,9 @@ static void hudAdd(unsigned,unsigned y,unsigned,float,const char* format,...) {
 static void hudRemove(unsigned,unsigned y) { hudRows.erase(y); }
 static void expect(bool condition,const char* message) { if(!condition) { fprintf(stderr,"FAIL: %s\n",message); exit(1); } }
 template<class T> static void put(void* memory,size_t offset,T value) { memcpy(static_cast<unsigned char*>(memory)+offset,&value,sizeof(value)); }
+#include "encounter_inspector_reader_checks.h"
 int main() {
+    checkEncounterInspectorReader();
     unsigned variant=0;
     for(const auto* selected:kGameProfiles) {
         const auto& profile=*selected;
@@ -86,6 +88,11 @@ int main() {
     snapshot.rows.push_back(row); hudRows[280]="Inspector text";
     hud.update(&snapshot,true,true,1000);
     expect(hudVisibilityRequests==1&&hudRows[40].find("Landing Pad 1")!=std::string::npos,"native HUD enables com_debugHUD and displays the human encounter name");
+    snapshot.rows[0].label="Changed at 10 Hz";
+    hud.update(&snapshot,true,true,1099);
+    expect(hudRows[40].find("Landing Pad 1")!=std::string::npos,"encounter text keeps its bounded formatting interval");
+    hud.update(&snapshot,true,true,1100);
+    expect(hudRows[40].find("Changed at 10 Hz")!=std::string::npos,"encounter HUD publishes changed data at the 100ms boundary");
     hud.update(&snapshot,true,true,1300); expect(hudVisibilityRequests==1,"HUD visibility cvar is requested once per visible interval");
     hud.update(&snapshot,true,true,4000); expect(hudRows.size()==1&&hudRows[280]=="Inspector text","stale encounter block consumes no stack rows");
     hud.update(&snapshot,false,true,4100); expect(hudRows.size()==1&&hudRows[280]=="Inspector text","hiding encounters removes only their own native HUD rows");

@@ -232,3 +232,13 @@ using the native `ai_enable` / `ai_enablePhysics` pair in v3. Windows 11 and the
 remaining per-map, initial-value and lifecycle scenarios still require their
 separate gameplay acceptance. Earlier freeze-action candidates are historical
 failures, not the current implementation.
+
+The v7 continuation on the same feedback branch adds a separate Encounter
+Inspector and faster LAB/Debug HUD observations, excluding Collision Viewer
+scheduling. It preserves source/runtime/history distinctions and supports the
+new guarded runtime command reader only on audited retail 1.1. The
+[inspector record](encounter-inspector.md) describes the evidence and limitations;
+the [feedback acceptance record](user-feedback-acceptance.md) records the final
+local checks and remaining combat/performance acceptance. The Wiki approval
+draft remains unpublished. The draft PR continues to target the unchanged
+experimental base; this continuation does not merge or publish a release.

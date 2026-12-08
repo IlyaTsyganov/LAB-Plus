@@ -111,11 +111,19 @@ The normal native build and fixture runner include these focused checks:
 | `ViewGeometryTests.exe` | Camera visibility, picking and candidate ordering |
 | `VolumeHistoryTests.exe` | Retained geometry generations and release |
 | `AiFreezeTests.exe` | Grouped AI cvar capture, owned/borrowed restoration, partial delivery, foreign binding/value changes and pause/loading lifecycle with synthetic callbacks |
+| `EncounterInspectorTests.exe` | Standalone copied request/snapshot model, token/PID/TTL, counter meanings, nullable values and output bounds |
 
 Each includes its production owner first. Value/computation fixtures compile
 without Windows or Vulkan; the reader fixture uses Win32 without the Vulkan
 translation unit. Existing integration fixtures and recorded goldens remain in
 the full runner. Rebuild before rerunning after source changes.
+
+`EncounterTests.exe` additionally exercises the production encounter-inspector
+memory reader against synthetic Win32 memory, including typed adopted actors,
+death flags versus component HP, stale managed tokens, RTTI, generation reuse,
+loading and a shared reference-visit bound. This reader remains an integration
+header tested with the existing Vulkan fixture; it is not claimed to be a
+standalone pure library.
 
 ## Check the actual interface
 
@@ -185,6 +193,25 @@ adjustments, snapshot retention and disposal in an isolated real WebView window.
 The [source adapter record](docs/entity-source.md) explains active archive
 selection; the [input and AI record](docs/user-feedback-input-ai.md) documents
 the experimental workaround, global command and offline image-audit command.
+
+Encounter Inspector adds Launcher checks for exact authored event extraction,
+nullable runtime counters, token/generation/world boundaries, request cleanup
+and bounded actor history. ScreenState checks cover manager selection and the
+separate window's context lifetime. Its native fixtures and executable-image
+audit are described in [the inspector contract](docs/encounter-inspector.md).
+The focused real WebView scenario uses isolated source/snapshots:
+
+```powershell
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-encounters --encounter-inspector-only
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-live-refresh --lab-refresh-only
+```
+
+It does not establish real combat behaviour or compatibility outside the audited
+retail 1.1 runtime reader. New source/event formats must remain visible as raw
+source or explicitly unavailable, rather than being silently reinterpreted.
+The live-refresh scenario stops the generic workspace polling timer and checks
+that a live LAB screen publishes completed observations itself. Its TSV-to-DOM
+timings include probe overhead and are not measurements of game latency or FPS.
 
 ## Full local build and output
 

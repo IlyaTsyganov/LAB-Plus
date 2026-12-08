@@ -34,6 +34,8 @@ internal sealed class UiTableCell(UiTable table,int row,int column)
     public string? ToolTipText { get; set; }
     public int RowIndex=>row; public int ColumnIndex=>column;
 }
+internal enum UiTableRowTone { Neutral, Positive, Negative, Muted, Accent }
+
 internal sealed class UiTableRow
 {
     private bool _selected;
@@ -47,6 +49,7 @@ internal sealed class UiTableRow
     public string Subtitle { get; set; } = "";
     public string Note { get; set; } = "";
     public bool Unavailable { get; set; }
+    public UiTableRowTone Tone { get; set; }
 }
 internal sealed class UiTableRows(UiTable table) : Collection<UiTableRow>
 {

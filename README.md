@@ -87,6 +87,9 @@ The [user feedback acceptance record](docs/user-feedback-acceptance.md) describe
 executable installation profiles, the optional Windows 11 dossier workaround,
 AI-freeze investigation and vector Entity Links with current-level source text.
 It distinguishes automated checks from subsequent gameplay acceptance.
+The separate [Encounter Inspector](docs/encounter-inspector.md) adds authored
+encounter scripts, guarded retail 1.1 command/actor observations and faster LAB
+and Debug HUD updates, with explicit partial-data and gameplay-test boundaries.
 
 Every pull request, including a draft or a PR into a refactoring branch, runs
 **Pull request checks / Windows build and fixtures**. It builds the native code,

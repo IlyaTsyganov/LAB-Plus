@@ -8,6 +8,8 @@ internal static class Program
     private static int Main()
     {
         (string Name, Action Run)[] tests = [
+            ("encounter inspector preserves typed row states and context lifetime", EncounterInspectorChecks.RowToneDefaultsAndContextLifetime),
+            ("encounter manager selection stays identified and reuses its separate window", EncounterInspectorChecks.ManagerSelectionDoesNotDriftAndChildIsReused),
             ("entity graph preserves full labels and fixed graph scale while resizing", EntityGraphFollowChecks.CompleteLabelsAndStableViewportGeometry),
             ("background graph retention distinguishes focus from real transitions", EntityGraphFollowChecks.BackgroundRetentionDistinguishesRealTransitions),
             ("source viewport rejects stale document and removed control input", SourceViewportChecks.DocumentIdentityGuardsReadOnlyScrolling),

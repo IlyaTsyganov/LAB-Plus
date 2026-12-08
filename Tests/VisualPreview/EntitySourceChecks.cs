@@ -23,6 +23,21 @@ internal static class EntitySourceChecks
         string original = SourcePath(installation, map);
         Directory.CreateDirectory(Path.GetDirectoryName(original)!);
         File.WriteAllText(original, source);
+        // EntityGraphForm binds before Show. A fast read can therefore finish
+        // before the source's first browser projection and DOM attachment.
+        using (var preloaded = new EntityFileForm())
+        {
+            preloaded.Bind(new(executable, 1234, map, identity,
+                new LabPlus.Game.EntityGraphNode("101:3", "later_entity", "idEncounterManager", "Encounter"), false, false));
+            var viewport = Descendants(preloaded).OfType<UiSourceText>().Single();
+            await Wait(() => viewport.TotalLines > 700 && viewport.ScrollLine > 700);
+            preloaded.Show(owner);
+            await Wait(() => preloaded.Workspace is not null);
+            await preloaded.Workspace!.Ready.WaitAsync(TimeSpan.FromSeconds(30));
+            await WaitBrowser(preloaded, "document.querySelector('.control-source').scrollTop>12000 && [...document.querySelectorAll('.source-selected')].some(line=>line.textContent.includes('entityDef later_entity'))",
+                Path.Combine(outputDirectory, "entity-source-preloaded-failure"));
+            preloaded.Close();
+        }
         int process = 1234;
         var focus = LabPlus.Game.GameWindowFocus.Foreground;
         string aimed = "100:3";
@@ -154,7 +169,8 @@ internal static class EntitySourceChecks
             file = CurrentFile(screen)!;
             await Wait(() => file.Workspace is not null);
             await file.Workspace!.Ready.WaitAsync(TimeSpan.FromSeconds(30));
-            await WaitBrowser(file, "document.querySelector('.control-source').scrollTop>12000 && [...document.querySelectorAll('.source-selected')].some(line=>line.textContent.includes('entityDef later_entity'))");
+            await WaitBrowser(file, "document.querySelector('.control-source').scrollTop>12000 && [...document.querySelectorAll('.source-selected')].some(line=>line.textContent.includes('entityDef later_entity'))",
+                Path.Combine(outputDirectory, "entity-source-reopen-failure"));
             if (ReferenceEquals(file, retiredFile) || await ReadString(file, "document.querySelector('.control-source').dataset.document") == retiredDocument)
                 throw new Exception("Reopening Entity file reused retired controls/document instead of rebinding the current graph selection.");
             await Script(file, "globalThis.sourceOld=document.querySelector('.control-source').dataset.document");
@@ -265,14 +281,22 @@ internal static class EntitySourceChecks
     private static async Task<string> ReadString(LabPlusForm screen, string expression) => JsonSerializer.Deserialize<string>(await Script(screen, expression))!;
     private static async Task Check(LabPlusForm screen, string expression, string message)
     { if (JsonSerializer.Deserialize<bool?>(await Script(screen, expression)) != true) throw new Exception(message); }
-    private static async Task WaitBrowser(LabPlusForm screen, string expression)
+    private static async Task WaitBrowser(LabPlusForm screen, string expression, string? failurePath = null)
     {
         for (int attempt = 0; attempt < 400; attempt++)
         {
             if (JsonSerializer.Deserialize<bool?>(await Script(screen, expression)) == true) return;
             await Task.Delay(50);
         }
-        throw new TimeoutException("Entity source browser state did not arrive: " + expression);
+        string diagnostic = await Script(screen, "JSON.stringify({source:(()=>{const e=document.querySelector('.control-source');return e?{top:e.scrollTop,height:e.clientHeight,total:e.scrollHeight,document:e.dataset.document,revision:e.dataset.scrollRevision,first:e.dataset.firstLine,last:e.dataset.lastLine,lines:e.dataset.totalLines,selected:[...e.querySelectorAll('.source-selected')].map(n=>n.textContent),codeTop:e.querySelector('.source-lines')?.style.top}:null})(),text:document.getElementById('control-root')?.textContent.slice(0,1200)})");
+        if (failurePath is not null)
+        {
+            var model = Descendants(screen).OfType<UiSourceText>().Select(source => new { source.DocumentId, source.FirstLine, source.TotalLines,
+                source.ScrollLine, source.ScrollRevision, source.HighlightFirst, source.HighlightLast });
+            File.WriteAllText(failurePath + ".json", JsonSerializer.Serialize(new { model, browser = diagnostic }));
+            await Capture(screen, failurePath + ".png");
+        }
+        throw new TimeoutException("Entity source browser state did not arrive: " + expression + "; " + diagnostic);
     }
     private static async Task Wait(Func<bool> ready)
     {

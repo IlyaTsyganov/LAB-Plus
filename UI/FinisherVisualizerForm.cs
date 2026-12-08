@@ -21,7 +21,7 @@ internal sealed class FinisherVisualizerForm : LabPlusForm
     private readonly UiText _status = new() { AutoSize = true };
     private readonly UiGroup _bodyLegend = new() { Text = "Glory Kill body colours", Presentation = "finisher-body" };
     private readonly UiText _chainsawNote = new() { Text = FinisherGuide.ChainsawNote, AutoSize = true };
-    private readonly System.Windows.Forms.Timer _refresh = new() { Interval = 250 };
+    private readonly System.Windows.Forms.Timer _refresh = new() { Interval = UiRefreshCadence.LiveMilliseconds };
     private bool _busy, _syncing;
     private SyncAnimationPreview? _lastSyncPreview, _shownSyncPreview;
     private string _syncCatalogMap = "";
@@ -134,7 +134,11 @@ internal sealed class FinisherVisualizerForm : LabPlusForm
             UpdateSyncCatalog(snapshot,fresh,process);
             _status.Text=process<=0?"Launch a supported DOOM Eternal patch through LAB Plus to preview finishers.":!fresh?"Waiting for game data. Aim at a living enemy.":"Aim at an enemy to track it. Looking away keeps a reference until you leave its action range.";
         }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){if(!IsDisposed){UpdateSyncCatalog(null,false,0);_status.Text="Waiting for game data.";}}
-        finally{_busy=false;}
+        finally
+        {
+            _busy = false;
+            if (!IsDisposed) Workspace?.Publish();
+        }
     }
     protected override void Dispose(bool disposing){if(disposing)_refresh.Dispose();base.Dispose(disposing);}
 }

@@ -376,6 +376,26 @@ graph. Other tables retain their manual height policy.
 See [the feedback acceptance record](docs/user-feedback-acceptance.md) for the
 change's evidence and outstanding gameplay checks.
 
+## Encounter Inspector
+
+`EncounterInspectorForm` is a separate tool opened from Active Encounters for
+one explicitly selected manager. Its screen owns request renewal, source work,
+search, selection and the bounded observation history. `EncounterScriptDocument`
+parses only the exact authored manager and preserves event/argument source spans;
+it does not simulate execution. `EncounterInspectorSnapshot` validates the
+separate token-scoped native protocol, while `EncounterObservationHistory` is
+pure computation over copied snapshots. No game pointer enters presentation.
+The retail 1.1 native reader validates reflected types and audited consumer code,
+copies command/actor observations on the game callback and publishes on a worker.
+It never calls condition evaluators, which can mutate engine state. Existing
+manager and Invisible Numbers protocols keep their meanings. See the
+[encounter inspector contract and evidence](docs/encounter-inspector.md).
+
+Tables may opt into prepared `UiTableRowTone` values for observed actor states
+and blocking waits. The adapter serializes that enum; the browser accepts only
+the corresponding fixed style names. Ordinary tables remain neutral. Tones do
+not change selection, sorting, column widths or height ownership.
+
 ## Acceptance evidence
 
 Architecture fixtures protect managed dependency direction; behavioral fixtures

@@ -60,6 +60,7 @@ internal sealed class SupportPlaneForm : LabPlusForm
         _status.Text = plane is null ? source + "\nNo support plane at this sample. A tangent angle is unavailable."
             : $"{source}\nNormal: ({plane.Normal.X:+0.000;-0.000;0.000}, {plane.Normal.Y:+0.000;-0.000;0.000}, {plane.Normal.Z:+0.000;-0.000;0.000}) · Surface slope against gravity: {Angle(plane.Slope)}\nContact: ({sample!.ContactPoint.X:0.000}, {sample.ContactPoint.Y:0.000}, {sample.ContactPoint.Z:0.000})";
         for (int i = 0; i < _views.Length; ++i) _views[i].SetCut(plane?.Cuts[i]);
+        Workspace?.Publish();
     }
 }
 internal sealed class PlaneProjection(string name) : UiPlot
