@@ -37,6 +37,10 @@ internal static class Program
                 {
                     await EntityLayoutChecks.Run(main, output); exit = 0; return;
                 }
+                if (args.Contains("--entity-file-layout-only"))
+                {
+                    await EntityFileLayoutChecks.Run(main, output); exit = 0; return;
+                }
                 if (args.Contains("--table-sizing-only"))
                 {
                     await TableSizingChecks.Run(main); exit = 0; return;
@@ -102,6 +106,7 @@ internal static class Program
                 await GameInstallationChecks.Run(main, data, output);
                 await EntitySourceChecks.Run(main, output);
                 await EntityLayoutChecks.Run(main, output);
+                await EntityFileLayoutChecks.Run(main, output);
                 await SourceSearchChecks.Run(main, output);
                 await SliderSettingsChecks.Run(main, data, milliseconds => settingsClock += milliseconds);
                 await Capture(main, output, "main-viewer");

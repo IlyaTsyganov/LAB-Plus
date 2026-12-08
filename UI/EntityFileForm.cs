@@ -12,10 +12,12 @@ internal sealed record EntityFileContext(string Executable, int Process, string 
 
 internal sealed class EntityFileForm : LabPlusForm
 {
+    private const string EntityWikiUrl = "https://wiki.eternalmods.com/";
+    private readonly Action<string> _openLink;
     internal override WorkspaceScreenDescription WorkspaceDescription =>
         new("ENTITY FILE", "Read the current level's entity source and selected declaration.");
 
-    private readonly UiSourceText _source = new() { Dock = DockStyle.Fill };
+    private readonly UiSourceText _source = new() { Dock = DockStyle.Fill, FillAvailableHeight = true };
     private readonly UiText _contextStatus = new() { Presentation = "entity-source-status" };
     private readonly UiText _sourceStatus = new() { Text = "Waiting for a fresh current-level snapshot.", Presentation = "entity-source-status" };
     private readonly UiText _sourceSelection = new() { Text = "Select an entity in Entity Links to locate its exact declaration.", Presentation = "entity-source-status" };
@@ -26,8 +28,12 @@ internal sealed class EntityFileForm : LabPlusForm
     private string _sourceContext = "", _sourceSelectionKey = "", _manualSourcePath = "";
     private CancellationTokenSource? _sourceCancellation;
 
-    internal EntityFileForm()
+    internal EntityFileForm() : this(url => System.Diagnostics.Process.Start(
+        new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true })) { }
+
+    internal EntityFileForm(Action<string> openLink)
     {
+        _openLink = openLink;
         Text = "LAB Plus — Entity file";
         ClientSize = new Size(1080, 780);
         MinimumSize = new Size(760, 540);
@@ -37,7 +43,7 @@ internal sealed class EntityFileForm : LabPlusForm
         Font = LabPlusTheme.Ui(10f);
         AutoScaleMode = AutoScaleMode.Font;
         _sourceSearch = new EntitySourceSearch(_source, ShowSourceWindow, () => Workspace?.Publish(true));
-        var layout = new UiStack { Dock = DockStyle.Fill, Padding = new Padding(12) };
+        var layout = new UiStack { Dock = DockStyle.Fill, Padding = new Padding(12), Presentation = "entity-file-layout" };
         var toolbar = new UiToolbar { WrapContents = true };
         var reload = new UiAction { Text = "Reload source", AutoSize = true };
         reload.Click += (_, _) => RefreshSource(force: true);
@@ -48,9 +54,29 @@ internal sealed class EntityFileForm : LabPlusForm
         var installationSource = new UiAction { Text = "Use installation source", AutoSize = true };
         installationSource.Click += (_, _) => { _manualSourcePath = ""; RefreshSource(force: true); };
         toolbar.Controls.AddRange([reload, openSource, selectedSource, installationSource]);
-        layout.Controls.AddRange([toolbar, _contextStatus, _sourceStatus, _sourceSelection, _source]);
+        var help = new UiToolbar { WrapContents = true, Presentation = "entity-file-help" };
+        var wiki = new UiAction { Text = "DOOM Eternal Modding Wiki", Presentation = "entity-file-wiki-link", ToolTipText = EntityWikiUrl };
+        wiki.Click += (_, _) => OpenEntityWiki();
+        help.Controls.AddRange([
+            new UiText { Text = "To learn more about entity parameters, visit the " },
+            wiki,
+            new UiText { Text = " and search for the entity’s class name." }
+        ]);
+        layout.Controls.AddRange([toolbar, help, _contextStatus, _sourceStatus, _sourceSelection, _source]);
         Controls.Add(layout);
         _source.ViewportChanged += ShowSourceWindow;
+    }
+
+    private void OpenEntityWiki()
+    {
+        try
+        {
+            _openLink(EntityWikiUrl);
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            WorkspaceDialog.Show(this, error.Message, "Unable to open link", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     internal void Bind(EntityFileContext? context)
@@ -158,7 +184,7 @@ internal sealed class EntityFileForm : LabPlusForm
     {
         if (_sourceDocument is null) return;
         _source.FirstLine = Math.Clamp(line, 0, Math.Max(0, _sourceDocument.LineCount - 1));
-        _source.Lines = _sourceDocument.Window(_source.FirstLine);
+        _source.Lines = _sourceDocument.Window(_source.FirstLine, _source.WindowLines);
         _sourceSearch.RefreshHighlights();
     }
 

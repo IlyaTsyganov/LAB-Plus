@@ -7,6 +7,7 @@ public sealed record EntityTextSelection(EntityTextSpan? Span, string Status);
 // eligible for highlighting; comments, strings and references are not declarations.
 public sealed class EntityTextDocument
 {
+    public const int MaximumWindowLines = 1024;
     private readonly string _text;
     private readonly int[] _lines;
     private readonly Dictionary<string, List<EntityTextSpan>> _entities;
@@ -39,7 +40,7 @@ public sealed class EntityTextDocument
     public string[] Window(int first, int count = 220)
     {
         first = Math.Clamp(first, 0, Math.Max(0, LineCount - 1));
-        int length = Math.Min(Math.Clamp(count, 1, 400), LineCount - first);
+        int length = Math.Min(Math.Clamp(count, 1, MaximumWindowLines), LineCount - first);
         var result = new string[length];
         for (int i = 0; i < length; i++)
         {

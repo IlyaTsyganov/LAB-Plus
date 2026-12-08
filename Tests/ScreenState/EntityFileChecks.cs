@@ -11,6 +11,29 @@ internal static class EntityFileChecks
     private static IEnumerable<UiNode> Descendants(UiNode node) => node.Controls.SelectMany(child => new[] { child }.Concat(Descendants(child)));
     private static void Require(bool value, string message) { if (!value) throw new Exception(message); }
 
+    internal static void WikiNoticeOpensOnlyItsFixedDestination()
+    {
+        var opened = new List<string>();
+        using var form = new EntityFileForm(opened.Add);
+        var help = Descendants(form).Single(node => node.Presentation == "entity-file-help");
+        Require(string.Concat(help.Controls.Select(node => node.Text)) ==
+            "To learn more about entity parameters, visit the DOOM Eternal Modding Wiki and search for the entity’s class name.",
+            "Entity file did not display the approved class-documentation notice.");
+        var link = help.Controls.OfType<UiAction>().Single();
+        using var projection = new ScreenStateAdapter(form);
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(projection.Snapshot(help.Controls));
+        string id = snapshot[1].GetProperty("id").GetString()!;
+        var request = System.Text.Json.JsonSerializer.SerializeToElement(new
+            { id, action = "click", url = "https://example.invalid/ignored" });
+        projection.Dispatch(request);
+        Require(opened.SequenceEqual(new[] { "https://wiki.eternalmods.com/" }),
+            "The documentation action accepted a browser-supplied destination or did not open the fixed wiki.");
+        help.Controls.Remove(link);
+        projection.Dispatch(request);
+        Require(opened.Count == 1, "A retired documentation link accepted queued input.");
+        link.Dispose();
+    }
+
     // Keep asynchronous presentation continuations on this fixture's explicit
     // UI queue without starting a browser/native host or depending on sleeps.
     private sealed class UiQueue : SynchronizationContext

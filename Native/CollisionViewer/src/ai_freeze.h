@@ -230,6 +230,9 @@ public:
         }
     }
 };
-static AiFreezeBridge& aiFreezeBridge() { static auto* bridge = new AiFreezeBridge; return *bridge; }
+static AiFreezeBridge& aiFreezeBridge() {
+    static auto* bridge = new AiFreezeBridge;
+    return *bridge;
+}
 static void runAiFreezeCommand(const MeathookHudApi& api, const std::vector<std::string>& args) { aiFreezeBridge().command(api, args); }
 static void pollAiFreeze(const MeathookHudApi& api, const GameProfile& profile, bool available) { aiFreezeBridge().frame(api, profile, available); }

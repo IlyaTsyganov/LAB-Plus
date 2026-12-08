@@ -120,6 +120,8 @@ internal sealed class ScreenStateAdapter : IDisposable
                 node["findBusy"] = source.FindBusy;
                 node["matches"] = source.Matches.Select(match => new { line = match.Line, start = match.Start, length = match.Length, current = match.Current }).ToArray();
                 node["viewportHeight"] = source.ViewportHeight;
+                node["fillAvailableHeight"] = source.FillAvailableHeight;
+                node["maximumWindowLines"] = UiSourceText.MaximumWindowLines;
                 node["minimumHeight"] = UiSourceText.MinimumHeight;
                 node["maximumHeight"] = UiSourceText.MaximumHeight;
                 break;
@@ -329,7 +331,11 @@ internal sealed class ScreenStateAdapter : IDisposable
             case "source-scroll" when control is UiSourceText source:
                 if (message.TryGetProperty("document", out var document) && document.GetString() == source.DocumentId
                     && message.TryGetProperty("line", out var line) && line.TryGetInt32(out int firstLine))
-                    source.RequestViewport(firstLine);
+                {
+                    int sourceWindowLines = 220;
+                    if (message.TryGetProperty("lines", out var requestedLines) && !requestedLines.TryGetInt32(out sourceWindowLines)) break;
+                    source.RequestViewport(firstLine, sourceWindowLines);
+                }
                 break;
             case "source-find" when control is UiSourceText findSource:
                 if (message.TryGetProperty("document", out var searchDocument) && searchDocument.GetString() == findSource.DocumentId

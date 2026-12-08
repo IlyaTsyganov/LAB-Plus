@@ -54,10 +54,16 @@ The **Entity file** toolbar button opens or activates one separate Entity File
 window for the current Entity Links window. Source controls are created and owned
 by that window; they are not moved between screens. It reads
 `maps/<current map>.entities` from the selected game installation and displays
-the original text through bounded 220-line windows,
-with line numbers and full-file scrolling. The document stays in the Game-owned
+the original text through bounded virtual windows (normally 220 lines, up to
+1,024 lines for a tall viewport), with line numbers and full-file scrolling.
+The document stays in the Game-owned
 source adapter/model; browser code renders literal text and requests viewports.
 It does not read files, write settings or interpret entity text as HTML.
+
+The documentation notice links to the [DOOM Eternal Modding Wiki](https://wiki.eternalmods.com/)
+and tells the user to search for the entity's class name to learn about its
+parameters. The action uses the fixed wiki homepage in the system browser and
+reports an opening failure through the existing dialog pattern.
 
 Graph/inspector selection changes update that open file window through an
 immutable process/installation/map/world/entity context. The exact declaration
@@ -80,12 +86,16 @@ Replacing the document or closing the screen cancels old work, and messages from
 retired document/control identities cannot update the new source. There are no
 search keyboard shortcuts or hidden search panels.
 
-A separate source-height grip resizes the viewport between 160 and 900 CSS pixels.
-Pointer dragging and focused-grip Up/Down/Home/End work independently of window,
-graph and table sizing. Manual source choice, search and height stay with the
-open file window across same-context reloads; they are not persisted across its
-close/reopen or saved to game/application settings. Retiring the control
-cancels its debounce timers and drag listeners.
+The source viewport fills the remaining width and height of Entity File. It has
+no independent height grip. Resizing the window or changing display scale
+changes the visible area without changing the document, search or exact entity
+highlight. A 160-pixel minimum keeps the source readable; very short windows
+scroll the surrounding controls. A resize observer requests only missing visible
+lines, with bounded buffers, and never writes a competing viewport-height model.
+Manual source choice and search stay with the open file window across
+same-context reloads; they are not persisted across close/reopen or saved to
+game/application settings. Retiring the control cancels its debounce timers and
+disconnects its viewport observer.
 
 With Follow crosshair enabled, the volume inspector's exact graph key selects
 the corresponding entity. A highlight requires one unique `entityDef` name and

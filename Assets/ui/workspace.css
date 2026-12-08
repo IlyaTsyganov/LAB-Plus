@@ -98,7 +98,19 @@ body{font-family:'LP UI';font-size:16px}
 #labplus-refined .source-height-grip::after{content:'';display:block;width:48px;height:3px;margin:4px auto;background:var(--lr-muted)}
 #labplus-refined .source-height-grip:focus-visible{outline:2px solid var(--lr-gold);outline-offset:-2px}
 #labplus-refined .control-node[data-kind="source"][aria-disabled="true"] .source-height-grip{pointer-events:auto}
+#labplus-refined .research-window[data-tool="EntityFileForm"] .research-content{display:flex;flex-direction:column}
+#labplus-refined .research-window[data-tool="EntityFileForm"] .lr-heading-row{flex:none}
+#labplus-refined .research-window[data-tool="EntityFileForm"] #control-root{flex:1;min-height:0}
+#labplus-refined [data-presentation="entity-file-layout"]{flex:1;min-height:min-content}
+#labplus-refined .source-fill-height{display:flex;flex-direction:column;flex:1;min-height:min-content}
+#labplus-refined .source-fill-height .source-search{flex:none}
+#labplus-refined .source-fill-height .control-source{flex:1;height:0;min-height:160px;contain:size}
+#labplus-refined .source-fill-height>.source-height-grip{display:none}
 #labplus-refined [data-presentation="entity-source-status"]{overflow-wrap:anywhere}
+#labplus-refined [data-presentation="entity-file-help"]{display:block;font-size:12px;line-height:1.5;color:var(--lr-muted)}
+#labplus-refined [data-presentation="entity-file-help"]>.control-node{display:inline;font:inherit;white-space:normal}
+#labplus-refined [data-presentation="entity-file-help"]>[data-presentation="entity-file-wiki-link"]{min-height:0;padding:0;border:0;background:transparent;color:var(--lr-action);text-decoration:underline;cursor:pointer}
+#labplus-refined [data-presentation="entity-file-wiki-link"]:focus-visible{outline:2px solid var(--lr-gold);outline-offset:2px}
 #labplus-refined [data-presentation="entity-graph-workspace"]{align-items:stretch}
 #labplus-refined [data-presentation="entity-graph-list-column"]{position:relative;align-self:stretch;min-height:0}
 #labplus-refined .control-list[data-presentation="entity-graph-entities"]{position:absolute;inset:0;min-height:0;max-height:none;box-sizing:border-box;overflow:auto}

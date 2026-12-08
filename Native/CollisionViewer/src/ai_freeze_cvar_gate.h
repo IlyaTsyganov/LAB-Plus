@@ -128,7 +128,9 @@ public:
             desired = effective = false;
             detail = records.empty() ? "AI movement gate OFF." : "Restoring owned process-global AI cvars.";
         } else if (!desired && records.empty()) {
-            desired = true; effective = false; conflict = false;
+            desired = true;
+            effective = false;
+            conflict = false;
             detail = "Waiting to acquire AI movement gate during gameplay.";
         }
     }

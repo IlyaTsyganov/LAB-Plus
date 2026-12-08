@@ -351,6 +351,14 @@ bounded visible highlights cross `UiSourceText`; document identities reject late
 worker results and retired browser input. Search and source-height controls have
 no global keyboard shortcut.
 
+`EntityFileForm` opts its `UiSourceText` into `FillAvailableHeight`: its viewport
+uses the parent window's remaining area and exposes no independent height grip.
+Browser resize observations request bounded line windows (normally 220, at most
+1,024 lines) without writing a second viewport-height model or settings. Manual
+height remains available to other source controls that do not opt into this mode.
+The file window owns its fixed documentation-link action; the browser supplies
+no destination URL for that action.
+
 The inspector keeps a separate copied last-hit observation for graph consumers;
 its ordinary HUD selection remains fresh. Graph publication revalidates the
 retained address, id, generation, class and map/world against the current graph.

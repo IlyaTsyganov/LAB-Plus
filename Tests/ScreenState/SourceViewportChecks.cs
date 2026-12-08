@@ -29,4 +29,36 @@ internal static class SourceViewportChecks
         Scroll("replacement-document", 500);
         if (requested.Count != 2) throw new Exception("Removed source accepted queued scrolling.");
     }
+
+    internal static void FillHeightIsExplicitAndViewportCapacityIsBounded()
+    {
+        using var form = new LabPlusForm();
+        var fill = new UiSourceText { DocumentId = "current", FillAvailableHeight = true, TotalLines = 10000 };
+        var manual = new UiSourceText { DocumentId = "manual" };
+        form.Controls.AddRange([fill, manual]);
+        using var projection = new ScreenStateAdapter(form);
+        var state = JsonSerializer.SerializeToElement(projection.Snapshot(projection.Roots));
+        string id = state[0].GetProperty("id").GetString()!;
+        string manualId = state[1].GetProperty("id").GetString()!;
+        if (!state[0].GetProperty("fillAvailableHeight").GetBoolean() || state[1].GetProperty("fillAvailableHeight").GetBoolean())
+            throw new Exception("Responsive source height was not an explicit opt-in contract.");
+        projection.Dispatch(JsonSerializer.SerializeToElement(new { id, action = "source-height", height = 700 }));
+        projection.Dispatch(JsonSerializer.SerializeToElement(new { id = manualId, action = "source-height", height = 700 }));
+        if (fill.ViewportHeight != 320 || manual.ViewportHeight != 700)
+            throw new Exception("Fill-height source accepted an independent height, or legacy manual sizing stopped working.");
+        int requests = 0;
+        fill.ViewportChanged += _ => requests++;
+        projection.Dispatch(JsonSerializer.SerializeToElement(new { id, action = "source-scroll", document = "retired", line = 100, lines = 900 }));
+        if (requests != 0 || fill.WindowLines != 220) throw new Exception("A retired document changed responsive window capacity.");
+        projection.Dispatch(JsonSerializer.SerializeToElement(new { id, action = "source-scroll", document = "current", line = 100, lines = 500 }));
+        if (requests != 1 || fill.WindowLines != 500) throw new Exception("A tall viewport did not request the complete visible window.");
+        projection.Dispatch(JsonSerializer.SerializeToElement(new { id, action = "source-scroll", document = "current", line = 100, lines = int.MaxValue }));
+        if (fill.WindowLines != UiSourceText.MaximumWindowLines) throw new Exception("A browser request exceeded the bounded source window capacity.");
+        var document = LabPlus.Game.EntityTextDocument.Parse("entity { entityDef test { class = \"idTrigger\"; } }\n"
+            + string.Concat(Enumerable.Repeat("// source line\n", 1100)));
+        if (document.Window(0, fill.WindowLines).Length != UiSourceText.MaximumWindowLines)
+            throw new Exception("The document truncated the bounded tall-viewport request before rendering its visible lines.");
+        projection.Dispatch(JsonSerializer.SerializeToElement(new { id, action = "source-scroll", document = "current", line = 100, lines = -1 }));
+        if (fill.WindowLines != 220) throw new Exception("A browser request removed the source viewport buffer.");
+    }
 }

@@ -319,3 +319,36 @@ final draft PR and package manifest record the complete focused/full regression
 results and exact commit. No native C++ or AI behavior changed in this step; the
 v4 full native build and its 38 suites remain applicable to the unchanged sources.
 No additional gameplay acceptance is inferred from this UI work.
+
+## v6: parent-sized source and class-documentation notice
+
+Entity File now fills the parent window's remaining area instead of keeping an
+independent source-height grip. This supersedes the v4/v5 manual source-height
+description above. Other source controls keep their explicit manual mode. Resize
+observations request bounded visible windows (220–1,024 lines) without writing a
+second height model. A short parent scrolls at the 160-pixel source minimum.
+Search and exact graph/inspector declaration selection remain independent.
+
+The approved notice reads: "To learn more about entity parameters, visit the
+DOOM Eternal Modding Wiki and search for the entity’s class name." Its wiki
+action opens only `https://wiki.eternalmods.com/` through the usual external
+browser path. Fixtures inject the opener, so checking the action does not launch
+a system browser or accept a browser-supplied destination.
+
+All 30 repository Markdown files were reviewed for applicable instructions,
+architecture, compatibility and evidence. No nested AGENTS.md or SKILL.md exists
+in this branch. Outdated freeze-action/package descriptions were corrected. Two
+native AI multi-step lines were expanded without changing C++ tokens; the native
+logic and packaged DLL remain the v4 implementation. The affected native fixtures
+were rebuilt separately. Earlier process/log inspection was read-only, with a
+separate unsuccessful grave/Shift+grave attempt to open the console; agents did
+not execute game console commands, native engine calls or game-memory writes.
+
+Focused local checks passed 42/42 ScreenState and the real Entity File WebView
+workflow: parent width/height changes, 100%/125%/150%, the approved notice/action,
+search, exact selection, missing data and request stability. Very tall source
+capacity was checked with a 5,400-pixel CDP viewport because Windows capped the
+physical test window; replacing it with a short document recovered without a
+blank top. This is browser-layout emulation, not an actual 5,400-pixel monitor.
+The draft PR and package manifest record the final full verification and commit.
+Real Windows 11 Alt-Tab acceptance remains outstanding.

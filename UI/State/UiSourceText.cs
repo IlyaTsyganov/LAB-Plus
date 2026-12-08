@@ -20,16 +20,26 @@ internal sealed class UiSourceText : UiNode
     internal string FindStatus { get; set; } = "Find literal text in the whole file.";
     internal bool FindBusy { get; set; }
     internal Match[] Matches { get; set; } = [];
+    internal bool FillAvailableHeight { get; init; }
+    internal int WindowLines { get; private set; } = 220;
+    internal const int MaximumWindowLines = Game.EntityTextDocument.MaximumWindowLines;
     internal int ViewportHeight { get; private set; } = 320;
     internal const int MinimumHeight = 160, MaximumHeight = 900;
     internal event Action<int>? ViewportChanged;
     internal event Action<FindRequest>? FindRequested;
-    internal void RequestViewport(int line) => ViewportChanged?.Invoke(Math.Clamp(line, 0, Math.Max(0, TotalLines - 1)));
+    internal void RequestViewport(int line, int lines = 220)
+    {
+        WindowLines = Math.Clamp(lines, 220, MaximumWindowLines);
+        ViewportChanged?.Invoke(Math.Clamp(line, 0, Math.Max(0, TotalLines - 1)));
+    }
     internal void RequestFind(string operation, string query, bool caseSensitive)
     {
         if (operation is not ("query" or "next" or "previous")
             || query.Length > Game.EntityTextSearch.MaximumQueryLength) return;
         FindRequested?.Invoke(new(operation, query, caseSensitive));
     }
-    internal void ResizeViewport(int height) => ViewportHeight = Math.Clamp(height, MinimumHeight, MaximumHeight);
+    internal void ResizeViewport(int height)
+    {
+        if (!FillAvailableHeight) ViewportHeight = Math.Clamp(height, MinimumHeight, MaximumHeight);
+    }
 }

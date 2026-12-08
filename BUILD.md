@@ -166,6 +166,7 @@ dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Re
 dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-search --source-search-only
 dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-layout --entity-layout-only
 dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-taskbar --taskbar-only
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-file-layout --entity-file-layout-only
 ```
 
 Read-only production probes can inspect an explicitly supplied local executable

@@ -325,6 +325,7 @@
     grip.title='Drag to resize the source viewport; use Up/Down, Home or End when focused.';
     outer.append(toolbar,viewport,grip);
     let pendingScroll,pendingQuery,requestedQuery=null,drag=null,minimum=160,maximum=900,currentHeight=320,savedHeight=320,retired=false;
+    let fillHeight = false, maximumLines = 1024;
     function find(operation, request = {document:viewport.dataset.document,query:input.value,caseSensitive:matchCase.checked}) {
       clearTimeout(pendingQuery);
       pendingQuery=null;
@@ -338,14 +339,24 @@
       pendingQuery=setTimeout(()=>find('query',request),70);
     });
     matchCase.addEventListener('change',()=>find('query'));
-    viewport.addEventListener('scroll',()=>{
+    function queueViewport() {
       clearTimeout(pendingScroll);
-      pendingScroll=setTimeout(()=>{
-        const line=Math.max(0,Math.floor(viewport.scrollTop/20)-30);
-        if(line<Number(viewport.dataset.firstLine)||line+60>=Number(viewport.dataset.lastLine))
-          control(id,'source-scroll',{document:viewport.dataset.document,line});
-      },50);
-    });
+      pendingScroll = setTimeout(() => {
+        if (retired || !viewport.isConnected) return;
+        const total = Number(viewport.dataset.totalLines);
+        if (!total) return;
+        const visible = Math.ceil(viewport.clientHeight / 20);
+        const line = Math.max(0, Math.floor(viewport.scrollTop / 20) - 30);
+        const end = Math.min(total, Math.floor(viewport.scrollTop / 20) + visible + 30);
+        if (line < Number(viewport.dataset.firstLine) || end > Number(viewport.dataset.lastLine)) {
+          const lines = Math.min(maximumLines, Math.max(220, visible + 60));
+          control(id, 'source-scroll', { document: viewport.dataset.document, line, lines });
+        }
+      }, 50);
+    }
+    viewport.addEventListener('scroll', queueViewport);
+    const viewportObserver = new ResizeObserver(queueViewport);
+    viewportObserver.observe(viewport);
     function resize(height) {
       currentHeight=Math.min(maximum,Math.max(minimum,Math.round(height)));
       viewport.style.height=currentHeight+'px';grip.setAttribute('aria-valuenow',String(currentHeight));
@@ -355,7 +366,7 @@
       savedHeight=currentHeight;control(id,'source-height',{height:currentHeight});
     }
     grip.addEventListener('pointerdown',event=>{
-      if(event.button!==0||drag)return;
+      if(event.button!==0||drag||fillHeight)return;
       event.preventDefault();grip.focus({preventScroll:true});
       const pointer=event.pointerId,y=event.clientY,height=currentHeight;
       drag=new AbortController();const options={capture:true,signal:drag.signal};
@@ -372,7 +383,7 @@
       try{grip.setPointerCapture(pointer);}catch(error){if(error.name!=='NotFoundError')throw error;}
     });
     grip.addEventListener('keydown',event=>{
-      if(!['ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
+      if(fillHeight||!['ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
       event.preventDefault();
       resize(event.key==='Home'?minimum:event.key==='End'?maximum:currentHeight+(event.key==='ArrowDown'?24:-24));
       rememberHeight();
@@ -407,8 +418,14 @@
         input.disabled=matchCase.disabled=!n.enabled;
         previous.disabled=next.disabled=!n.enabled||n.findBusy||!n.findQuery||!n.totalLines;
         minimum=n.minimumHeight;maximum=n.maximumHeight;
+        maximumLines=n.maximumWindowLines;
+        fillHeight=!!n.fillAvailableHeight;
+        outer.classList.toggle('source-fill-height',fillHeight);
+        grip.hidden=fillHeight;
         grip.setAttribute('aria-valuemin',String(minimum));grip.setAttribute('aria-valuemax',String(maximum));
-        if(!drag){resize(n.viewportHeight);savedHeight=currentHeight;}
+        if(fillHeight)viewport.style.removeProperty('height');
+        else if(!drag){resize(n.viewportHeight);savedHeight=currentHeight;}
+        viewport.dataset.totalLines=n.totalLines;
         spacer.style.height=Math.max(1,n.totalLines)*20+'px';
         const signature=JSON.stringify([n.document,n.firstLine,n.lines,n.highlightFirst,n.highlightLast,n.matches]);
         if(code.dataset.signature!==signature) {
@@ -421,16 +438,18 @@
             text(gutter,number+1);row.append(gutter,content(line,byLine.get(number)||[]));return row;
           }));
           code.dataset.signature=signature;
+          queueViewport();
         }
         if(changed||viewport.dataset.scrollRevision!==String(n.scrollRevision)) {
           viewport.dataset.scrollRevision=n.scrollRevision;viewport.scrollTop=Math.max(0,n.scrollLine-3)*20;
           const marker=code.querySelector('.source-match-current');
           if(n.scrollColumn>0&&marker){const r=marker.getBoundingClientRect(),v=viewport.getBoundingClientRect();viewport.scrollLeft=Math.max(0,viewport.scrollLeft+r.left-v.left-viewport.clientWidth/3);}
           else viewport.scrollLeft=0;
+          queueViewport();
         }
       },
       dispose() {
-        retired=true;clearTimeout(pendingScroll);clearTimeout(pendingQuery);drag?.abort();drag=null;
+        retired=true;clearTimeout(pendingScroll);clearTimeout(pendingQuery);viewportObserver.disconnect();drag?.abort();drag=null;
       }
     };
   }
