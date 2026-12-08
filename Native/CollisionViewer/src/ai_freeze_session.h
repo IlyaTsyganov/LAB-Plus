@@ -10,46 +10,66 @@
 #include <unordered_set>
 #include <vector>
 
+// Two coherent samples of the actual scaled gameplay clock, never wall time.
+class AiFreezeGameClockGate {
+    LevelIdentity level;
+    std::optional<int64_t> previous;
+public:
+    bool observe(const LevelIdentity& current, std::optional<int64_t> ticks) {
+        const bool advancing = current && current == level && previous && ticks && *ticks > *previous;
+        level = current; previous = current ? ticks : std::nullopt;
+        return advancing;
+    }
+};
+
 struct AiFreezeObservation {
     uintptr_t volatileAddress = 0, controller = 0, controllerVtable = 0, fsmAddress = 0;
     int icy = 0, microwave = 0, sacrifice = 0, bfg = 0;
-    bool alive = false;
-    bool frozen = false;
+    bool alive = false, frozen = false; // Native scriptFrozen, not an authored FSM action.
     uintptr_t blackboard = 0;
-    bool forced = false, scriptFrozen = false;
-    bool otherFreeze() const { return scriptFrozen || icy != 0 || microwave != 0 || sacrifice != 0 || bfg != 0; }
-    bool clear() const { return !frozen && !forced && !otherFreeze(); }
+    bool forced = false, genericFrozen = false;
+    int64_t animationPauseTime = -1, duration = 0;
+    float damageScale = 1.0f;
+    int freezeFx = 221;
+    uintptr_t physicsVtable = 0, physicsWorld = 0;
+    uint32_t physicsBodyId = 0;
+    uintptr_t boundFrozen = 0, boundOverride = 0;
+    bool otherFreeze() const { return forced || genericFrozen || icy != 0 || microwave != 0 || sacrifice != 0 || bfg != 0; }
+    bool clear() const { return !frozen && !otherFreeze(); }
+    bool paused() const { return animationPauseTime >= 0; }
+    bool ready() const { return clear() && !paused() && duration == 0 && damageScale == 1.0f && freezeFx == 221 && !boundFrozen && !boundOverride; }
+    bool ownParameters() const { return duration == 0 && damageScale == 1.0f && freezeFx == 221 && !boundFrozen && !boundOverride; }
+    bool effectObserved() const { return frozen && animationPauseTime >= 0; }
+    bool sameIdentity(const AiFreezeObservation& other) const {
+        return volatileAddress == other.volatileAddress && controller == other.controller && controllerVtable == other.controllerVtable &&
+            fsmAddress == other.fsmAddress && blackboard == other.blackboard && physicsVtable == other.physicsVtable &&
+            physicsWorld == other.physicsWorld && physicsBodyId == other.physicsBodyId;
+    }
 };
 
 struct AiFreezeOperations {
     std::function<std::optional<AiFreezeObservation>(const EntityReference&)> read;
-    std::function<bool(const EntityReference&)> freeze;
-    std::function<bool(const EntityReference&, const AiFreezeObservation&)> thaw;
+    std::function<bool(const EntityReference&)> freeze; // Delivery only; native API returns void.
+    std::function<bool(const EntityReference&, const AiFreezeObservation&)> thaw; // false guarantees no engine call; safe to retry.
+    std::function<bool()> mutationsAllowed; // Verified gameplay clock advancing; absent in pure fixtures.
+    bool canMutate() const { return !mutationsAllowed || mutationsAllowed(); }
 };
 
-// Owns one requested engine freeze, never an arbitrary remembered actor pointer.
-// Engine calls are supplied by the game-thread adapter; no worker owns mutation.
+// Owns only a native script freeze started from a clear, unpaused actor. Console
+// callbacks merely queue requests; the game-frame adapter owns all engine calls.
 class AiFreezeSession {
     enum class Phase { Empty, PendingFreeze, Frozen, PendingThaw, ThawUnverified };
     Phase phase = Phase::Empty;
     LevelIdentity level;
     EntityReference target;
     AiFreezeObservation original;
-    bool restoreRequested = false;
+    bool restoreRequested = false, freezeAttempted = false, freezeSeen = false, effectPresent = false;
+    bool observationUnavailable = false, deferredPause = false;
     uint64_t requestedAt = 0;
     std::string detail = "No LAB Plus frozen target.";
-    bool freezeAttempted = false;
-    bool observationUnavailable = false;
-    bool cancelAttempted = false, freezeSeen = false;
-
     void clear(const char* reason) {
-        phase = Phase::Empty;
-        level = {};
-        target = {};
-        original = {};
-        restoreRequested = false;
-        observationUnavailable = false;
-        cancelAttempted = freezeSeen = false;
+        phase = Phase::Empty; level = {}; target = {}; original = {};
+        restoreRequested = observationUnavailable = freezeSeen = effectPresent = false;
         detail = reason;
     }
 public:
@@ -57,105 +77,91 @@ public:
     const std::string& status() const { return detail; }
     const EntityReference& ownedTarget() const { return target; }
     bool attemptedFreeze() const { return freezeAttempted; }
-    bool observedFreeze() const { return freezeSeen; }
+    bool observedFreeze() const { return effectPresent; }
     bool restoring() const { return restoreRequested; }
+    bool waitingForUnpaused() const { return deferredPause; }
+    bool unverified() const { return observationUnavailable || phase == Phase::ThawUnverified || detail.find("not observed") != std::string::npos; }
     bool refreshReference(const EntityReference& current) {
-        if (!ownsTarget() || current.address != target.address || current.map != target.map ||
-            current.id != target.id || current.generation != target.generation || current.className != target.className) return false;
-        target.slot = current.slot;
-        return true;
+        if (!ownsTarget() || current.address != target.address || current.map != target.map || current.id != target.id ||
+            current.generation != target.generation || current.className != target.className) return false;
+        target.slot = current.slot; return true;
     }
-    bool unverified() const { return observationUnavailable || (cancelAttempted && !freezeSeen) || phase == Phase::ThawUnverified || detail.find("not observed") != std::string::npos; }
-
-    std::string request(bool freezeRequested, const LevelIdentity& current, const EntityReference& aimed,
+    std::string request(bool freezeRequested, const LevelIdentity& current, const EntityReference& actor,
         uint64_t now, const AiFreezeOperations& operations) {
-        freezeAttempted = false;
+        freezeAttempted = deferredPause = false;
         if (!freezeRequested) {
             if (!ownsTarget()) return detail = "No LAB Plus frozen target to thaw.";
-            restoreRequested = true;
-            poll(current, now, true, operations);
-            return detail;
+            restoreRequested = true; poll(current, now, true, operations); return detail;
         }
-        if (ownsTarget()) return detail = "A LAB Plus target is already tracked; use labplus_ai_freeze 0 first.";
-        if (!current || !aimed || aimed.map != current.map)
-            return detail = "Aim at a living hostile AI, then run labplus_ai_freeze 1.";
-        auto observed = operations.read(aimed);
-        if (!observed || !observed->alive || !observed->volatileAddress || !observed->controller || !observed->controllerVtable || !observed->fsmAddress || !observed->blackboard)
-            return detail = "Target identity or engine freeze state unavailable; no change.";
-        if (!observed->clear()) return detail = "Target is already freezing/frozen/thawing; no change or ownership taken.";
+        if (ownsTarget()) return detail = "AI identity already tracked.";
+        if (!current || !actor || actor.map != current.map) return detail = "Playable current-map AI required.";
+        auto observed = operations.read(actor);
+        if (!observed || !observed->alive || !observed->volatileAddress || !observed->controller || !observed->controllerVtable ||
+            !observed->fsmAddress || !observed->blackboard || !observed->physicsVtable || !observed->physicsWorld)
+            return detail = "AI identity or native state unavailable; no change.";
+        if (!observed->clear()) return detail = "Pre-existing freeze remains unowned.";
+        if (observed->paused() || !operations.canMutate()) {
+            deferredPause = true; return detail = "Waiting for unpaused AI/gameplay; admission will be retried.";
+        }
+        if (!observed->ready()) return detail = "Pre-existing native timer/binding/damage/FX state remains unowned.";
         freezeAttempted = true;
-        if (!operations.freeze(aimed)) return detail = "Engine rejected freeze (target may be ineligible); no ownership taken.";
-        level = current;
-        target = aimed;
-        original = *observed;
-        phase = Phase::PendingFreeze;
-        restoreRequested = false;
-        requestedAt = now;
-        return detail = "Engine endless freeze requested for aimed AI; waiting for observed freeze.";
+        if (!operations.freeze(actor)) return detail = "Native freeze not delivered; safe state/pause guards will be retried.";
+        level = current; target = actor; original = *observed;
+        phase = Phase::PendingFreeze; restoreRequested = false; requestedAt = now;
+        return detail = "Native script freeze requested; waiting for observed script/animation pause.";
     }
-
     void poll(const LevelIdentity& current, uint64_t now, bool companionAvailable, const AiFreezeOperations& operations) {
         if (!ownsTarget()) return;
-        if (current != level) {
-            clear("Map/world changed; old target discarded without dereferencing it.");
-            return;
-        }
+        if (current != level) { clear("Map/world changed; discarded old identity without dereferencing it."); return; }
         if (!companionAvailable) restoreRequested = true;
         auto observed = operations.read(target);
-        if (!observed) {
-            observationUnavailable = true;
-            detail = "Target temporarily unavailable; ownership retained, no mutation.";
-            return;
+        if (!observed) { effectPresent = false; observationUnavailable = true; detail = "AI temporarily unavailable; ownership retained, no mutation."; return; }
+        observationUnavailable = false; effectPresent = observed->effectObserved();
+        if (!observed->alive || !observed->sameIdentity(original)) {
+            clear("AI removed, dead, reused or native identity changed; no thaw."); return;
         }
-        observationUnavailable = false;
-        if (!observed->alive || observed->volatileAddress != original.volatileAddress ||
-            observed->controller != original.controller || observed->controllerVtable != original.controllerVtable || observed->fsmAddress != original.fsmAddress || observed->blackboard != original.blackboard) {
-            clear("Target removed, dead, reused or controller changed; old target discarded without thaw.");
-            return;
-        }
-        if (observed->otherFreeze()) {
-            detail = "Another freeze type is active; automatic thaw withheld.";
-            return;
-        }
-        if (phase == Phase::PendingFreeze) {
-            if (observed->frozen) {
-                freezeSeen = true;
-                phase = Phase::Frozen;
-                detail = "Observed engine freeze on LAB Plus target. Use labplus_ai_freeze 0 to thaw it.";
-            } else {
-                if (restoreRequested && !cancelAttempted && observed->forced) {
-                    cancelAttempted = true;
-                    operations.thaw(target, *observed);
-                    detail = "Owned frozen flag restore requested before activation; retaining identity until freeze exit is observed.";
-                }
-                if (now >= requestedAt && now - requestedAt >= 5000)
-                    detail = "Engine freeze not observed yet; target remains tracked, no success claimed.";
+        if (!observed->frozen) {
+            if (observed->paused() || !operations.canMutate()) {
+                observationUnavailable = true;
+                detail = "Script flag OFF but animation/gameplay still paused; ownership retained, no complete thaw claimed.";
                 return;
             }
-        }
-        if ((phase == Phase::PendingThaw || phase == Phase::ThawUnverified) && !observed->frozen && !observed->forced) {
-            clear("Observed thaw; LAB Plus target released.");
+            // Unlike ai_forceFreeze's queued authored action, this API writes
+            // scriptFrozen synchronously and never queues a later FSM freeze.
+            if (freezeSeen || restoreRequested || phase == Phase::PendingThaw || phase == Phase::ThawUnverified)
+                clear("Observed script/animation thaw; LAB Plus ownership released.");
+            else if (now >= requestedAt && now - requestedAt >= 5000)
+                detail = "Native script freeze not observed; no success claimed.";
             return;
         }
-        if (phase == Phase::Frozen && !observed->frozen && !observed->forced) {
-            clear("Target thawed externally; LAB Plus ownership cleared.");
-            return;
+        if (observed->otherFreeze() || !observed->ownParameters()) {
+            effectPresent = false; observationUnavailable = true;
+            detail = "External freeze/native parameters changed; thaw withheld."; return;
         }
-        if (phase == Phase::Frozen && restoreRequested && (observed->frozen)) {
-            // A failed call is also not retried: it may have partially executed.
-            bool requested = operations.thaw(target, *observed);
-            phase = requested ? Phase::PendingThaw : Phase::ThawUnverified;
-            requestedAt = now;
-            detail = requested ? "Engine thaw requested for tracked AI; waiting for observed thaw." :
-                "Engine thaw could not be confirmed; target remains tracked, no retry.";
+        if (phase == Phase::PendingFreeze && observed->effectObserved()) {
+            freezeSeen = true; phase = Phase::Frozen;
+            detail = "Observed native script/animation freeze.";
+        } else if (phase == Phase::PendingFreeze && now >= requestedAt && now - requestedAt >= 5000)
+            detail = "Complete native freeze not observed; identity remains tracked.";
+        if (phase == Phase::Frozen && !effectPresent) {
+            observationUnavailable = true;
+            detail = "Script freeze active but animation pause not observed; ownership retained, no automatic re-freeze.";
+        }
+        // A menu may independently change the animation pause timestamp. It is
+        // diagnostic evidence, not an invented exclusive ownership token.
+        if (restoreRequested && (phase == Phase::PendingFreeze || phase == Phase::Frozen)) {
+            if (!operations.canMutate()) { detail = "Restore queued; waiting for advancing gameplay clock."; return; }
+            bool delivered = operations.thaw(target, *observed);
+            if (delivered) { phase = Phase::PendingThaw; requestedAt = now; }
+            detail = delivered ? "Native script thaw requested; waiting for observed OFF." :
+                "Native thaw not delivered; safe state/pause guards will be retried.";
         } else if (phase == Phase::PendingThaw && now >= requestedAt && now - requestedAt >= 5000) {
-            phase = Phase::ThawUnverified;
-            detail = "Engine thaw not observed; target remains tracked, no retry.";
+            phase = Phase::ThawUnverified; detail = "Native thaw not observed; ownership retained, no retry.";
         }
     }
 };
 
-enum class AiFreezeAdmission { Skipped, Requested, Rejected, Limited };
+enum class AiFreezeAdmission { Skipped, Requested, Deferred, Limited };
 
 // Global admission and per-actor restoration share one current-map owner. The
 // adapter supplies bounded actor batches; this owner performs no discovery/I/O.
@@ -163,7 +169,7 @@ class GlobalAiFreezeSession {
     LevelIdentity level;
     bool enabled = false;
     std::vector<AiFreezeSession> actors;
-    std::unordered_set<uint64_t> owned, rejected;
+    std::unordered_set<uint64_t> owned, deferred, paused;
     size_t pollCursor = 0;
     bool limited = false;
     std::string detail = "Global AI freeze OFF.";
@@ -172,22 +178,27 @@ public:
     bool active() const { return enabled; }
     bool tracking() const { return !actors.empty(); }
     size_t trackedCount() const { return actors.size(); }
-    size_t rejectedCount() const { return rejected.size(); }
+    size_t deferredCount() const { return deferred.size(); }
     std::string status() const {
         size_t observed = 0, restoring = 0, unverified = 0;
+        std::string firstIssue;
         for (const auto& actor : actors) {
             if (actor.observedFreeze()) ++observed;
             if (actor.restoring()) ++restoring;
             if (actor.unverified()) ++unverified;
+            if (firstIssue.empty() && (actor.unverified() || actor.restoring() || !actor.observedFreeze())) firstIssue = actor.status();
         }
         return std::string("Global AI freeze ") + (enabled ? "ON" : "OFF") + "; tracked=" + std::to_string(actors.size()) +
             "; observed=" + std::to_string(observed) + "; pending=" + std::to_string(actors.size() - observed) +
             "; restoring=" + std::to_string(restoring) + "; unverified=" + std::to_string(unverified) +
-            "; engine-rejected=" + std::to_string(rejected.size()) + (limited ? "; target limit reached. " : ". ") + detail;
+            "; waiting-paused=" + std::to_string(paused.size()) + "; not-delivered=" + std::to_string(deferred.size()) + (limited ? "; target limit reached. " : ". ") +
+            (enabled && deferred.empty() ? "Scanning standard compatible hostile AI, including new spawns." : detail) +
+            (paused.empty() ? "" : " Waiting for unpaused AI/gameplay; admission will be retried.") +
+            (firstIssue.empty() ? "" : " Actor state: " + firstIssue);
     }
     std::string request(bool value, const LevelIdentity& current) {
         if (!value) {
-            enabled = false;
+            enabled = false; paused.clear(); deferred.clear();
             detail = actors.empty() ? "No owned actors to thaw." : "Restoring only LAB-owned actors on game callbacks; waiting for observed thaw.";
             return status();
         }
@@ -195,9 +206,9 @@ public:
         if (enabled) return status();
         if (!actors.empty()) { detail = "Previous actors are still tracked/restoring; wait before enabling again."; return status(); }
         level = current;
-        rejected.clear(); owned.clear(); limited = false; pollCursor = 0;
+        deferred.clear(); owned.clear(); paused.clear(); limited = false; pollCursor = 0;
         enabled = true;
-        detail = "Scanning living hostile AI, including new spawns. Engine freeze-action eligibility apply; no success until observed.";
+        detail = "Scanning living hostile AI, including new spawns. Native script freeze; no success until script/animation pause is observed.";
         return status();
     }
     AiFreezeAdmission consider(const EntityReference& target, uint64_t now, const AiFreezeOperations& operations, bool eligible = true) {
@@ -210,28 +221,38 @@ public:
             }
             return AiFreezeAdmission::Skipped;
         }
-        if (!enabled || !eligible || rejected.count(key(target)))
+        if (!enabled || !eligible)
             return AiFreezeAdmission::Skipped;
-        if (actors.size() >= 1024 || rejected.size() >= 4096) { limited = true; return AiFreezeAdmission::Limited; }
+        if (actors.size() >= 1024) { limited = true; return AiFreezeAdmission::Limited; }
         AiFreezeSession actor;
         actor.request(true, level, target, now, operations);
+        if (actor.waitingForUnpaused()) { if (paused.size() < 4096) paused.insert(key(target)); }
+        else paused.erase(key(target));
         if (actor.ownsTarget()) {
+            deferred.erase(key(target));
             owned.insert(key(target)); actors.push_back(std::move(actor)); return AiFreezeAdmission::Requested;
         }
-        if (actor.attemptedFreeze()) { rejected.insert(key(target)); return AiFreezeAdmission::Rejected; }
+        if (actor.attemptedFreeze()) {
+            // A void native API has no engine-rejected result. The adapter's
+            // false means it performed NO call (e.g. pause/coherence changed).
+            // Keep admission retryable; never replay a potentially partial call.
+            if (deferred.size() < 4096) deferred.insert(key(target));
+            detail = actor.status(); return AiFreezeAdmission::Deferred;
+        }
+        deferred.erase(key(target));
         return AiFreezeAdmission::Skipped; // Pre-existing freezes remain unowned, and may become eligible after natural thaw.
     }
     void poll(const LevelIdentity& current, uint64_t now, bool companionAvailable,
         const AiFreezeOperations& operations, size_t budget = 32) {
         if (!enabled && actors.empty()) return;
         if (current != level) {
-            enabled = false; actors.clear(); owned.clear(); rejected.clear(); pollCursor = 0; limited = false;
+            enabled = false; actors.clear(); owned.clear(); deferred.clear(); paused.clear(); pollCursor = 0; limited = false;
             level = {};
             detail = "Map/world/loading changed: switched OFF and discarded old identities without dereferencing them.";
             return;
         }
         if (!companionAvailable && enabled) {
-            enabled = false;
+            enabled = false; paused.clear(); deferred.clear();
             detail = "Companion unavailable; restoring owned actors only while game callbacks continue.";
         }
         budget = std::min(budget, actors.size());

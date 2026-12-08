@@ -252,6 +252,7 @@ body{font-family:'LP UI';font-size:16px}
 #labplus-refined .table-column-grip{position:absolute;right:0;top:0;bottom:0;width:10px;cursor:col-resize;touch-action:none}
 #labplus-refined .table-column-grip:after{content:'';position:absolute;right:3px;top:25%;bottom:25%;border-right:1px solid var(--lr-line)}
 #labplus-refined .table-column-grip:is(:hover,:focus-visible):after{border-color:var(--lr-gold)}
+#labplus-refined .control-node[data-kind="table"][aria-disabled="true"] :is(.control-table-grip,.table-column-grip){pointer-events:auto}
 #labplus-refined .control-table-grip{display:grid;place-items:center;height:12px;border:1px solid var(--lr-line);background:var(--lr-elevated);cursor:ns-resize;touch-action:none}
 #labplus-refined .control-table-grip:after{content:'';width:28px;height:3px;border-block:1px solid var(--lr-muted)}
 #labplus-refined .control-table-grip:is(:hover,:focus-visible):after{border-color:var(--lr-gold)}

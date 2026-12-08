@@ -39,12 +39,27 @@ internal static class TableSizingChecks
             """);
         await Sync();
         if (table.Columns[0].UserWidth != width + 80) throw new Exception("Column drag did not preserve the requested delta.");
+        await Script("""
+            (() => {
+              const grip = column(), r = grip.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + 10;
+              grip.dispatchEvent(new PointerEvent('pointerdown',{button:0,buttons:1,pointerId:79,clientX:x,clientY:y,bubbles:true}));
+              window.dispatchEvent(new PointerEvent('pointerup',{button:0,pointerId:79,clientX:x+700,clientY:y,bubbles:true}));
+            })()
+            """);
+        await Sync();
+        if (table.Columns[0].UserWidth != width + 780
+            || JsonSerializer.Deserialize<double>(await Script("document.querySelector('tbody td').getBoundingClientRect().width")) < width + 778)
+            throw new Exception("Legacy cell width constraints prevented a wide user column.");
+        table.ResizeColumn(0, width + 80);
+        await Sync();
         int height = table.ResizeHeight;
         await Script("document.querySelector('.control-table-grip').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}))");
         await Sync();
         if (table.ResizeHeight != height + 24) throw new Exception("Ordinary table height could not be resized.");
         table.Enabled = false;
         await Sync();
+        if (!JsonSerializer.Deserialize<bool>(await Script("getComputedStyle(column()).pointerEvents==='auto' && getComputedStyle(document.querySelector('.control-table-grip')).pointerEvents==='auto'")))
+            throw new Exception("Disabled content blocked pointer access to layout grips.");
         await Script("column().dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))");
         await Sync();
         if (table.Columns[0].UserWidth != width + 96 || table.RowCount != 20 || table.Rows[0].Cells[0].Value?.ToString() != "entity_0")

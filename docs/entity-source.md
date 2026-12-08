@@ -5,6 +5,17 @@ receives no embedded bitmap for this plot. Existing cursor-anchored zoom,
 right-button pan, node selection and Fit graph retain the same world coordinates.
 Other research plots keep their existing rendering contracts.
 
+Each vertex shows its complete entity name and class on separate lines. The
+frame width follows measured label width, and column spacing follows the widest
+node in that column. No per-node clipping or ellipsis hides label text. Very wide
+graphs can be explored with pan/zoom or explicitly fitted to the viewport.
+
+The graph viewport fills available width and has a draggable, keyboard-accessible
+height grip (180–1200 CSS pixels). Arrow keys resize it; Home/End select its
+limits. Changing viewport or window dimensions preserves the graph's zoom, pan
+and node dimensions. SVG pixels stay CSS pixels instead of stretching an old
+viewBox to a different width. Fit graph explicitly recalculates the view.
+
 The **Adjacent links** view keeps the selected entity's immediate incoming and
 outgoing neighbors. **Full logic chain** follows the entire connected component
 of observed references in both directions. Strongly connected components place
@@ -33,9 +44,13 @@ With Follow crosshair enabled, the volume inspector's exact graph key selects
 the corresponding entity. A highlight requires one unique `entityDef` name and
 the same declared/runtime class. The outer entity block is highlighted and
 scrolled into view. Strings, comments, reference fields, substring matches,
-duplicate names and class mismatches cannot select a declaration. Losing the
-crosshair selection clears its highlight; manual selection and Go to selected
-entity remain available.
+duplicate names and class mismatches cannot select a declaration. A fresh
+foreground snapshot with no volume selection clears its highlight. When the
+game is in the background/minimized, the last graph, selection and associated
+source highlight remain available, including while snapshots are stale or
+temporarily unavailable. The UI labels this retained state. Confirmed entity
+absence, loading and known world/map/process/installation changes still clear
+obsolete identities. Manual selection and Go to selected entity remain available.
 
 ## Installation adapter and asset selection
 
@@ -110,6 +125,12 @@ The browser scenario also checks the two graph modes, a third-hop relay and
 cycle without duplicated boxes, plus manual-file reload/change/missing/recovery.
 Pure projection fixtures cover transitive reachability, SCC layers, shared nodes,
 parallel fields, self-cycles, stable node/edge reordering and both display limits.
+Follow-policy fixtures distinguish background retention from foreground misses,
+unknown focus and confirmed entity/world/process changes. The real browser check
+measures complete SVG label extents and resizes the viewport with outer-window,
+pointer-drag and keyboard actions without changing its transform or node size.
+Background/foreground observations in this fixture are injected; it does not
+minimize or control a real running game.
 
 Read-only production-adapter probes on installed **Hell on Earth** assets gave:
 

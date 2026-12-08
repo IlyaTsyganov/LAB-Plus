@@ -43,13 +43,14 @@ foreground/identity and expired attempts are skipped. Diagnostics distinguish
 requests and timeouts from confirmed gameplay behavior. A synchronous-message
 timeout does not prove non-delivery and is never automatically retried.
 
-`labplus_ai_freeze 1` enables the guarded global engine freeze-action mode on retail
+`labplus_ai_freeze 1` enables the guarded global native script-freeze mode on retail
 1.1; `labplus_ai_freeze 0` stops admission and restores LAB-owned targets. A query
 without an argument reports observed, pending and unverified outcomes. The
 [input/AI investigation](user-feedback-input-ai.md) records the verified engine
 path, per-actor ownership, new-spawn scan, restoration limits and unsupported
-versions. Player control and the world clock continue; the engine's action rules
-and supported actor layouts apply. This is a gameplay candidate, not claimed live acceptance.
+versions. Player control and the world clock continue. The follow-up replaces an
+ineffective authored-action request with the verified native script-freeze pair;
+menu pauses defer mutations. This remains a gameplay candidate until tested in game.
 
 The source adapter reads actual active assets using the installation's package
 specification and `container.mask`, with metadata FarmHash64 and exact entry bits.
@@ -64,7 +65,7 @@ Build Tools. Before feature changes, Release managed compilation passed with
 zero warnings and errors. NuGet restore initially failed in the restricted
 network context; the authorized network-enabled restore then succeeded.
 
-Local verification on 2026-12-08:
+Initial candidate verification on 2026-12-08 (commit `631cb118`):
 
 | Check | Result and scope |
 | --- | --- |
@@ -103,7 +104,7 @@ commit and remote CI result; this file records local evidence.
   the disabled setting. Deterministic fixtures on Windows 10 do not prove this.
 - Verify global AI freeze/unfreeze, new spawns and ordinary player control in a
   disposable retail 1.1 practice session. The implementation uses the engine's
-  dedicated freeze-action state; bosses,
+  native script-freeze and animation pause; bosses,
   nonstandard AI, projectiles and world simulation may continue. Map/loading
   transitions turn the mode off. Offline instruction inspection and synthetic
   engine callbacks do not establish gameplay acceptance.
@@ -145,3 +146,48 @@ scenario passed; screenshots were inspected. Launcher, Architecture (641 types),
 ScreenState (36/36), HUD (413), Updates (33) and InspectorPreview passed. The
 standalone native picking fixture was rebuilt and passed. These checks do not
 establish gameplay acceptance of a replacement AI freeze mechanism.
+
+## Follow-up AI correction and verification
+
+Read-only inspection of the user's already-running retail 1.1 process confirmed
+the console result `tracked=3, observed=0, pending=3, unverified=3`. The old helper
+set the blackboard flag, but none of those actors' instantiated state trees had
+the expected authored FreezeAction. This is a confirmed failure of the first
+candidate, despite its offline checks.
+
+The replacement uses the separately verified native script-freeze/resume pair,
+zero duration and neutral damage multiplier. It observes the actual script flag
+and animation pause instead of waiting for an absent FSM node. It preserves
+observed pre-existing freezes and bindings, defers writes until the existing
+gameplay-visible gate and two advancing game-clock observations permit them,
+and retains ownership after unavailable reads or partial thaw. Only proven
+pre-call rejection is retried; a delivered native call is not replayed.
+
+The exact boundaries and physics-activity restoration limitation are recorded in
+[the input/AI investigation](user-feedback-input-ai.md). An identical external
+script-freeze call after LAB's own request cannot be distinguished without
+additional engine instrumentation. This is not a claim of full prior-state
+restoration or gameplay acceptance.
+
+Final local follow-up checks on 2026-12-08:
+
+- Full collision DLL and all native fixtures rebuilt; all **38** automatic suites
+  and coverage/mapping passed. Existing MSVC warnings remain unsuppressed.
+- The updated LabCvar fixture exercises the production native-state reader on
+  synthetic memory, including animation, identity and physics-body validation.
+  Pure fixtures cover new spawns, menu/clock deferral, transient pre-call failure,
+  delivered-call non-replay and partial thaw.
+- Offline retail audit passed **20** production fingerprints, arguments, metadata
+  and rejection of 20 independently damaged image copies. Read-only comparison
+  against the loaded game also matched all 20 fingerprints.
+- Launcher, Architecture (**641 types**), ScreenState (**36/36**), HUD (**413**)
+  and Updates (**33**) passed. InspectorPreview and full WebView scenarios passed.
+- The final main-window WebView run passed with the rebuilt DLL and real Vulkan
+  loader. Focused viewport/follow tests and wide/disabled table grip tests passed;
+  relevant screenshots were inspected.
+- Managed publish and package validation passed with **31 runtime files**.
+
+No replacement script-freeze function was called in the actual game during these
+checks. The user's game was only inspected; no new game/Steam process or save
+operation was started. A fresh game process is required for acceptance: the old
+DLL and its blackboard request are not hot-replaced or adopted by this candidate.
