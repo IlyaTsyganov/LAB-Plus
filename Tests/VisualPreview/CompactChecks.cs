@@ -22,7 +22,10 @@ internal static class CompactChecks
         foreach(string page in new[]{"Viewer","LAB"})
         {
             await Script(main,$"document.querySelector('[data-screen={page}]').click()");await Sync(main);
-            await Check(main,"document.querySelector('.lr-workspace').scrollHeight<=document.querySelector('.lr-workspace').clientHeight+1",page+" does not fit Compact without scrolling");
+            using(var layoutImage=File.Create(Path.Combine(output,"compact-layout-"+page.ToLowerInvariant()+".png")))
+                await main.Workspace!.Browser.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,layoutImage);
+            string layout=await Script(main,"JSON.stringify({height:document.querySelector('.lr-workspace').clientHeight,scroll:document.querySelector('.lr-workspace').scrollHeight,panels:[...document.querySelectorAll('.lr-panel,.lr-heading-row,.lr-installations')].map(e=>[e.className,e.getBoundingClientRect().height])})");
+            await Check(main,"document.querySelector('.lr-workspace').scrollHeight<=document.querySelector('.lr-workspace').clientHeight+1",page+" does not fit Compact without scrolling: "+layout);
             await Check(main,"getComputedStyle(document.querySelector('.lr-app')).borderTopWidth==='0px'","Red stripe remains");
             await Check(main,"!document.querySelector('[data-screen=Settings]')&&!document.body.innerText.includes('RESEARCH WORKSPACE')&&!document.body.innerText.includes('Diagnostics')","Removed UI remains");
         }
@@ -71,8 +74,12 @@ internal static class CompactChecks
         var appSettings=(LabPlusSettings)typeof(MainForm).GetField("_settings",privateFlags)!.GetValue(main)!;
         var hudStore=(LabPlus.Hud.Runtime.SettingsStore)typeof(MainForm).GetField("_hudStore",privateFlags)!.GetValue(main)!;
         string previousPath=appSettings.GameExecutablePath;
-        string game=Path.Combine(data,"DOOMEternalx64vk.exe");File.WriteAllBytes(game,[1,2,3]);appSettings.GameExecutablePath=game;
+        var previousInstallations=appSettings.GameInstallations.ToList();
+        string previousInstallationId=appSettings.SelectedGameInstallationId;
+        string game=Path.Combine(data,"DOOMEternalx64vk.exe");File.WriteAllBytes(game,[1,2,3]);
+        LabPlus.Game.GameInstallationProfiles.Add(appSettings,game);
         typeof(MainForm).GetMethod("UpdateGameSelection",privateFlags)!.Invoke(main,null);
+        typeof(MainForm).GetMethod("SaveSettings",privateFlags)!.Invoke(main,null);
         hudStore.Update(s=>{s.LightingFix=false;return true;});
         var start=new System.Diagnostics.ProcessStartInfo(game){UseShellExecute=false};
         start.Environment["VK_INSTANCE_LAYERS"]="VK_LAYER_LABPLUS_lighting";
@@ -130,7 +137,7 @@ internal static class CompactChecks
         typeof(MainForm).GetMethod("RefreshProcessStatus",privateFlags)!.Invoke(main,null);await Sync(main);
         await Check(main,"(()=>{const b=document.querySelector('[data-action=launch]');b.click();return b.disabled;})()","Launch game did not disable immediately");await Sync(main);
         await Check(main,"!document.querySelector('[data-action=launch]').disabled","Refused preview launch did not restore the button");
-        appSettings.GameExecutablePath=previousPath;typeof(MainForm).GetMethod("UpdateGameSelection",privateFlags)!.Invoke(main,null);typeof(MainForm).GetMethod("RefreshProcessStatus",privateFlags)!.Invoke(main,null);hudStore.Update(s=>{s.LightingFix=true;return true;});await Sync(main);
+        appSettings.GameInstallations=previousInstallations;appSettings.SelectedGameInstallationId=previousInstallationId;appSettings.GameExecutablePath=previousPath;typeof(MainForm).GetMethod("UpdateGameSelection",privateFlags)!.Invoke(main,null);typeof(MainForm).GetMethod("SaveSettings",privateFlags)!.Invoke(main,null);typeof(MainForm).GetMethod("RefreshProcessStatus",privateFlags)!.Invoke(main,null);hudStore.Update(s=>{s.LightingFix=true;return true;});await Sync(main);
         Console.WriteLine("PASS: all LAB window presets, immediate launch feedback and child-only combined lighting environment with the disabled switch respected.");
         Console.WriteLine("PASS: Viewer and LAB fit Compact without scrolling; five Help sections; all four appearances and independent meter settings persist through the browser.");
     }

@@ -26,7 +26,9 @@ internal sealed partial class MainForm
 
     private void PersistViewerSettings()
     {
+        SuspendMismatchedLabGamePath();
         _settingsStore.Save(_settings);
+        SyncLabGamePath();
         if (!_preview) _layerRegistration.Disable();
     }
 

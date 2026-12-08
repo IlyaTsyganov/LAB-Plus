@@ -88,7 +88,7 @@ internal sealed partial class MainForm : LabPlusForm
         BuildMainPage();
         LoadSettingsIntoControls();
         WireSettings();
-        if (_settingsStore.Migrated && !_preview) SaveSettings();
+        if ((_settingsStore.Migrated || _settingsStore.GameInstallationsMigrated) && !_preview) SaveSettings();
         RefreshProcessStatus();
         _refreshTimer.Tick += (_, _) => RefreshProcessStatus();
         _refreshTimer.Start();
@@ -155,16 +155,22 @@ internal sealed partial class MainForm : LabPlusForm
             Filter = "DOOM Eternal executable (DOOMEternalx64vk.exe)|DOOMEternalx64vk.exe|Executable files (*.exe)|*.exe",
             CheckFileExists = true
         };
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        _settings.GameExecutablePath = dialog.FileName;
-        UpdateGameSelection();
-        SaveSettings();
+        if (!CanEditGameInstallations || dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            AddGameInstallation(dialog.FileName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Security.SecurityException)
+        {
+            WorkspaceDialog.Show(this, ex.Message, "Unable to add game installation", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void UpdateGameSelection()
     {
-        SyncLabGamePath();
-        string path = _settings.GameExecutablePath;
+        _settings.NormalizeGameInstallations();
+        SuspendMismatchedLabGamePath();
+        string path = _settings.SelectedGamePath;
         bool selected = !string.IsNullOrWhiteSpace(path);
         _pathValue.Text = selected ? path : "No game executable selected";
         _gamePathToolTip.SetToolTip(_pathValue, selected ? path : null);
@@ -177,8 +183,12 @@ internal sealed partial class MainForm : LabPlusForm
         {
             var info = GameExecutableInfo.Read(path);
             _gameVersion.Text = "Version: " + (info?.Version ?? "Unknown");
+            if (_settings.SelectedGameInstallation is { } installation)
+            {
+                installation.DetectedVersion = info?.Version ?? "";
+            }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException or NotSupportedException)
         {
             _gameVersion.Text = "Version: Unavailable";
         }
@@ -195,7 +205,7 @@ internal sealed partial class MainForm : LabPlusForm
         {
             _launchButton.Enabled = false;
             Workspace?.Publish(true);
-            string gamePath = _settings.GameExecutablePath;
+            string gamePath = _settings.SelectedGamePath;
             var progress = new Progress<string>(message => { if (_launching && !_labClosing && !IsDisposed) { _launchStatus = message; Workspace?.Publish(true); } });
             var process = await _gameLauncher.StartAsync(_settings, ConfigureLabLaunch, progress, _launchCancellation.Token);
             if (_labClosing || IsDisposed) { process.Dispose(); return; }
@@ -224,7 +234,7 @@ internal sealed partial class MainForm : LabPlusForm
             {
                 try
                 {
-                    if (!string.Equals(process.MainModule?.FileName, _settings.GameExecutablePath, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!string.Equals(process.MainModule?.FileName, _settings.SelectedGamePath, StringComparison.OrdinalIgnoreCase)) continue;
                     if (!Hud.Runtime.GameLaunchHistory.Matches(process, _hudStore)) continue;
                     if (selected != 0) return 0;
                     selected = process.Id;
@@ -311,7 +321,7 @@ internal sealed partial class MainForm : LabPlusForm
         _gamePathToolTip.SetToolTip(_viewerStatus, snapshot.ViewerUpdateRequired
             ? $"The running game has not loaded this viewer build. Expected: {expectedViewer}. Loaded: {string.Join(", ", snapshot.LoadedViewerLibraries.DefaultIfEmpty("none"))}. Fully exit the game and launch it again through LAB Plus."
             : snapshot.ViewerVersionChecked ? $"Loaded viewer: {string.Join(", ", snapshot.LoadedViewerLibraries)}" : null);
-        _launchButton.Enabled = !snapshot.GameRunning && !_hudMonitor.LaunchPending && !string.IsNullOrWhiteSpace(_settings.GameExecutablePath);
+        _launchButton.Enabled = !_launching && !snapshot.GameRunning && !_hudMonitor.LaunchPending && !string.IsNullOrWhiteSpace(_settings.SelectedGamePath);
     }
 
     private void ShowHelp() => _ = Workspace?.Browser.ExecuteScriptAsync("LabPlusHelp.open()");

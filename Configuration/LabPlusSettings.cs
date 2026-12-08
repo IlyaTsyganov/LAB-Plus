@@ -22,6 +22,44 @@ public sealed class VolumeAppearance
 public sealed class LabPlusSettings
 {
     public string GameExecutablePath { get; set; } = string.Empty;
+    public List<GameInstallation> GameInstallations { get; set; } = [];
+    public string SelectedGameInstallationId { get; set; } = "";
+    public bool AltTabDossierWorkaroundEnabled { get; set; }
+    [JsonIgnore]
+    public GameInstallation? SelectedGameInstallation => string.IsNullOrEmpty(SelectedGameInstallationId)
+        ? null : GameInstallations?.FirstOrDefault(item => item?.Id == SelectedGameInstallationId);
+    [JsonIgnore]
+    public string SelectedGamePath => SelectedGameInstallation?.ExecutablePath ?? GameExecutablePath;
+
+    internal void NormalizeGameInstallations()
+    {
+        GameExecutablePath ??= "";
+        GameInstallations = (GameInstallations ?? []).Where(item => item is not null).ToList();
+        if (SelectedGameInstallation is null && !string.IsNullOrWhiteSpace(GameExecutablePath) &&
+            !GameInstallations.Any(item => string.Equals(item.ExecutablePath, GameExecutablePath, StringComparison.OrdinalIgnoreCase)))
+        {
+            GameInstallations.Add(new GameInstallation { ExecutablePath = GameExecutablePath });
+        }
+        var identities = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var installation in GameInstallations)
+        {
+            if (string.IsNullOrEmpty(installation.Id) || !identities.Add(installation.Id))
+            {
+                installation.Id = Guid.NewGuid().ToString("N");
+                identities.Add(installation.Id);
+            }
+            installation.ExecutablePath ??= "";
+            installation.Name ??= "";
+            installation.DetectedVersion ??= "";
+        }
+        if (SelectedGameInstallation is null)
+        {
+            SelectedGameInstallationId = GameInstallations.FirstOrDefault(item =>
+                string.Equals(item.ExecutablePath, GameExecutablePath, StringComparison.OrdinalIgnoreCase))?.Id
+                ?? GameInstallations.FirstOrDefault()?.Id ?? "";
+        }
+        if (SelectedGameInstallation is { } selected) GameExecutablePath = selected.ExecutablePath;
+    }
     public bool CollisionViewerEnabled { get; set; }
     public bool ShowTriggers { get; set; } = true;
     public bool ShowWorldCollision { get; set; } = true;
@@ -93,6 +131,7 @@ public sealed class LabPlusSettings
 
     internal void NormalizeTriggerClasses()
     {
+        NormalizeGameInstallations();
         if (!double.IsFinite(DebugHudScale) || DebugHudScale is < 0.5 or > 3) DebugHudScale = 1;
         ShotAppearance ??= new() { Color = "#cc59ff" }; ShotAppearance.Normalize("#cc59ff");
         WorldAppearance ??= new() { Color = "#26ccff" }; WorldAppearance.Normalize("#26ccff");
@@ -128,6 +167,7 @@ public sealed class SettingsStore
     }
 
     public bool Migrated { get; }
+    public bool GameInstallationsMigrated { get; private set; }
     public string MigrationNotice { get; } = "";
 
     public string SettingsDirectory { get; }
@@ -145,6 +185,10 @@ public sealed class SettingsStore
             if (!File.Exists(SettingsPath)) return new LabPlusSettings();
             var settings = JsonSerializer.Deserialize<LabPlusSettings>(File.ReadAllText(SettingsPath), JsonOptions)
                 ?? new LabPlusSettings();
+            GameInstallationsMigrated = settings.SelectedGameInstallation is null &&
+                !string.IsNullOrWhiteSpace(settings.GameExecutablePath) &&
+                !(settings.GameInstallations ?? []).Any(item => item is not null &&
+                    string.Equals(item.ExecutablePath, settings.GameExecutablePath, StringComparison.OrdinalIgnoreCase));
             settings.NormalizeTriggerClasses();
             return settings;
         }

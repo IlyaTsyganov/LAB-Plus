@@ -226,6 +226,7 @@ internal readonly record struct UiPlotLayout(int FixedWidth, int MaximumHeight);
 internal abstract class UiPlot : UiNode
 {
     internal virtual UiPlotLayout BrowserLayout => new(0, 300);
+    internal virtual string? BrowserSvg => null;
 
     protected UiPlot() { Size=new(800,280); }
 

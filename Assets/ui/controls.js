@@ -83,6 +83,28 @@
         break;
       }
       case 'checked-list':case 'list':e=element('div','control-list');break;
+      case 'source': {
+        e = element('div', 'control-source');
+        e.tabIndex = 0;
+        e.setAttribute('role', 'region');
+        e.setAttribute('aria-label', 'Raw current-level entity source');
+        const spacer = element('div', 'source-spacer');
+        const code = element('div', 'source-lines');
+        spacer.append(code);
+        e.append(spacer);
+        let pending;
+        cleanups.push(() => clearTimeout(pending));
+        e.addEventListener('scroll', () => {
+          clearTimeout(pending);
+          pending = setTimeout(() => {
+            const line = Math.max(0, Math.floor(e.scrollTop / 20) - 30);
+            if (line < Number(e.dataset.firstLine) || line + 60 >= Number(e.dataset.lastLine)) {
+              control(n.id, 'source-scroll', { document: e.dataset.document, line });
+            }
+          }, 50);
+        });
+        break;
+      }
       case 'canvas': {
         e=element('div','control-canvas');const image=element('img');image.draggable=false;image.alt='Interactive research plot';e.append(image);
         const mouse=(phase,event)=>{const r=image.getBoundingClientRect();const button=phase==='up'||phase==='click'?(event.button===2?2:event.button===0?1:0):(event.buttons&2)?2:(event.buttons&1)?1:0;control(n.id,'mouse',{phase,x:(event.clientX-r.left)/Math.max(1,r.width),y:(event.clientY-r.top)/Math.max(1,r.height),button,delta:phase==='wheel'?-Math.sign(event.deltaY)*120:0});};
@@ -133,6 +155,36 @@
       case 'slider':e.min=n.minimum;e.max=n.maximum;e.step=n.step||1;value(e,n.value);break;
       case 'table':renderTable(n.resize?e.firstElementChild:e,n);break;
       case 'list':case 'checked-list':renderList(e,n);e.querySelectorAll('input').forEach(input=>input.disabled=!n.enabled);break;
+      case 'source': {
+        const changed = e.dataset.document !== n.document;
+        e.dataset.document = n.document;
+        e.dataset.firstLine = n.firstLine;
+        e.dataset.lastLine = n.firstLine + n.lines.length;
+        e.firstChild.style.height = Math.max(1, n.totalLines) * 20 + 'px';
+        const code = e.firstChild.firstChild;
+        const signature = JSON.stringify([n.document, n.firstLine, n.lines, n.highlightFirst, n.highlightLast]);
+        if (code.dataset.signature !== signature) {
+          code.style.top = n.firstLine * 20 + 'px';
+          code.replaceChildren(...n.lines.map((line, index) => {
+            const row = element('div', 'source-line');
+            const number = n.firstLine + index;
+            row.dataset.line = number;
+            row.classList.toggle('source-selected', number >= n.highlightFirst && number <= n.highlightLast);
+            const gutter = element('span', 'source-number');
+            text(gutter, number + 1);
+            const content = element('span');
+            text(content, line || ' ');
+            row.append(gutter, content);
+            return row;
+          }));
+          code.dataset.signature = signature;
+        }
+        if (changed || e.dataset.scrollRevision !== String(n.scrollRevision)) {
+          e.dataset.scrollRevision = n.scrollRevision;
+          e.scrollTop = Math.max(0, n.scrollLine - 3) * 20;
+        }
+        break;
+      }
       case 'canvas':if(n.image&&e.firstChild.src!==n.image)e.firstChild.src=n.image;if(!e.children[1])e.append(element('div','canvas-actions'));appendChildren(e.children[1],n.actions||[]);break;
       case 'tree':renderTree(e,n.nodes,!!n.checks);e.querySelectorAll('input').forEach(input=>input.disabled=!n.enabled);break;
       case 'tabs': {

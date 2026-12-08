@@ -8,6 +8,8 @@ internal static class Program
     private static int Main()
     {
         (string Name, Action Run)[] tests = [
+            ("source viewport rejects stale document and removed control input", SourceViewportChecks.DocumentIdentityGuardsReadOnlyScrolling),
+            ("game installation selection owns launch and attachment paths", GameInstallationChecks.SelectionOwnsLaunchAndAttachmentPath),
             ("browser identities follow the complete owner tree", BrowserLifetimeChecks.RetainedIdsFollowTheCompleteOwnerTree),
             ("browser identities prune disposed roots without projection", BrowserLifetimeChecks.DisposedRootsArePrunedWithoutProjection),
             ("checkpoint list filters account, category and search fields", PracticeSaveListChecks.FiltersAccountCategoryAndSearch),

@@ -110,6 +110,7 @@ The normal native build and fixture runner include these focused checks:
 | `VolumeOutlineGeometryTests.exe` | Exact dash endpoints, precedence, subdivisions and payloads |
 | `ViewGeometryTests.exe` | Camera visibility, picking and candidate ordering |
 | `VolumeHistoryTests.exe` | Retained geometry generations and release |
+| `AiFreezeTests.exe` | Global admission, new spawns, owned restoration, generations and unavailable observations with synthetic engine callbacks |
 
 Each includes its production owner first. Value/computation fixtures compile
 without Windows or Vulkan; the reader fixture uses Win32 without the Vulkan
@@ -151,6 +152,33 @@ Inspect the generated screenshots as well as the exit status. These checks cover
 browser events, windows and DPI scaling; they are outside the PR workflow.
 Live game, per-patch behavior, GPU rendering and performance acceptance still
 need their own measurements and observations.
+
+## Feedback feature checks
+
+Launcher fixtures include executable-profile migration/selection, deterministic
+dossier input policy and raw entity source/archive validation. ScreenState checks
+cover selection ownership and vector projection. The focused real WebView profile
+workflow uses isolated synthetic executables and does not launch a game:
+
+```powershell
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-profiles --installations-only
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-entities --entity-source-only
+```
+
+Read-only production probes can inspect an explicitly supplied local executable
+and current-map source. They do not execute the game, change archives or print
+game asset text:
+
+```powershell
+dotnet run --project Tests/Launcher/LauncherTests.csproj --configuration Release -- --installation-profile '<absolute-game-exe>'
+dotnet run --project Tests/Launcher/LauncherTests.csproj --configuration Release -- --entity-source-probe '<absolute-game-exe>' 'game/sp/e1m1_intro/e1m1_intro'
+```
+
+See [the feedback acceptance record](docs/user-feedback-acceptance.md) for final
+results, supported scope and separate Windows 11/in-game acceptance.
+The [source adapter record](docs/entity-source.md) explains active archive
+selection; the [input and AI record](docs/user-feedback-input-ai.md) documents
+the experimental workaround, global command and offline image-audit command.
 
 ## Full local build and output
 

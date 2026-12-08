@@ -103,6 +103,17 @@ internal sealed class ScreenStateAdapter : IDisposable
                 node["collapsible"] = label.FindForm()?.WorkspaceDescription.CollapseLongText != false
                     && label.Font.SizeInPoints <= 9.5f && label.Text.Length > 220;
                 node["small"] = label.Font.SizeInPoints <= 9.5f || label.Text.Length > 160; break;
+            case UiSourceText source:
+                node["kind"] = "source";
+                node["document"] = source.DocumentId;
+                node["totalLines"] = source.TotalLines;
+                node["firstLine"] = source.FirstLine;
+                node["lines"] = source.Lines;
+                node["highlightFirst"] = source.HighlightFirst;
+                node["highlightLast"] = source.HighlightLast;
+                node["scrollLine"] = source.ScrollLine;
+                node["scrollRevision"] = source.ScrollRevision;
+                break;
             case UiInput text:
                 node["kind"] = text.Multiline ? "textarea" : "text"; node["value"] = text.Text;
                 node["readonly"] = text.ReadOnly; node["maxLength"] = text.MaxLength;
@@ -207,6 +218,12 @@ internal sealed class ScreenStateAdapter : IDisposable
         }
         if (!entry.Dirty) return entry.Image;
         if (control.Width <= 0 || control.Height <= 0) return "";
+        if (control.BrowserSvg is { } svg)
+        {
+            string vector = "data:image/svg+xml;base64," + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(svg));
+            _pictures[control] = (false, vector);
+            return vector;
+        }
         using var bitmap = new Bitmap(control.Width, control.Height);
         control.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size));
         using var stream = new MemoryStream(); bitmap.Save(stream, ImageFormat.Png);
@@ -283,6 +300,11 @@ internal sealed class ScreenStateAdapter : IDisposable
             case "more" when control is UiTable grid: _limits[grid] = Math.Min(grid.RowCount, _limits.GetValueOrDefault(grid, 200) + 200); break;
             case "mouse" when control is UiPlot plot:
                 Mouse(plot, message);
+                break;
+            case "source-scroll" when control is UiSourceText source:
+                if (message.TryGetProperty("document", out var document) && document.GetString() == source.DocumentId
+                    && message.TryGetProperty("line", out var line) && line.TryGetInt32(out int firstLine))
+                    source.RequestViewport(firstLine);
                 break;
         }
         _form.Workspace?.Publish(true);

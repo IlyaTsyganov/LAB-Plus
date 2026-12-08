@@ -72,6 +72,15 @@ body{font-family:'LP UI';font-size:16px}
 #labplus-refined .control-list-row .control-check{flex:1;min-height:26px}
 #labplus-refined .control-canvas{background:var(--lr-panel);border-top:1px solid var(--lr-line);overflow:hidden;min-height:180px}
 #labplus-refined .control-canvas img{display:block;width:100%;height:auto;touch-action:none;user-select:none}
+#labplus-refined .control-source{height:320px;overflow:auto;position:relative;background:#1d1d1d;border:1px solid var(--lr-line);font:13px/20px Consolas,monospace;white-space:pre;tab-size:4;outline-offset:2px}
+#labplus-refined .source-spacer{position:relative;min-width:100%}
+#labplus-refined .source-lines{position:absolute;left:0;min-width:100%;width:max-content}
+#labplus-refined .source-line{height:20px;min-width:100%;padding-right:16px;box-sizing:border-box}
+#labplus-refined .source-number{display:inline-block;width:64px;text-align:right;padding-right:16px;box-sizing:border-box;color:var(--lr-muted);user-select:none}
+#labplus-refined .source-selected{background:#5b461c;color:#fff4ce;box-shadow:inset 3px 0 #e7b958}
+#labplus-refined .control-source,#labplus-refined .control-source *{font-family:Consolas,'Courier New',monospace!important;line-height:20px!important}
+#labplus-refined .control-source{overflow-anchor:none}
+#labplus-refined [data-presentation="entity-source-status"]{overflow-wrap:anywhere}
 #labplus-refined .control-canvas{position:relative}
 #labplus-refined .canvas-actions{position:absolute;right:8px;top:4px}
 #labplus-refined .canvas-actions .lr-btn{font-size:12px;min-height:26px;padding:3px 8px;background:var(--lr-elevated)}
@@ -171,7 +180,7 @@ body{font-family:'LP UI';font-size:16px}
 #labplus-refined .lr-meter-row input[type=number]{width:100%}
 #labplus-refined .lr-sign-option{display:flex;align-items:center;gap:5px;font-size:11px;white-space:nowrap;color:var(--lr-muted);margin-top:2px;line-height:20px}
 #labplus-refined .lr-sign-option input{accent-color:var(--lr-action);width:13px;height:13px;margin:0}
-#labplus-refined .lr-lab-options{margin-top:12px}
+#labplus-refined .lr-lab-options{margin-top:12px;position:relative}
 #labplus-refined .lr-lab-fixes{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
 #labplus-refined .lr-lab-fixes .lr-toggle{padding:10px 0;border-bottom:1px solid var(--lr-line)}
 #labplus-refined .lr-lab-fixes .lr-small{display:block;max-width:300px}
@@ -266,7 +275,7 @@ body{font-family:'LP UI';font-size:16px}
   #labplus-refined [data-presentation="saves-actions"]>[data-presentation="saves-primary"]:nth-child(2){grid-column:1!important;grid-row:2!important}
   #labplus-refined [data-presentation="saves-actions"]>[data-presentation="saves-primary"]:nth-child(3){grid-column:2!important;grid-row:2!important}
 }
-#labplus-refined [data-action=choose]{width:40px}
+#labplus-refined .lr-gamebar [data-action=choose]{width:40px}
 #labplus-refined .lr-trigger-actions{display:flex;justify-content:flex-end;margin-top:8px}
 #labplus-refined .lr-trigger-actions .lr-btn{min-height:28px;padding:3px 12px;font-size:12px!important}
 #labplus-refined .lr-content:focus,#labplus-refined .research-content:focus{outline:none}
@@ -297,3 +306,13 @@ body{font-family:'LP UI';font-size:16px}
 #labplus-refined [data-presentation="finisher-legends"]:has(> .control-group:only-child){grid-template-columns:minmax(0,1fr)!important}
 #labplus-refined [data-presentation="finisher-legends"]>.control-group:only-child{grid-column:1!important}
 #labplus-refined [data-presentation="finisher-rune-note"]{color:var(--lr-gold);border-left:2px solid currentColor;padding-left:10px}
+
+#labplus-refined .lr-installations{display:grid;gap:10px}
+#labplus-refined .lr-installations[open]{margin-top:12px}
+#labplus-refined .lr-installations>summary{position:absolute;top:13px;right:14px;margin:0;font-size:12px;line-height:21.6px;max-width:65%}
+#labplus-refined .lr-installations .lr-toggle .lr-small{display:block}
+#labplus-refined .lr-installations summary{cursor:pointer}
+#labplus-refined .lr-installation-controls{display:flex;align-items:end;gap:10px;flex-wrap:wrap}
+#labplus-refined .lr-installation-controls .lr-path-field{flex:1;min-width:170px}
+#labplus-refined .lr-installation-controls .lr-btn{width:auto;min-width:max-content;flex:0 0 auto;white-space:nowrap}
+#labplus-refined #installation-path{overflow-wrap:anywhere;user-select:text}

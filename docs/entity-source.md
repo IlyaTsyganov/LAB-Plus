@@ -1,0 +1,134 @@
+# Entity Links: vector graph and level source
+
+Entity Links projects its graph as SVG paths, rectangles and text. The browser
+receives no embedded bitmap for this plot. Existing cursor-anchored zoom,
+right-button pan, node selection and Fit graph retain the same world coordinates.
+Other research plots keep their existing rendering contracts.
+
+The **Adjacent links** view keeps the selected entity's immediate incoming and
+outgoing neighbors. **Full logic chain** follows the entire connected component
+of observed references in both directions. Strongly connected components place
+cycles together; shared nodes appear once, and arrows retain their actual
+direction. Parallel fields share an arrow while retaining their field evidence.
+Only observed references are shown: the native walker does not distinguish
+execution links from structural or owner pointers. For example, `owners[0]`
+is an existing verified trigger-to-encounter relationship, so excluding every
+owner field would also remove relevant links. The UI states this boundary and
+does not claim that reference connectivity proves script execution or causality.
+
+The chain displays at most 200 nodes and 800 reference fields. Breadth-first
+admission retains the selected node and nearest connected hops before more
+distant fanout. Visible counts show displayed/connected totals and `LIMITED`
+when a display or native scan limit applies. A structural hub can exhaust that
+budget; the view then explicitly shows a partial observed chain. Zoom, pan,
+Fit graph and selecting another entity remain available in either mode.
+
+The source panel reads `maps/<current map>.entities` from the selected game
+installation. It displays the original text through bounded 220-line windows,
+with line numbers and full-file scrolling. The document stays in the Game-owned
+source adapter/model; browser code renders literal text and requests viewports.
+It does not read files, write settings or interpret entity text as HTML.
+
+With Follow crosshair enabled, the volume inspector's exact graph key selects
+the corresponding entity. A highlight requires one unique `entityDef` name and
+the same declared/runtime class. The outer entity block is highlighted and
+scrolled into view. Strings, comments, reference fields, substring matches,
+duplicate names and class mismatches cannot select a declaration. Losing the
+crosshair selection clears its highlight; manual selection and Go to selected
+entity remain available.
+
+## Installation adapter and asset selection
+
+The adapter checks the exact meathook override path under `overrides/maps/`,
+then the current map's `.resources` references from `base/packagemapspec.json`.
+It reads only the archive tables and requested payload, with bounded ranges.
+The supported IDCL table versions are 12 and 13.
+
+Package order alone cannot select the active asset. The adapter reads
+`generated/buildgame/container.mask` inside `meta.resources`, identifies each
+archive by FarmHash64 of its metadata, and tests the asset's exact entry bit.
+Disabled entries are excluded. If mods enable duplicates, the first matching
+archive in the package specification's `files` array has priority. Numeric
+`_patch` suffixes do not determine order. Missing masks, unknown metadata hashes,
+all-disabled assets, invalid data and unresolved ties stay explicitly unavailable.
+Corruption does not silently select an older source.
+
+The format/selection evidence is documented by the
+[container-mask research notes](https://wiki.eternalmods.com/books/eternal-reverse-engineering-file-formats/page/containermask),
+[archive structures and hashing implementation](https://github.com/FlavorfulGecko5/EntityAtlan/blob/3703ac45f2b914217d6b5f404bf756fdb4a72907/common/src/archives/ResourceStructs.cpp),
+and [EternalResourceExtractor](https://github.com/brunoanc/EternalResourceExtractor/blob/main/extract.cpp).
+The managed metadata hash adapts Google's stable `farmhashna` algorithm; its
+[MIT notice](../Assets/licenses/farmhash-MIT.txt) is included in runtime packages.
+
+Compressed archive payloads and the inner entity envelope use
+`OodleLZ_Decompress` from the selected installation's absolute
+`oo2core_8_win64.dll` path. Dependency lookup is restricted to that DLL's directory
+and Windows system libraries. The handle is released after decoding; no Oodle
+binary is redistributed. Missing/failed decoding returns an unavailable result.
+
+The document identity includes executable path, process, runtime map and world
+identity. File stamps cover source paths, package metadata, archives, container
+mask and the decoding library. Changes clear the old document and trigger a new
+read. A result is published only if its context and source stamps still match.
+Closing cancels pending work; late results cannot revive the screen. Retired
+document scroll messages are ignored.
+
+## Limits
+
+This is installation source text, **not a live runtime dump**. Runtime-spawned
+entities, modified runtime state and changes made after a map was loaded can
+differ from disk. Exact name/class correspondence locates a declaration; it does
+not claim the source text contains the entity's current memory state.
+
+Open extracted `.entities` accepts a file whose basename matches the current
+map. The UI explicitly identifies it as manually selected: the user must verify
+its map and installation. This fallback does not claim that a basename proves
+the file is the game's active source. Changes and Reload source retain that
+choice for the same map/installation; Use installation source explicitly switches
+back. A context change clears the manual choice. An arbitrary extracted file
+placed in `base/maps/` is not automatically preferred over verified archives.
+
+Payload/metadata reads are limited to 64 MiB, package JSON to 16 MiB, text to
+one million lines and a line to 16,384 characters. Unsupported binary encoding,
+oversized data and malformed/partial text produce explicit unavailability.
+No game, archive, override or save file is written.
+
+## Verification on 2026-12-08
+
+Launcher fixtures cover lexical structure, comments/strings, exact identity,
+ambiguous declarations, class scope, bounded windows, malformed files, archive
+range validation, container-mask overrides, package priority, cancellation and
+installation/map/file changes. Screen-state fixtures cover read-only source
+projection, document identity and rejected retired scroll input.
+
+The real WebView scenario uses fictional entities and an isolated installation.
+It checks SVG paths/text without embedded raster content, zoom, literal text,
+exact highlight/scroll, navigation through the full virtual document and clearing
+on map, installation, missing-file and process changes. Screenshots cover the
+source selection and vector graph at 100%, 125% and 150% browser scale.
+The browser scenario also checks the two graph modes, a third-hop relay and
+cycle without duplicated boxes, plus manual-file reload/change/missing/recovery.
+Pure projection fixtures cover transitive reachability, SCC layers, shared nodes,
+parallel fields, self-cycles, stable node/edge reordering and both display limits.
+
+Read-only production-adapter probes on installed **Hell on Earth** assets gave:
+
+| Retail installation | Declarations | Lines |
+| --- | ---: | ---: |
+| 1.1 | 6,659 | 430,956 |
+| 3.1 | 9,894 | 530,517 |
+| 5.1 | 9,891 | 529,165 |
+| 6.66 Rev 2.2 | 9,897 | 544,763 |
+| 6.66 Rev 3 | 9,897 | 544,763 |
+| 6.66 Rev 3.2 | 9,897 | 544,763 |
+
+These probes read archives and invoke the installed decompressor. They start no
+game or Steam process, write no installation data and export no game text. They
+verify the production source adapter on those six installations and that one
+map, not every map/build or actual volume-inspector synchronization in gameplay.
+Reproduce with:
+
+```powershell
+dotnet run --project Tests/Launcher/LauncherTests.csproj --configuration Release -- --entity-source-probe <absolute-game-exe> game/sp/e1m1_intro/e1m1_intro
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/entity-source-qa --entity-source-only
+```

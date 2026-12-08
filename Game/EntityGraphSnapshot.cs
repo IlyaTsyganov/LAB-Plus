@@ -71,7 +71,7 @@ public sealed record EntityGraphSnapshot(int Process, DateTimeOffset Captured, s
         {
             if (line.Length > 2048) return null;
             var cells = line.Split('\t');
-            if (cells.Length != 5 || cells.Any(cell => cell.Length > 512)) return null;
+            if (cells.Length != 5 || cells.Any(cell => cell.Length > 512 || cell.Any(character => character < 32))) return null;
             if (cells[0] == "N")
             {
                 if (nodes.Count >= 32768 || !KeyValid(cells[1]) || cells[3].Length == 0

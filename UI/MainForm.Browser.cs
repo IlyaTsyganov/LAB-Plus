@@ -11,7 +11,10 @@ internal sealed partial class MainForm
         projectileMode = _settings.ShowSharedShotCollision ? "allClips" : _settings.TrimShotCollision ? "trimOverlap" : "shotOnly", world = _worldCollision.Checked, triggers = _triggers.Checked, walls = _invisibleWalls.Checked,
         inspector = _inspector.Checked, disabled = _disabledVolumes.Checked, history = _volumeHistory.Checked,
         style = _outlines.Checked ? "Outlines" : "Filled", distance = (int)_distanceInput.Value,
-        gamePath = _settings.GameExecutablePath, gameVersion = _gameVersion.Text.Replace("Version: ", "", StringComparison.Ordinal),
+        gamePath = _settings.SelectedGamePath, gameVersion = _gameVersion.Text.Replace("Version: ", "", StringComparison.Ordinal),
+        gameInstallations = _settings.GameInstallations.Select(item => new { item.Id, item.DisplayName, item.Name, item.ExecutablePath, item.DetectedVersion }).ToArray(),
+        selectedGameInstallationId = _settings.SelectedGameInstallationId, canEditGameInstallations = CanEditGameInstallations,
+        altTabDossierWorkaroundEnabled = _settings.AltTabDossierWorkaroundEnabled,
         gameStatus = _gameStatus.Text, viewerStatus = _viewerStatus.Text, desruStatus = _desruStatus.Text,
         canLaunch = _launchButton.Enabled, launchStatus = _launchStatus, preview = _preview,
         appearances = new { shots = _settings.ShotAppearance, world = _settings.WorldAppearance, triggers = _settings.TriggerAppearance, walls = _settings.WallAppearance, inspector = _settings.InspectorAppearance },
@@ -33,6 +36,16 @@ internal sealed partial class MainForm
                 break;
             case "lab-setting":
                 ApplyLabSetting(message);
+                break;
+            case "game-installation":
+                ChangeGameInstallation(message);
+                break;
+            case "preference":
+                if (message.GetProperty("name").GetString() == "altTabDossierWorkaroundEnabled")
+                {
+                    _settings.AltTabDossierWorkaroundEnabled = message.GetProperty("value").GetBoolean();
+                    SaveSettings();
+                }
                 break;
             case "appearance":
                 ApplyAppearance(message);

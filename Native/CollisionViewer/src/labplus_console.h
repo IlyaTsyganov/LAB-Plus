@@ -4,10 +4,13 @@
 #include <bcrypt.h>
 #pragma comment(lib,"bcrypt.lib")
 static void printActiveEncounters(const MeathookHudApi& api);
+static void runAiFreezeCommand(const MeathookHudApi& api, const std::vector<std::string>& args);
+static void pollAiFreeze(const MeathookHudApi& api, const GameProfile& profile, bool available);
 
 struct LabCommandDefinition { const char* name; const char* usage; bool legacy=false; };
 static constexpr LabCommandDefinition labCommandDefinitions[]{
     {"labplus_commands_list","List LAB Plus cvars and action commands"},
+    {"labplus_ai_freeze","[0|1] - query global AI freeze; 1 freezes living hostile AI and new spawns, 0 thaws LAB-owned actors; retail 1.1 only; engine eligibility applies"},
     {"labplus_encounters_list","List active encounter managers with reference names"},
     {"labplus_debughud_scale","[0.5..3] - query or set DebugHUD text scale"},
     {"labplus_load_last_save","Reload the last successfully loaded LAB Plus archive for the current account, patch and campaign"},
@@ -67,6 +70,7 @@ static bool validLabArguments(const std::vector<std::string>& input) {
     auto args=normalizeLabArguments(input);
     if(args.empty()) return false;
     const std::string& command=args[0];
+    if(command=="labplus_ai_freeze") return args.size()==1 || (args.size()==2 && (args[1]=="0" || args[1]=="1"));
     if(command=="labplus_debughud_scale") {
         float value=1; return args.size()==1||(args.size()==2&&parseDebugHudScale(args[1],value));
     }
@@ -296,7 +300,8 @@ class LabConsole {
         if(printLabSettingQuery(*self->api,args,(researchDirectory()/L"viewer.ini").wstring())) return;
         if(printLabTriggerQuery(*self->api,args,(researchDirectory()/L"viewer.ini").wstring())) return;
         args=normalizeLabArguments(args);
-        if(args[0]=="labplus_load_last_save") {
+        if(args[0]=="labplus_ai_freeze") { runAiFreezeCommand(*self->api,args); }
+        else if(args[0]=="labplus_load_last_save") {
             self->api->consolePrint("labplus_load_last_save: %s\n",self->beginSaveCommand());
         }
         else if(printDebugHudScaleQuery(*self->api,args)) {}
@@ -310,6 +315,7 @@ class LabConsole {
         auto saveReply=pollSaveCommand(available);
         if(!saveReply.empty()) api->consolePrint("labplus_load_last_save: %s\n",saveReply.c_str());
         const auto* profile=currentGameProfile(); if(!profile) return;
+        pollAiFreeze(*api,*profile,available);
         if(commandsRegistered) {
             if(!settingsAsCommands&&available&&!cvars.ready()&&!cvars.blocked()&&GetTickCount64()>=cvarsRetryAt) {
                 cvarsRetryAt=GetTickCount64()+2000;

@@ -192,6 +192,12 @@ internal static class ProjectionPolicyChecks
     {
         string image = state.GetProperty("image").GetString()!;
         using var stream = new MemoryStream(Convert.FromBase64String(image[(image.IndexOf(',') + 1)..]));
+        if (image.StartsWith("data:image/svg+xml;", StringComparison.Ordinal))
+        {
+            var svg = System.Xml.Linq.XDocument.Load(stream).Root!;
+            Require(!svg.Descendants().Any(node => node.Name.LocalName == "image"), "Graph SVG contains an embedded raster image.");
+            return new Size((int)svg.Attribute("width")!, (int)svg.Attribute("height")!);
+        }
         using var bitmap = Image.FromStream(stream);
         return bitmap.Size;
     }

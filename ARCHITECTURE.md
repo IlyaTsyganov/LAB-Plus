@@ -288,6 +288,40 @@ checks, Steam ordering, saved formats and existing protocol identity checks duri
 refactors. Keep vendored Vulkan headers, generated font/shader data and historical
 research evidence separate from application code cleanup.
 
+## Executable installations and entity source
+
+`Configuration/GameInstallation.cs` stores installation identities, names and
+the selected profile in the main preferences. `Game/GameInstallationProfiles.cs`
+coordinates selection and uses `GameExecutableInfo` for version detection. The
+legacy `GameExecutablePath` remains a compatibility mirror of the selection.
+Presentation synchronizes the selected path into the existing HUD monitor; game
+launch and process attachment use that same selection. Stored version labels
+never authorize a hook or replace the existing executable/layout guards.
+
+`Game/AltTabDossierPolicy.cs` owns the optional focus-transition policy with an
+explicit clock. `Game/GameDossierInputWorkaround.cs` is its Windows adapter,
+polled by the verified game monitor. The setting defaults off; Windows 11
+gameplay verification remains required.
+
+`ai_freeze_session.h` owns explicit per-actor and global freeze admission and
+restoration state. `ai_freeze.h` validates the audited retail 1.1 code, reflected
+layouts and current actor identities and supplies engine operations only on the
+game callback. Native console dispatch exposes the global command. Background
+workers and shutdown destructors never invoke its engine operations.
+
+Entity Links supplies SVG through the plot's optional vector projection, retaining
+the existing generic pointer contract. `Game/EntityTextDocument.cs` indexes exact
+authored declarations without I/O. `Game/LevelEntitySource.cs` reads bounded
+installation files/archives and uses that installation's Oodle library without
+redistributing it. `EntityGraphForm` owns the asynchronous source read, cancellation,
+installation/process/map identity, selection and source viewport. The browser
+receives bounded line windows and requests scrolling through `UiSourceText`; it
+does not read game files. Missing or ambiguous source data never produces an
+approximate entity highlight.
+
+See [the feedback acceptance record](docs/user-feedback-acceptance.md) for the
+change's evidence and outstanding gameplay checks.
+
 ## Acceptance evidence
 
 Architecture fixtures protect managed dependency direction; behavioral fixtures

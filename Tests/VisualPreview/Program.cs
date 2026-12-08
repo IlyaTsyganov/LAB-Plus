@@ -28,6 +28,14 @@ internal static class Program
             try
             {
                 await main.Workspace!.Ready.WaitAsync(TimeSpan.FromSeconds(30));
+                if (args.Contains("--installations-only"))
+                {
+                    await GameInstallationChecks.Run(main, data, output); exit = 0; return;
+                }
+                if (args.Contains("--entity-source-only"))
+                {
+                    await EntitySourceChecks.Run(main, output); exit = 0; return;
+                }
                 if (args.Contains("--workspace-prepare-only"))
                 {
                     await WorkspacePrepareChecks.Run(main); exit = 0; return;
@@ -73,6 +81,8 @@ internal static class Program
                 await WorkspacePrepareChecks.Run(main);
                 await BrowserLifetimeChecks.Run(main);
                 await Settle(main); await CompactChecks.Run(main,data,output);
+                await GameInstallationChecks.Run(main, data, output);
+                await EntitySourceChecks.Run(main, output);
                 await SliderSettingsChecks.Run(main, data, milliseconds => settingsClock += milliseconds);
                 await Capture(main, output, "main-viewer");
                 var checks = new List<object>();
@@ -381,8 +391,11 @@ internal static class Program
     { using var stream = File.Create(Path.Combine(directory, name + ".png")); await form.Workspace!.Browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream); }
     private static async Task<JsonElement> Inspect(LabPlusForm form, string name)
     {
+        if (JsonSerializer.Deserialize<bool>(await Script(form,
+            "[...document.querySelectorAll('.control-source,.control-source *')].every(e=>getComputedStyle(e).fontFamily.includes('monospace'))")) != true)
+            throw new Exception("Raw source must retain its readable monospace font in " + name);
         if(JsonSerializer.Deserialize<bool>(await Script(form,"document.activeElement.closest('.window-actions')!==null")))throw new Exception("Window activation focused the minimize/maximize controls in "+name);
-        string json = await Script(form, "JSON.stringify({width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth,fonts:[...new Set([...document.querySelectorAll('.lr-app *')].filter(e=>e.getClientRects().length).map(e=>getComputedStyle(e).fontFamily))],gradient:getComputedStyle(document.querySelector('.lr-app')).backgroundImage,controls:document.querySelectorAll('button,input,select,textarea').length,metrics:[...document.querySelectorAll('.lr-brand,.lr-nav,.lr-heading,.lr-subtitle,.lr-panel-title,.lr-caption,.lr-toggle,.lr-range-label,.lr-range,.lr-inspector,.lr-advanced,.lr-game,.lr-statusbar')].map(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return{cls:e.className,x:r.x,y:r.y,w:r.width,h:r.height,font:s.fontSize,line:s.lineHeight,fontWeight:s.fontWeight,margin:s.margin,pad:s.padding}}),panels:[...document.querySelectorAll('.lr-panel')].map(e=>({x:e.getBoundingClientRect().x,y:e.getBoundingClientRect().y,width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height}))})");
+        string json = await Script(form, "JSON.stringify({width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth,fonts:[...new Set([...document.querySelectorAll('.lr-app *')].filter(e=>e.getClientRects().length&&!e.closest('.control-source')).map(e=>getComputedStyle(e).fontFamily))],gradient:getComputedStyle(document.querySelector('.lr-app')).backgroundImage,controls:document.querySelectorAll('button,input,select,textarea').length,metrics:[...document.querySelectorAll('.lr-brand,.lr-nav,.lr-heading,.lr-subtitle,.lr-panel-title,.lr-caption,.lr-toggle,.lr-range-label,.lr-range,.lr-inspector,.lr-advanced,.lr-game,.lr-statusbar')].map(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return{cls:e.className,x:r.x,y:r.y,w:r.width,h:r.height,font:s.fontSize,line:s.lineHeight,fontWeight:s.fontWeight,margin:s.margin,pad:s.padding}}),panels:[...document.querySelectorAll('.lr-panel')].map(e=>({x:e.getBoundingClientRect().x,y:e.getBoundingClientRect().y,width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height}))})");
         string raw = JsonSerializer.Deserialize<string>(json)!;
         using var document = JsonDocument.Parse(raw);
         var result = document.RootElement;

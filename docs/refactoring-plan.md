@@ -210,3 +210,20 @@ OpenForms сами по себе не доказывают утечку; отд�
 
 В этом продолжении не запускаются игра, Steam или операции с реальными
 сохранениями. `main`, исходные базы PR #2–9 и релизы сохраняются.
+
+## User feedback candidate — 2026-12-08
+
+`codex/user-feedback-profiles-input-entities` starts from the experimental branch
+at `5b20687fe33cb1e5a2dc005b1bb6ca74fec26481`. It prepares persistent executable
+profiles, an optional Windows 11 dossier workaround, a guarded global native
+freeze-action command for retail 1.1, vector Entity Links with Adjacent links /
+Full logic chain views, and exact current-level source selection.
+
+The [feedback acceptance record](user-feedback-acceptance.md) lists the component
+boundaries, independent review, local builds/fixtures, browser screenshots,
+30-file test package and separate gameplay checks. The draft review targets
+`codex/refactored-experimental`; that source branch, `main`, original PR bases
+and releases are not changed by this work. The PR records its exact published
+HEAD and remote CI result. No new game/Steam session or real save operation was
+performed. Windows 11 and actual freeze-action behavior still require gameplay
+acceptance on the stated supported scope.
