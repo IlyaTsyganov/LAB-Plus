@@ -310,11 +310,14 @@ explicit clock. `Game/GameDossierInputWorkaround.cs` is its Windows adapter,
 polled by the verified game monitor. The setting defaults off; Windows 11
 gameplay verification remains required.
 
-`ai_freeze_session.h` owns explicit per-actor and global freeze admission and
-restoration state. `ai_freeze.h` validates the audited retail 1.1 code, reflected
-layouts and current actor identities and supplies engine operations only on the
-game callback. Native console dispatch exposes the global command. Background
-workers and shutdown destructors never invoke its engine operations.
+`ai_freeze_cvar_gate.h` owns captured process-global AI settings and grouped
+acquisition/restoration. `ai_freeze.h` validates the audited retail 1.1 native
+thinking/physics gates, canonical cvar bindings and setter ABI. It changes the
+engine settings only through the normal setter on the game callback; it does not
+write actor state or call script-freeze/physics-wake functions. Acquiring requires
+fresh advancing gameplay observations. Releasing process-global configuration
+also works during pause/loading, without dereferencing old map entities. Native
+console dispatch only queues requests or a fresh read-only query.
 
 Entity Links supplies SVG through the plot's optional vector projection, retaining
 the existing generic pointer contract. `Game/EntityTextDocument.cs` indexes exact

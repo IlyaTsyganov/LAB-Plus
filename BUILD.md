@@ -110,7 +110,7 @@ The normal native build and fixture runner include these focused checks:
 | `VolumeOutlineGeometryTests.exe` | Exact dash endpoints, precedence, subdivisions and payloads |
 | `ViewGeometryTests.exe` | Camera visibility, picking and candidate ordering |
 | `VolumeHistoryTests.exe` | Retained geometry generations and release |
-| `AiFreezeTests.exe` | Global admission, new spawns, owned restoration, generations and unavailable observations with synthetic engine callbacks |
+| `AiFreezeTests.exe` | Grouped AI cvar capture, owned/borrowed restoration, partial delivery, foreign binding/value changes and pause/loading lifecycle with synthetic callbacks |
 
 Each includes its production owner first. Value/computation fixtures compile
 without Windows or Vulkan; the reader fixture uses Win32 without the Vulkan

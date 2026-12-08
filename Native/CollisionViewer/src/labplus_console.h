@@ -10,7 +10,7 @@ static void pollAiFreeze(const MeathookHudApi& api, const GameProfile& profile, 
 struct LabCommandDefinition { const char* name; const char* usage; bool legacy=false; };
 static constexpr LabCommandDefinition labCommandDefinitions[]{
     {"labplus_commands_list","List LAB Plus cvars and action commands"},
-    {"labplus_ai_freeze","[0|1] - query global AI freeze; 1 freezes living hostile AI and new spawns, 0 thaws LAB-owned actors; retail 1.1 only; engine eligibility applies"},
+    {"labplus_ai_freeze","[0|1] - query current/original global AI gates; 1 pauses AI Think and movement using ai_enable/ai_enablePhysics, 0 restores only owned original values; retail 1.1 only"},
     {"labplus_encounters_list","List active encounter managers with reference names"},
     {"labplus_debughud_scale","[0.5..3] - query or set DebugHUD text scale"},
     {"labplus_load_last_save","Reload the last successfully loaded LAB Plus archive for the current account, patch and campaign"},

@@ -227,66 +227,69 @@ static void checkTriggerValueQueries(const MeathookHudApi& api,const std::wstrin
     expect(!printLabTriggerQuery(api,{"labplus_trigger_set","idTrigger","0"},ini)&&!printLabTriggerQuery(api,{"labplus_trigger_set","idTrigger;quit"},ini),
         "value writes and invalid classes are not swallowed by the query handler");
 }
-// Exercises the actual read-only native adapter against synthetic owned memory.
-// No audited game code is executed and no running process is opened.
-static void checkAiFreezeObservationAdapter() {
-    std::vector<unsigned char> image(0x6170000), actor(0x15000), state(0x200),
-        volatileState(0x13000), controller(0x100), fsm(0x200), blackboard(0xc00),
-        map(0x62000), system(0x100), entry(32), havok(0x21028), world(0x880), bodies(0xb0);
+static uintptr_t aiGateBinding = 0;
+static unsigned aiGateWrites = 0;
+static void* captureAiGateFind(void*, const char*) { return reinterpret_cast<void*>(aiGateBinding); }
+static void captureAiGateSet(void*, const char* name, const char* text, int) {
+    ++aiGateWrites;
+    auto* variable = reinterpret_cast<void*>(aiGateBinding);
+    uintptr_t data = 0; memcpy(&data, variable, sizeof(data));
+    put(reinterpret_cast<void*>(data), 0, reinterpret_cast<uintptr_t>(text));
+    put(reinterpret_cast<void*>(data), 8, atoi(text));
+    expect(!strcmp(name, "ai_enablePhysics"), "AI gate setter addresses only the verified configuration name");
+}
+// Exercises the actual process-global cvar adapter against synthetic owned
+// memory and captured setter callbacks. No game code/process is executed.
+static void checkAiFreezeCvarAdapter() {
+    std::vector<unsigned char> image(0x6130000), system(64);
     auto address=[](auto& bytes) { return reinterpret_cast<uintptr_t>(bytes.data()); };
     auto base=address(image);
-    auto type=[&](size_t vt,size_t getter,size_t info,const char* name) {
-        put(image.data(),vt+16,base+getter);
-        const unsigned char code[]{0x48,0x8d,0x05,0,0,0,0,0xc3};
-        memcpy(image.data()+getter,code,sizeof(code));
-        put(image.data(),getter+3,int32_t(info-getter-7)); put(image.data(),info,reinterpret_cast<uintptr_t>(name));
-    };
-    type(0x26e3348,0x10000,0x11000,"idAI2");
-    type(0x20000,0x10020,0x11020,"idShared_MoveTowardEntity");
-    put(actor.data(),0,base+0x26e3348); put(actor.data(),0x58a0,address(volatileState));
-    put(actor.data(),0x12b0,int64_t(-1));
-    put(volatileState.data(),0x84b0,address(controller)); put(volatileState.data(),0xcc10,address(blackboard));
-    put(volatileState.data(),0x12788,1.0f); put(volatileState.data(),0x1278c,221);
-    put(controller.data(),0,base+0x271ade8); put(controller.data(),0x58,address(fsm));
-    put(image.data(),0x271ade8+0x20,base+0x1b02b20); put(fsm.data(),0,base+0x2717c08);
-    put(fsm.data(),0x128,address(state)); put(state.data(),0,base+0x20000);
-    put(image.data(),aiFreezeBlackboardAtomRva,reinterpret_cast<uintptr_t>("frozen"));
-    put(volatileState.data(),0x18,base+0x26fb210);
-    put(image.data(),0x26fb210+0x108,base+0xa43aa0); put(image.data(),0x26fb210+0x110,base+0xa49040);
-    put(image.data(),0x26fb210+0x5e8,base+0xa44ad0);
-    put(image.data(),0x26e3348+0x490,base+0x103a450); put(image.data(),0x26e3348+0x4a0,base+0x103a9c0);
-    put(volatileState.data(),0x18+0x80,address(havok)); put(havok.data(),0x21020,address(world));
-    put(world.data(),0x30,uint32_t(1)); put(world.data(),0x28,address(bodies));
-    put(bodies.data(),0x44,uint8_t(2)); put(bodies.data(),0x78,uint32_t(1));
-    put(image.data(),kProfile11.gameSystemRva,address(system)); put(system.data(),0x50,address(map));
-    put(map.data(),kProfile11.mapEntitiesOffset,address(entry)); put(map.data(),kProfile11.mapEntitiesOffset+8,uint32_t(1));
-    put(entry.data(),0,uint32_t(5)); put(entry.data(),4,uint32_t(6)); put(entry.data(),8,address(actor));
-    EntityReference reference{address(actor),address(map),address(entry),5,6,"idAI2"};
-    auto read=[&] { return readAiFreezeObservation(WallMemory{},base,kProfile11,reference); };
-    auto value=read(); expect(value&&value->alive&&value->ready()&&!value->frozen,"native reader accepts clear standard actor without any authored freeze node");
-    put(volatileState.data(),0x12750,uint8_t(1)); put(actor.data(),0x12b0,int64_t(100));
-    value=read(); expect(value&&value->effectObserved(),"actual native script flag plus AnimStack pause observed independent of FSM class");
-    put(volatileState.data(),0x12750,uint8_t(0)); value=read();
-    expect(value&&!value->effectObserved()&&value->paused(),"paused animation alone is not claimed script freeze");
-    put(actor.data(),0x12b0,int64_t(-1));
-    put(image.data(),0x26fb210+0x110,base+0xa49050);
-    expect(!read(),"foreign physics virtual dispatch rejected before native calls");
-    put(image.data(),0x26fb210+0x110,base+0xa49040);
-    put(bodies.data(),0x70,uint32_t(99)); expect(!read(),"recycled Havok body identity rejected");
-    put(bodies.data(),0x70,uint32_t(0));
-    put(volatileState.data(),0x12770,uintptr_t(123)); value=read();
-    expect(value&&!value->ready(),"pre-existing native binding remains observable but unavailable for admission");
-    put(volatileState.data(),0x12770,uintptr_t(0)); put(entry.data(),4,uint32_t(7)); value=read();
-    expect(value&&!value->alive,"proven map-slot generation reuse retires identity without guessing unavailable data");
+    std::vector<unsigned char> cvarData(112), foreignCvar(8), foreignData(112);
+    const auto variable = base + 0x612f4d0;
+    put(image.data(), 0x612f4d0, address(cvarData));
+    put(cvarData.data(), 0, reinterpret_cast<uintptr_t>("1")); put(cvarData.data(), 8, 1);
+    put(cvarData.data(), 40, reinterpret_cast<uintptr_t>("ai_enablePhysics"));
+    LabCvarSystem cvarSystem{address(system), reinterpret_cast<uintptr_t>(&captureAiGateFind)};
+    LabCvarFactory cvarFactory{1, 1, reinterpret_cast<uintptr_t>(&captureAiGateSet)};
+    auto cvar = readAiFreezeCvarValue(WallMemory{}, base, kProfile11, cvarSystem, "ai_enablePhysics");
+    expect(cvar && cvar->number == 1 && cvar->variable == variable && cvar->data == address(cvarData),
+        "AI gate adapter captures exact static object/data/name/value ABI");
+    aiGateBinding = variable; aiGateWrites = 0;
+    expect(deliverAiFreezeCvarValue(WallMemory{}, base, kProfile11, cvarSystem, cvarFactory, "ai_enablePhysics", *cvar, "0") && aiGateWrites == 1,
+        "AI gate uses the existing native SetString ABI instead of writing engine storage");
+    auto disabled = readAiFreezeCvarValue(WallMemory{}, base, kProfile11, cvarSystem, "ai_enablePhysics");
+    expect(disabled && disabled->number == 0 && disabled->sameIdentity(*cvar), "AI gate setter delivery requires observed zero before readiness");
+    put(foreignCvar.data(), 0, address(foreignData)); put(foreignData.data(), 0, reinterpret_cast<uintptr_t>("0"));
+    put(foreignData.data(), 8, 0); put(foreignData.data(), 40, reinterpret_cast<uintptr_t>("ai_enablePhysics"));
+    // Normal duplicate registration can return a distinct canonical object
+    // whose data is shared by the static consumers (verified RegisterStaticVar).
+    put(foreignCvar.data(), 0, address(cvarData));
+    aiGateBinding = address(foreignCvar);
+    auto alias = readAiFreezeCvarValue(WallMemory{}, base, kProfile11, cvarSystem, "ai_enablePhysics", aiGateBinding);
+    expect(alias && alias->bindingSupported && alias->data == cvar->data && alias->variable != cvar->variable,
+        "canonical aliases are supported only through the exact shared consumer data block");
+    expect(deliverAiFreezeCvarValue(WallMemory{}, base, kProfile11, cvarSystem, cvarFactory, "ai_enablePhysics", *alias, "1") && aiGateWrites == 2,
+        "native canonical alias setter updates the same static consumer data");
+    put(cvarData.data(), 8, 0); put(cvarData.data(), 0, reinterpret_cast<uintptr_t>("0"));
+    put(foreignCvar.data(), 0, address(foreignData));
+    aiGateBinding = address(foreignCvar);
+    expect(!deliverAiFreezeCvarValue(WallMemory{}, base, kProfile11, cvarSystem, cvarFactory, "ai_enablePhysics", *disabled, "1") && aiGateWrites == 2,
+        "changed engine Find binding with same name cannot mutate a foreign object");
+    auto foreign = readAiFreezeCvarValue(WallMemory{}, base, kProfile11, cvarSystem, "ai_enablePhysics", aiGateBinding);
+    expect(foreign && !foreign->bindingSupported && !foreign->sameIdentity(*disabled), "foreign binding is observable for release, never eligible as an original baseline");
+    aiGateBinding = variable;
+    put(cvarData.data(), 8, 1); put(cvarData.data(), 0, reinterpret_cast<uintptr_t>("1"));
+    expect(!deliverAiFreezeCvarValue(WallMemory{}, base, kProfile11, cvarSystem, cvarFactory, "ai_enablePhysics", *disabled, "1") && aiGateWrites == 2,
+        "externally changed AI gate value is preserved at the final setter boundary");
     std::string failure;
     expect(!aiFreezeCodeMatches(WallMemory{},base,kProfile10,&failure)&&failure.find("Unsupported game version")!=std::string::npos,
         "unsupported patch diagnostics name version before reading/calling native code");
-    expect(!aiFreezeCodeMatches(WallMemory{},base,kProfile11,&failure)&&failure.find("RVA 0xbc2df0")!=std::string::npos,
-        "modified native entry diagnostics identify exact failed guard");
-    puts("PASS: native AI script/animation observation adapter, physics identity/dispatch, binding/generation guards and compatibility diagnostics (synthetic memory only)");
+    expect(!aiFreezeCodeMatches(WallMemory{},base,kProfile11,&failure)&&failure.find("RVA 0x1ea4a0")!=std::string::npos,
+        "modified native consumer diagnostics identify exact failed guard");
+    puts("PASS: native AI cvar snapshot/Find binding/SetString ABI, foreign value preservation and compatibility diagnostics (synthetic memory only)");
 }
 int main() {
-    checkAiFreezeObservationAdapter();
+    checkAiFreezeCvarAdapter();
     MeathookHudApi api{}; api.consolePrint=print; api.executeCommand=execute;
     checkNativeCvarDescriptionsAndCompletion();
     auto temporary=std::filesystem::temp_directory_path()/(L"labplus-Cvar-Test-"+std::to_wstring(GetCurrentProcessId()));

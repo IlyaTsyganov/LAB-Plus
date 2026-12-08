@@ -1,4 +1,4 @@
-"""Audit the native script-freeze adapter against a retail 1.1 EXE as data.
+"""Audit the two-cvar global AI freeze adapter against a retail 1.1 EXE as data.
 
 No game execution, memory writes, game bytes or local paths are exported.
 Uses the existing dependency-free PE reader. --self-test corrupts private copies
@@ -23,15 +23,13 @@ def guards():
     result = [(int(rva, 16), int(length), int(expected, 16)) for rva, length, expected in
               re.findall(r'\{(0x[0-9a-f]+),\s*(\d+),\s*(0x[0-9a-f]+)ull\}', block)]
     required = {
-        0xbc2df0: 153, 0xbccd80: 157, 0xfc0880: 72, 0xfc3400: 72,
-        0x9b44a0: 123, 0x9b5a70: 462, 0xa43aa0: 355,
-        0xa49040: 10, 0xa44ad0: 370, 0x21a1990: 688,
-        0xc2c9a8: 69, 0xbeeedb: 40,
-        0x103a450: 99, 0x103a9c0: 95, 0xbcac00: 109, 0xbcbe20: 247,
+        0x1ea4a0: 73, 0xbc77a0: 427, 0xc72800: 818,
+        0x1ea220: 73, 0xbcc310: 63, 0x4191d0: 48, 0x417e50: 233,
+        0x339d90: 5, 0x339b10: 340,
     }
     actual = {rva: length for rva, length, _ in result}
     if len(actual) != len(result) or any(actual.get(rva, 0) < length for rva, length in required.items()):
-        raise ValueError('Missing native script-freeze, animation, physics, FX, default-state or multiplier guard')
+        raise ValueError('Missing AI think/physics gate or native cvar Find/Set guard')
     return result
 
 
@@ -48,47 +46,6 @@ def matches(image, table):
     return True
 
 
-def fields(image, name):
-    target = name.encode('ascii') + b'\0'
-    start = 0
-    while True:
-        at = image.data.find(target, start)
-        if at < 0:
-            break
-        start = at + 1
-        rva = image.rva(at)
-        if rva is None:
-            continue
-        pointer = struct.pack('<Q', image.base + rva)
-        cursor = 0
-        while True:
-            row = image.data.find(pointer, cursor)
-            if row < 0:
-                break
-            cursor = row + 1
-            if row % 8 or row + 48 > len(image.data):
-                continue
-            _, parent, size, _, members, _ = struct.unpack_from('<QQQQQQ', image.data, row)
-            if not (0 < size <= 0x200000) or image.text(parent) is None:
-                continue
-            result = {}
-            for index in range(2000):
-                location = image.offset(members + index * 72)
-                if location is None:
-                    break
-                typ, ops, key, offset, length = struct.unpack_from('<QQQii', image.data, location)
-                if not key:
-                    if result:
-                        return result
-                    break
-                field_name, field_type = image.text(key), image.text(typ)
-                if not field_name or not field_type:
-                    break
-                if offset >= 0 and length > 0 and offset + length <= size:
-                    result[field_name] = (field_type.strip(), (image.text(ops) or '').strip(), offset, length)
-    raise ValueError(f'Missing reflected type {name}')
-
-
 def verify(path, self_test):
     image = Image(path)
     if (image.timestamp, image.size) != (0x5ec7deca, 0x1d551000):
@@ -97,54 +54,15 @@ def verify(path, self_test):
     if identity != EXPECTED_SHA256:
         raise ValueError('Expected exact audited retail 1.1 SHA-256')
     table = guards()
-    header = (Path(__file__).resolve().parents[2] /
-              'Native/CollisionViewer/src/ai_freeze.h').read_text(encoding='utf-8')
-    atom = int(re.search(r'aiFreezeBlackboardAtomRva = (0x[0-9a-f]+)', header)[1], 16)
-    atom_at = image.offset(image.base + 0x129ef34)
-    atom_displacement = struct.unpack_from('<i', image.data, atom_at + 3)[0]
-    assert atom == 0x129ef3b + atom_displacement
-    text_at = image.offset(image.base + 0x129ef2d)
-    text_displacement = struct.unpack_from('<i', image.data, text_at + 3)[0]
-    assert image.text(image.base + 0x129ef34 + text_displacement) == 'frozen'
-
     if not matches(image, table):
         raise ValueError('Changed AI freeze/thaw instructions')
-    ai = fields(image, 'idAI2')
-    assert ai['aiVolatile'] == ('idAIVolatile', '*', 0x58a0, 8)
-    assert ai['aiHealth'] == ('idAIHealth', '', 0x63a0, 280)
-    animated = fields(image, 'idAnimatedEntity')
-    assert animated['targetingDecl'] == ('idDeclTargeting', '*', 0xbd0, 8)
-    targeting = fields(image, 'idDeclTargeting')
-    assert targeting['targetType'] == ('aim_targetType_t', '', 0xc4, 4)
-    health = fields(image, 'idHealthT < aiHealthComponent_t , AI_HEALTH_MAX , AI_HEALTH_HITPOINTS >')
-    assert health['isDead'] == ('bool', '', 0xe8, 1)
-    assert animated['animStack'] == ('idAnimStack', '', 0xc20, 3136)
-    fsm = fields(image, 'idAIFiniteStateMachine')
-    assert fsm['curState'] == ('idAIState', '*', 0x128, 8)
-    player = fields(image, 'idPlayer')
-    assert player['flameBelchNextUseTime'] == ('idTypesafeTime < long long , gameTimeUnique_t , 999960 >', '', 0x6628, 8)
-    stack = fields(image, 'idAnimStack')
-    assert stack['pauseTime'] == ('idTypesafeTime < long long , gameTimeUnique_t , 999960 >', '', 0x690, 8)
-    condition = fields(image, 'AlertCycle_CheckFreezeState')
-    names = ('icyFrozenState_min', 'icyFrozenState_max', 'microwaveFrozenState_min', 'microwaveFrozenState_max',
-             'sacrificeFrozenState_min', 'sacrificeFrozenState_max', 'bfgArcFrozenState_min', 'bfgArcFrozenState_max')
-    for index, name in enumerate(names):
-        assert condition[name] == ('aiFreezeState_t', '', 0xf8 + index * 4, 4)
-    for vtable, type_name in ((0x26e3348, '.?AVidAI2@@'),
-                              (0x26fb210, '.?AVidHavokPhysics_AI@@'),
-                              (0x271ade8, '.?AVidAIFSMManager@@'),
-                              (0x2717c08, '.?AVidAlertCycleFSM@@'),
-                              (0x2c243c8, '.?AVidAlertCycle_ExecuteFreezeAction@@')):
+    for vtable, type_name in ((0x25ffdd0, '.?AVidCVarSystemLocal@@'),):
         location = image.offset(image.base + vtable - 8)
         locator = struct.unpack_from('<Q', image.data, location)[0]
         col = image.offset(locator)
         signature, _, _, type_rva, _, self_rva = struct.unpack_from('<IIIIII', image.data, col)
         assert signature == 1 and locator == image.base + self_rva
         assert image.text(image.base + type_rva + 16) == type_name
-    for slot, function in ((0x108, 0xa43aa0), (0x110, 0xa49040), (0x5e8, 0xa44ad0)):
-        method = struct.unpack_from('<Q', image.data, image.offset(image.base + 0x26fb210 + slot))[0]
-        assert method == image.base + function
-
     def code(rva, length):
         location = image.offset(image.base + rva)
         if location is None:
@@ -156,33 +74,86 @@ def verify(path, self_test):
         assert instruction[0] == 0xe8
         return rva + 5 + struct.unpack_from('<i', instruction, 1)[0]
 
-    # Native callers supply the same FX enums as the new adapter. Its explicit
-    # duration 0 does not arm the native positive-duration countdown; 1.0 is a
-    # neutral multiplier in the separately guarded damage consumer.
-    for value_rva, call_rva in ((0xbee771, 0xbee781), (0x19e4028, 0x19e4036)):
-        assert code(value_rva, 6) == bytes.fromhex('41 b9 dd 00 00 00')
-        assert call_target(call_rva) == 0xbc2df0
-    for value_rva, call_rva in ((0xbcd4d2, 0xbcd4e5), (0xbfa8c6, 0xbfa8ce), (0xe92db0, 0xe92db8)):
-        assert code(value_rva, 5) == bytes.fromhex('ba de 00 00 00')
-        assert call_target(call_rva) == 0xbccd80
-    for rva, name, value in ((0x3520760, 'FX_AI_FREEZE', 221), (0x3520770, 'FX_AI_UNFREEZE', 222)):
-        text, number = struct.unpack('<QQ', code(rva, 16))
-        assert image.text(text) == name and number == value
-    assert call_target(0xbc2e33) == 0xfc0880
-    assert call_target(0xbccdb1) == 0xfc3400
-    assert code(0xbc2e22, 3) == bytes.fromhex('c6 03 01')  # Script-freeze state, not blackboard.
-    assert code(0xbccda7, 3) == bytes.fromhex('c6 07 00')
-    assert code(0xc2c9d9, 10) == bytes.fromhex('c7 87 88 27 01 00 00 00 80 3f')
-    assert code(0xc2c9e3, 10) == bytes.fromhex('c7 87 8c 27 01 00 dd 00 00 00')
+    def rip_target(rva):
+        instruction = code(rva, 7)
+        assert instruction[:2] in (bytes.fromhex('48 8b'), bytes.fromhex('48 8d'), bytes.fromhex('4c 8d'))
+        return rva + 7 + struct.unpack_from('<i', instruction, 3)[0]
+
+    # The AI-only physics cvar binds by its native constructor, not by a guessed
+    # global name. Both consumers load idCVarData then compare its integer +8.
+    physics_cvar = 0x612f4d0
+    assert image.text(image.base + rip_target(0x1ea4c6)) == 'ai_enablePhysics'
+    assert image.text(image.base + rip_target(0x1ea4bf)) == '1'
+    assert rip_target(0x1ea4cd) == physics_cvar
+    for load, compare, branch, target in ((0xbc77bd, 0xbc77c4, 0xbc77c8, 0xbc7945),
+                                          (0xc72832, 0xc72839, 0xc7283d, 0xc72ad9)):
+        assert rip_target(load) == physics_cvar
+        assert code(compare, 4) == bytes.fromhex('83 78 08 00')
+        instruction = code(branch, 6)
+        assert instruction[:2] == bytes.fromhex('0f 84')
+        assert branch + 6 + struct.unpack_from('<i', instruction, 2)[0] == target
+    assert code(0xbc7945, 6) == bytes.fromhex('48 83 c4 20 5f c3')
+    assert code(0xc72ad9, 26)[-1] == 0xc3
+    # Actual physics integration calls lie after the zero branch. Both ordinary
+    # pre-frame and scheduled-job callers enter that same guarded C72800 body.
+    assert call_target(0xc729d1) == 0xd42630
+    assert call_target(0xc72a4e) == 0xd41250
+    assert call_target(0xc72a56) == 0xbc0770
+    assert call_target(0xc6ecec) == 0xc72800
+    assert call_target(0xc736a9) == 0xc72800
+    assert call_target(0xbc7871) == 0x9bfac0
+
+    # Main AI think has a separate gate; zero retains native maintenance calls
+    # and does not replace the independently audited physics integration gate.
+    assert image.text(image.base + rip_target(0x1ea246)) == 'ai_enable'
+    assert image.text(image.base + rip_target(0x1ea23f)) == '1'
+    assert rip_target(0x1ea24d) == 0x612f450
+    assert rip_target(0xbcc32d) == 0x612f450
+    assert code(0xbcc337, 4) == bytes.fromhex('83 78 08 00')
+    assert code(0xbcc33b, 2) == bytes.fromhex('75 12')
+    assert call_target(0xbcc33d) == 0xc00c10
+    assert call_target(0xbcc345) == 0xbffe60
+    assert code(0xbcc34a, 1) == bytes.fromhex('e9')
+    assert 0xbcc34f + struct.unpack('<i', code(0xbcc34b, 4))[0] == 0xbccca2
+
+    # Existing native setter resolves the supplied name through virtual Find,
+    # then passes the text to idCVar's forced string setter. No raw cvar writes.
+    for slot, function in ((0x20, 0x417e50), (0x38, 0x4191d0)):
+        method = struct.unpack('<Q', code(0x25ffdd0 + slot, 8))[0]
+        assert method == image.base + function
+    assert code(0x4191dc, 3) == bytes.fromhex('ff 50 20')
+    assert code(0x4191e4, 3) == bytes.fromhex('41 b0 01')
+    for rva, target in ((0x4191f2, 0x339d90), (0x339d90, 0x339b10)):
+        instruction = code(rva, 5)
+        assert instruction[0] == 0xe9
+        assert rva + 5 + struct.unpack_from('<i', instruction, 1)[0] == target
+
+    # Native registration supports canonical aliases: duplicates retain the
+    # registry object and make the incoming static wrapper share its data.
+    # This helper is evidence for the binding contract, not called by LAB.
+    assert call_target(0x418ef8) == 0x339a20
+    alias = code(0x339a20, 5)
+    assert alias[0] == 0xe9
+    assert 0x339a25 + struct.unpack_from('<i', alias, 1)[0] == 0x1bafabe0
+    assert code(0x1bafabe0, 7) == bytes.fromhex('48 8b 02 48 89 01 c3')
+
     if self_test:
         original = image.data
-        for rva, _, _ in table:
+        # Independently reject corruption of the movement gate's global operand,
+        # integer-field offset, branch opcode and branch destination as well as
+        # every guarded function entry. These protect the real skipped operation.
+        points = [rva for rva, _, _ in table] + [
+            0xbc77bd + 3, 0xbc77c4 + 2, 0xbc77c8, 0xbc77c8 + 2,
+            0xc72832 + 3, 0xc72839 + 2, 0xc7283d, 0xc7283d + 2,
+            0xbcc32d + 3, 0xbcc337 + 2, 0xbcc33b, 0xbcc33b + 1,
+        ]
+        for rva in points:
             altered = bytearray(original)
             altered[image.offset(image.base + rva)] ^= 1
             image.data = altered
             assert not matches(image, table), 'Corrupted code was accepted'
         image.data = original
-    print(f'PASS: retail 1.1 identity, {len(table)} code guards, native script pair/FX arguments, animation pause metadata and AI/physics RTTI; '
+    print(f'PASS: retail 1.1 identity, {len(table)} code guards, AI think/physics cvar gates and integration callers, native setter ABI and cvar-system RTTI; '
           f'SHA256 {identity}; mutation rejection={self_test}; no game code executed')
 
 

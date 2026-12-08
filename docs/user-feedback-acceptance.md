@@ -16,7 +16,7 @@ with their stated limits, not new runtime verification.
 | --- | --- |
 | Executable profiles | Persist installations and the selection; recognize the selected executable through the existing 22-build identity adapter; default its editable name to the detected version; preserve the old single path and unrelated settings during migration; use the selection consistently for launch and attachment. |
 | Alt-Tab / dossier | Optional, conservative repair after a focus transition; preserve physically held keys and ordinary keyboard input; bounded diagnostics and deterministic regression checks. Real Windows 11 gameplay acceptance is separate. |
-| AI freeze | Global mode for compatible living hostile AI, including new spawns, independently of `noTarget`; restore only LAB-owned freezes. Use a verified engine operation; unknown versions/layouts remain unavailable. |
+| AI freeze | Global mode covering AI and new spawns independently of `noTarget`; preserve prior native AI settings and restore only owned changes. Use verified engine operations; unknown versions remain unavailable. |
 | Entity links and source | Vector graph at every zoom; Adjacent links / Full logic chain modes; read the current installation/map's raw entity text, follow the exact inspector entity, highlight and scroll; clear stale identities on process/map/installation changes and report missing or ambiguous source data. |
 
 ## Resulting behavior
@@ -43,14 +43,14 @@ foreground/identity and expired attempts are skipped. Diagnostics distinguish
 requests and timeouts from confirmed gameplay behavior. A synchronous-message
 timeout does not prove non-delivery and is never automatically retried.
 
-`labplus_ai_freeze 1` enables the guarded global native script-freeze mode on retail
-1.1; `labplus_ai_freeze 0` stops admission and restores LAB-owned targets. A query
-without an argument reports observed, pending and unverified outcomes. The
-[input/AI investigation](user-feedback-input-ai.md) records the verified engine
-path, per-actor ownership, new-spawn scan, restoration limits and unsupported
-versions. Player control and the world clock continue. The follow-up replaces an
-ineffective authored-action request with the verified native script-freeze pair;
-menu pauses defer mutations. This remains a gameplay candidate until tested in game.
+`labplus_ai_freeze 1` disables the verified native global AI thinking and physics
+settings on retail 1.1; `labplus_ai_freeze 0` restores captured values when still
+owned by LAB. A fresh query shows both current settings, captured originals and
+owned/borrowed state. Acquisition waits for resumed gameplay; global configuration
+cleanup can run during pause/loading without old-actor access. The
+[input/AI investigation](user-feedback-input-ai.md) records the rejected actor
+mechanisms and the final two-cvar implementation. It affects all AI, including
+friendly AI and new spawns; player control, projectiles and world time continue.
 
 The source adapter reads actual active assets using the installation's package
 specification and `container.mask`, with metadata FarmHash64 and exact entry bits.
@@ -103,11 +103,11 @@ commit and remote CI result; this file records local evidence.
   Also check held left/right Alt, AltGr combinations, rapid focus changes and
   the disabled setting. Deterministic fixtures on Windows 10 do not prove this.
 - Verify global AI freeze/unfreeze, new spawns and ordinary player control in a
-  disposable retail 1.1 practice session. The implementation uses the engine's
-  native script-freeze and animation pause; bosses,
-  nonstandard AI, projectiles and world simulation may continue. Map/loading
-  transitions turn the mode off. Offline instruction inspection and synthetic
-  engine callbacks do not establish gameplay acceptance.
+  disposable retail 1.1 practice session. The implementation controls native AI
+  thinking and physics globally, including friendly AI. Check original 0/1 values,
+  foreign changes, repeated toggles and restoration on map/loading transitions.
+  Projectiles and world simulation continue. Offline instruction inspection and
+  synthetic callbacks do not establish gameplay acceptance of the wrapper.
 - Check the new SVG graph and raw source while aiming at volumes, moving between
   maps and switching installations. Confirm that dynamically spawned entities
   without authored source have an explicit unavailable result.
@@ -147,7 +147,7 @@ ScreenState (36/36), HUD (413), Updates (33) and InspectorPreview passed. The
 standalone native picking fixture was rebuilt and passed. These checks do not
 establish gameplay acceptance of a replacement AI freeze mechanism.
 
-## Follow-up AI correction and verification
+## Historical v2 AI correction and verification
 
 Read-only inspection of the user's already-running retail 1.1 process confirmed
 the console result `tracked=3, observed=0, pending=3, unverified=3`. The old helper
@@ -191,3 +191,33 @@ No replacement script-freeze function was called in the actual game during these
 checks. The user's game was only inspected; no new game/Steam process or save
 operation was started. A fresh game process is required for acceptance: the old
 DLL and its blackboard request are not hot-replaced or adopted by this candidate.
+
+## Final v3: global native AI settings
+
+The user tested v2 in the actual game: animations paused, but enemies continued
+sliding until an obstacle. Its script/animation observations therefore proved
+only a partial effect. Reverse engineering confirmed that native AI movement
+integration checks `ai_enablePhysics`, not the script-freeze flag.
+
+The user then tested `ai_enable 0` together with `ai_enablePhysics 0`, and explicitly
+confirmed that this produced the desired result even with `labplus_ai_freeze 0`.
+This is user-reported gameplay evidence for the built-in settings, not an agent
+gameplay run or proof of the final command wrapper's restoration behavior.
+
+The final implementation uses only those two verified global settings. Actor
+scanning, authored FSM transitions, script-freeze calls, FX and physics-wake
+operations have been removed. Native per-update branches also cover new spawns.
+It captures both original settings before writing either one, borrows values
+already at zero and restores only still-owned changes. Canonical registry objects
+may differ from static objects, but their shared data must match the actual native
+consumers; bindings are rechecked before the ordinary engine setter is called.
+
+Map/loading and companion-loss cleanup release process-global configuration
+independently of actor state and advancing gameplay time. Activation requires two
+fresh gameplay-clock samples after a new ON request. A query never enables the
+mode and refreshes current values on the game callback, including while OFF.
+
+Focused production compilation, adapter-reader/setter fixtures, grouped ownership
+and pause/loading tests passed before the full v3 build. The final draft PR records
+the exact v3 HEAD, full build/test results, remote CI and subsequent gameplay
+acceptance; the v1/v2 checks above remain historical evidence only.
