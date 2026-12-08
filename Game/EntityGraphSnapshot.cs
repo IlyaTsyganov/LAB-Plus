@@ -12,9 +12,12 @@ public sealed record EntityGraphEdge(string From, string To, string Field, strin
 
 public sealed record EntityGraphSnapshot(int Process, DateTimeOffset Captured, string Phase, string Map, string MapIdentity,
     int Unavailable, int Pending, int Limited, string Selected, IReadOnlyDictionary<string, EntityGraphNode> Nodes,
-    IReadOnlyList<EntityGraphEdge> Edges)
+    IReadOnlyList<EntityGraphEdge> Edges, string SelectionKind = "crosshair")
 {
     public bool Ready => Phase == "live";
+    public bool HasLevelIdentity => Map.Length > 0 && MapIdentity.Split(':') is [var map, var world]
+        && ulong.TryParse(map, NumberStyles.None, CultureInfo.InvariantCulture, out ulong mapId) && mapId != 0
+        && ulong.TryParse(world, NumberStyles.None, CultureInfo.InvariantCulture, out ulong worldId) && worldId != 0;
     public bool IsFresh(DateTimeOffset now) => Captured <= now.AddSeconds(5) && now - Captured <= TimeSpan.FromSeconds(4);
     public IEnumerable<EntityGraphNode> Search(string query, bool linkedOnly)
     {
@@ -26,7 +29,7 @@ public sealed record EntityGraphSnapshot(int Process, DateTimeOffset Captured, s
     }
     public void ExportJson(string path) => File.WriteAllText(path, JsonSerializer.Serialize(new
     {
-        Format = "LABPLUS_GRAPH_V1", Process, Captured, Map, MapIdentity, Phase, Unavailable, Pending, Limited,
+        Format = "LABPLUS_GRAPH_V1", Process, Captured, Map, MapIdentity, Phase, Unavailable, Pending, Limited, SelectionKind,
         Meaning = "Edges are observed entity references. They do not prove script execution or causality.",
         Nodes = Nodes.Values, Edges
     }, new JsonSerializerOptions { WriteIndented = true }));
@@ -58,10 +61,12 @@ public sealed record EntityGraphSnapshot(int Process, DateTimeOffset Captured, s
     {
         if (lines.Length is < 1 or > 49153 || lines[0].Length > 2048) return null;
         string[] header = lines[0].Split('\t');
-        if (header.Length != 10 || header[0] != "#LABPLUS_GRAPH_V1" || !int.TryParse(header[1], out int process) || process <= 0
+        if (header.Length is not (10 or 11) || header[0] != "#LABPLUS_GRAPH_V1" || !int.TryParse(header[1], out int process) || process <= 0
             || !long.TryParse(header[2], out long epoch) || header[4].Length > 512 || header[5].Length > 80
             || !int.TryParse(header[6], out int unavailable) || unavailable < 0 || !int.TryParse(header[7], out int pending) || pending < 0
-            || !int.TryParse(header[8], out int limited) || limited < 0 || (header[9].Length != 0 && !KeyValid(header[9]))) return null;
+            || !int.TryParse(header[8], out int limited) || limited < 0 || (header[9].Length != 0 && !KeyValid(header[9]))
+            || (header.Length == 11 && (header[10] is not ("crosshair" or "last-observed")
+                || (header[9].Length == 0 && header[10] == "last-observed")))) return null;
         DateTimeOffset captured;
         try { captured = DateTimeOffset.FromUnixTimeMilliseconds(epoch); }
         catch (ArgumentOutOfRangeException) { return null; }
@@ -87,6 +92,7 @@ public sealed record EntityGraphSnapshot(int Process, DateTimeOffset Captured, s
         }
         if (edges.Any(edge => !nodes.ContainsKey(edge.From) || !nodes.ContainsKey(edge.To))
             || (header[9].Length > 0 && !nodes.ContainsKey(header[9])) || (header[3] != "live" && (nodes.Count > 0 || edges.Count > 0))) return null;
-        return new(process, captured, header[3], header[4], header[5], unavailable, pending, limited, header[9], nodes, edges);
+        return new(process, captured, header[3], header[4], header[5], unavailable, pending, limited, header[9], nodes, edges,
+            header.Length == 11 ? header[10] : "crosshair");
     }
 }

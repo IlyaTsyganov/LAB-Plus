@@ -129,8 +129,8 @@ and history-only geometry intercepting the inspector ray.
   moving graph coordinates. Fit remains an explicit action.
 - Confirmed game-background state retains the last selected entity, graph and
   matching source highlight, including a stale or temporarily unreadable snapshot.
-  Known process/map/world changes still clear it. A foreground crosshair miss
-  clears the selection normally.
+  The original follow-up still lost short observations before the one-second
+  graph capture. The v4 correction below supersedes that retention policy.
 - With Disabled volumes off, disabled, removed, unavailable and retained geometry
   cannot be selected by the inspector, even when history remains visible.
 - All ordinary tables expose a height grip and pointer/keyboard column separators.
@@ -221,3 +221,59 @@ Focused production compilation, adapter-reader/setter fixtures, grouped ownershi
 and pause/loading tests passed before the full v3 build. The final draft PR records
 the exact v3 HEAD, full build/test results, remote CI and subsequent gameplay
 acceptance; the v1/v2 checks above remain historical evidence only.
+
+The user subsequently tested the v3 package in retail 1.1 and explicitly confirmed
+that `labplus_ai_freeze 1` stops AI and `labplus_ai_freeze 0` restores it. Read-only
+inspection of the runtime log also showed the pair changing from 1/1 to 0/0 and
+back to 1/1. This is user gameplay acceptance of the basic ON/OFF cycle; it does
+not establish every map, initial-value combination or transition listed above.
+The agent did not invoke these commands in the game.
+
+## v4: retained observation, stable graph and source search
+
+The user reported that the v3 graph still disappeared after minimizing the game.
+Read-only inspection found a live same-world graph with empty selections. The
+inspector published no-hit observations every frame, while the graph captured
+only once per second; a final short hit could disappear before any graph capture.
+
+The native inspector now keeps a separate copied last valid hit for graph use,
+with its original observation time. No-hit frames leave that copy intact. The
+HUD and bookmarks continue to consume fresh observations. Before publication,
+the graph must revalidate the retained entity against its current map/world,
+address, id, generation, class and live node. Known world changes or inspector
+disable clear the copy; missing or recycled entities cannot be revived. Snapshot
+provenance distinguishes a fresh crosshair selection from a retained observation.
+
+An already-open Entity Links window keeps its last valid graph/source during
+same-context no-hit or temporarily unknown observations. Known process, map,
+world or entity changes clear it. Temporarily unavailable context is labelled as
+last-known data. This does not promise selection persistence across closing and
+reopening the window.
+
+Full logic chain node clicks preserve zoom, pan and the layout anchor, including
+bounded graph projections. The selected entity and its exact source declaration
+still update. The list at the left stretches with the entire graph-and-table
+block above Current-level entity file and has its own scrolling.
+
+The raw source has an always-visible literal search field, Match case,
+Previous/Next and an exact whole-file match counter. No search keyboard shortcut
+is registered. Search runs on a cancellable worker and navigates every match,
+including matches beyond 20,000; only visible highlight segments are bounded.
+Entity and search highlights remain distinct. Document replacement and disposal
+cancel work and reject stale browser messages. The source viewport has its own
+160–900 px height grip, retained during refreshes in that window.
+
+Local verification so far: full MSVC build and all 38 native suites passed;
+ScreenState passed 38/38; the focused real WebView search scenario passed literal
+text, case switching, wraparound, more than 20,000 matches, document replacement,
+retired controls, pointer height dragging and keyboard height adjustment at
+125%/150%. The focused graph scenario also passed click-after-zoom/pan with
+unchanged node coordinates, exact source selection and aligned entity-list
+heights after graph/table/outer-window resizing at 125%/150%. Screenshots were
+inspected. Native regression tests reproduce hit → no-hit → delayed capture,
+entity-list relocation and identity rejection.
+The draft PR and package manifest record the final complete verification.
+
+Real in-game acceptance of this retention correction and Windows 11 Alt-Tab
+remains separate from these fixtures. AI behavior is unchanged from the
+user-confirmed v3 implementation.

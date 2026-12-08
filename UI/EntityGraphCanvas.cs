@@ -21,6 +21,7 @@ internal sealed class EntityGraphCanvas : UiPlot
     private readonly List<Target> _targets = [];
     private readonly List<Connection> _connections = [];
     private EntityGraphProjection? _chain;
+    private string? _chainRoot;
     private bool _chainMode, _modeChanged;
     private string GraphStatus => _chainMode && _chain is not null
         ? $"Full logic chain: {_chain.Nodes.Count}/{_chain.ConnectedNodes} nodes · {_chain.Edges.Count}/{_chain.ConnectedEdges} references" + (_chain.Limited ? " · LIMITED" : "")
@@ -128,12 +129,22 @@ internal sealed class EntityGraphCanvas : UiPlot
     }
     public void SetGraph(EntityGraphSnapshot? graph, string? selected)
     {
-        bool newSelection = _modeChanged || _selected != selected || _graph?.Process != graph?.Process
+        bool contextChanged = _modeChanged || _graph?.Process != graph?.Process
             || _graph?.Map != graph?.Map || _graph?.MapIdentity != graph?.MapIdentity;
+        bool selectedInDisplayedChain = _chainMode && !contextChanged && selected is not null
+            && _chain?.Nodes.Any(node => node.Key == selected) == true;
+        bool newSelection = contextChanged || _selected != selected;
+        bool initializeViewport = contextChanged || (_selected != selected && !selectedInDisplayedChain);
+        // Selecting an already displayed chain vertex changes its highlight,
+        // details and source only. Keep the original admission root so capped
+        // components do not reshuffle their node set or layout on each click.
+        string? chainRoot = selectedInDisplayedChain && _chainRoot is not null && graph?.Nodes.ContainsKey(_chainRoot) == true
+            ? _chainRoot : selected;
         _modeChanged = false;
         _graph = graph; _selected = selected;
         string[] incoming = Neighbors(true), outgoing = Neighbors(false);
-        var chain = _chainMode ? EntityGraphProjection.Chain(graph, selected) : null;
+        var chain = _chainMode ? EntityGraphProjection.Chain(graph, chainRoot) : null;
+        _chainRoot = _chainMode ? chainRoot : null;
         var displayed = chain is not null ? chain.Nodes.Select(node => node.Key)
             : incoming.Concat(outgoing).Concat(selected is not null && graph?.Nodes.ContainsKey(selected) == true ? [selected] : []).Distinct(StringComparer.Ordinal);
         var widths = displayed.ToDictionary(key => key, key => MeasureNode(graph!.Nodes[key]), StringComparer.Ordinal);
@@ -187,8 +198,8 @@ internal sealed class EntityGraphCanvas : UiPlot
             else _bounds = RectangleF.Empty;
         }
         BuildConnections();
-        if (newSelection) { _autoFit = true; StopPanning(); }
-        if (newSelection && _autoFit) UpdateFit();
+        if (initializeViewport) { _autoFit = true; StopPanning(); }
+        if (initializeViewport && _autoFit) UpdateFit();
         _fit.Enabled = _targets.Count > 0;
         Invalidate();
     }

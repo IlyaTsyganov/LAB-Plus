@@ -4,6 +4,8 @@ namespace LabPlus;
 // bounded windows; browser scrolling never creates another persistence model.
 internal sealed class UiSourceText : UiNode
 {
+    internal sealed record Match(int Line, int Start, int Length, bool Current);
+    internal sealed record FindRequest(string Operation, string Query, bool CaseSensitive);
     internal string DocumentId { get; set; } = "";
     internal int TotalLines { get; set; }
     internal int FirstLine { get; set; }
@@ -12,6 +14,22 @@ internal sealed class UiSourceText : UiNode
     internal int HighlightLast { get; set; } = -1;
     internal int ScrollLine { get; set; }
     internal long ScrollRevision { get; set; }
+    internal int ScrollColumn { get; set; }
+    internal string FindQuery { get; set; } = "";
+    internal bool FindCaseSensitive { get; set; }
+    internal string FindStatus { get; set; } = "Find literal text in the whole file.";
+    internal bool FindBusy { get; set; }
+    internal Match[] Matches { get; set; } = [];
+    internal int ViewportHeight { get; private set; } = 320;
+    internal const int MinimumHeight = 160, MaximumHeight = 900;
     internal event Action<int>? ViewportChanged;
+    internal event Action<FindRequest>? FindRequested;
     internal void RequestViewport(int line) => ViewportChanged?.Invoke(Math.Clamp(line, 0, Math.Max(0, TotalLines - 1)));
+    internal void RequestFind(string operation, string query, bool caseSensitive)
+    {
+        if (operation is not ("query" or "next" or "previous")
+            || query.Length > Game.EntityTextSearch.MaximumQueryLength) return;
+        FindRequested?.Invoke(new(operation, query, caseSensitive));
+    }
+    internal void ResizeViewport(int height) => ViewportHeight = Math.Clamp(height, MinimumHeight, MaximumHeight);
 }

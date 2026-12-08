@@ -329,6 +329,22 @@ receives bounded line windows and requests scrolling through `UiSourceText`; it
 does not read game files. Missing or ambiguous source data never produces an
 approximate entity highlight.
 
+`Game/EntityTextSearch.cs` searches immutable source text independently of the
+parser and visible window. The screen-owned `EntitySourceSearch` owns query,
+cursor, cancellation and debounced worker lifetime. It keeps an exact whole-file
+count and first/last/current offsets rather than an array of every match. Only
+bounded visible highlights cross `UiSourceText`; document identities reject late
+worker results and retired browser input. Search and source-height controls have
+no global keyboard shortcut.
+
+The inspector keeps a separate copied last-hit observation for graph consumers;
+its ordinary HUD selection remains fresh. Graph publication revalidates the
+retained address, id, generation, class and map/world against the current graph.
+The optional V1 selection provenance distinguishes `crosshair` from
+`last-observed`, while the parser still accepts older ten-field snapshots.
+Full-chain node navigation preserves the existing layout anchor and transform;
+selection changes do not imply Fit.
+
 See [the feedback acceptance record](docs/user-feedback-acceptance.md) for the
 change's evidence and outstanding gameplay checks.
 

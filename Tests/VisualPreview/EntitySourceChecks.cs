@@ -23,11 +23,12 @@ internal static class EntitySourceChecks
         int process = 1234;
         var focus = LabPlus.Game.GameWindowFocus.Foreground;
         string aimed = "100:3";
+        string selectionKind = "crosshair";
         bool publishGraph = true;
         string snapshot = Path.Combine(fixture, "entity-graph-1234.tsv");
         void WriteSnapshot() => File.WriteAllLines(snapshot,
         [
-            $"#LABPLUS_GRAPH_V1\t1234\t{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}\tlive\t{map}\t{identity}\t0\t0\t0\t{aimed}",
+            $"#LABPLUS_GRAPH_V1\t1234\t{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}\tlive\t{map}\t{identity}\t0\t0\t0\t{aimed}\t{selectionKind}",
             "N\t100:3\texact_trigger\tidTrigger\tTrigger",
             "N\t101:3\tlater_entity\tidEncounterManager\tEncounter",
             "N\t102:3\trelay_2\tidTrigger\tRelay",
@@ -72,6 +73,9 @@ internal static class EntitySourceChecks
                 "Full logic chain lost the third hop, duplicated a cycle node or omitted the actual back edge.");
             await Check(screen, "document.getElementById('control-root').textContent.includes('including structural/owner fields') && document.getElementById('control-root').textContent.includes('Not execution order')",
                 "Full-chain mode implied execution order or hid structural references.");
+            await EntityGraphInteractionChecks.Run(screen, outputDirectory);
+            await Wait(() => Descendants(screen).OfType<UiToggle>().Single(node => node.Text == "Follow crosshair").Checked);
+            await Refresh(screen);
             foreach (double scale in new[] { 1d, 1.25, 1.5 })
             {
                 screen.Workspace.Browser.ZoomFactor = scale;
@@ -82,20 +86,27 @@ internal static class EntitySourceChecks
             screen.Workspace.Browser.ZoomFactor = 1;
             await Script(screen, "graphMode.selectedIndex=0;graphMode.dispatchEvent(new Event('change',{bubbles:true}))");
             await WaitBrowser(screen, "graphXml().querySelectorAll('g[data-node]').length===2");
-            focus = LabPlus.Game.GameWindowFocus.Background;
             aimed = "";
             WriteSnapshot();
             await Refresh(screen);
-            await WaitBrowser(screen, "document.getElementById('control-root').textContent.includes('Game in background') && graphXml().querySelectorAll('g[data-node]').length===2 && document.querySelectorAll('.source-selected').length>0");
+            await WaitBrowser(screen, "document.getElementById('control-root').textContent.includes('Last observed volume') && graphXml().querySelectorAll('g[data-node]').length===2 && document.querySelectorAll('.source-selected').length>0");
+            focus = LabPlus.Game.GameWindowFocus.Background;
+            aimed = "100:3";
+            selectionKind = "last-observed";
+            WriteSnapshot();
+            await Refresh(screen);
+            await WaitBrowser(screen, "document.getElementById('control-root').textContent.includes('Last observed volume') && document.querySelectorAll('.source-selected').length>0");
             publishGraph = false;
             File.Delete(snapshot);
             await Refresh(screen);
             await WaitBrowser(screen, "graphXml().querySelectorAll('g[data-node]').length===2 && document.querySelectorAll('.source-selected').length>0");
             focus = LabPlus.Game.GameWindowFocus.Foreground;
             publishGraph = true;
+            aimed = "";
+            selectionKind = "crosshair";
             WriteSnapshot();
             await Refresh(screen);
-            await WaitBrowser(screen, "graphXml().querySelectorAll('g[data-node]').length===0 && !document.querySelector('.source-selected')");
+            await WaitBrowser(screen, "graphXml().querySelectorAll('g[data-node]').length===2 && document.querySelector('.source-selected') !== null");
             aimed = "100:3";
             WriteSnapshot();
             await Refresh(screen);

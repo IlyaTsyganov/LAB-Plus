@@ -14,6 +14,14 @@ public sealed class EntityTextDocument
     public int EntityCount => _entities.Values.Sum(spans => spans.Count);
     public string Text => _text;
 
+    public int LineAtOffset(int offset)
+    {
+        int index = Array.BinarySearch(_lines, Math.Clamp(offset, 0, _text.Length));
+        return index < 0 ? ~index - 1 : index;
+    }
+
+    public int LineOffset(int line) => _lines[Math.Clamp(line, 0, LineCount - 1)];
+
     private EntityTextDocument(string text, int[] lines, Dictionary<string, List<EntityTextSpan>> entities)
     { _text = text; _lines = lines; _entities = entities; }
 

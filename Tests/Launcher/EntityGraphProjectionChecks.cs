@@ -36,6 +36,11 @@ internal static class EntityGraphProjectionChecks
             && EntityGraphProjection.Chain(graph, "missing").Nodes.Count == 0, "Loading/missing selection retained an old chain.");
         Check(EntityGraphSnapshot.Parse([$"#LABPLUS_GRAPH_V1\t1234\t{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}\tlive\ttest/map\t100:200\t0\t0\t0\t1:1",
             "N\t1:1\tillegal\u0001name\tidTrigger\t"]) is null, "Graph transport accepted control characters that cannot be represented in SVG text.");
+        string header = $"#LABPLUS_GRAPH_V1\t1234\t{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}\tlive\ttest/map\t100:200\t0\t0\t0\t1:1";
+        string row = "N\t1:1\tlast_trigger\tidTrigger\t";
+        Check(EntityGraphSnapshot.Parse([header, row]) is { SelectionKind: "crosshair", HasLevelIdentity: true }, "Legacy ten-column graph header stopped parsing.");
+        Check(EntityGraphSnapshot.Parse([header + "\tlast-observed", row]) is { SelectionKind: "last-observed" }, "Retained native selection provenance was lost.");
+        Check(EntityGraphSnapshot.Parse([header + "\tguessed", row]) is null, "Unknown graph selection provenance was accepted.");
         Console.WriteLine("PASS: full observed entity chain, transitive hops, SCC cycles/shared nodes, direction, stable layout and explicit limits.");
     }
 }

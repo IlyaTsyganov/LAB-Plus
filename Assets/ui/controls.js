@@ -85,25 +85,10 @@
       }
       case 'checked-list':case 'list':e=element('div','control-list');break;
       case 'source': {
-        e = element('div', 'control-source');
-        e.tabIndex = 0;
-        e.setAttribute('role', 'region');
-        e.setAttribute('aria-label', 'Raw current-level entity source');
-        const spacer = element('div', 'source-spacer');
-        const code = element('div', 'source-lines');
-        spacer.append(code);
-        e.append(spacer);
-        let pending;
-        cleanups.push(() => clearTimeout(pending));
-        e.addEventListener('scroll', () => {
-          clearTimeout(pending);
-          pending = setTimeout(() => {
-            const line = Math.max(0, Math.floor(e.scrollTop / 20) - 30);
-            if (line < Number(e.dataset.firstLine) || line + 60 >= Number(e.dataset.lastLine)) {
-              control(n.id, 'source-scroll', { document: e.dataset.document, line });
-            }
-          }, 50);
-        });
+        const source = sourceView(n.id);
+        e = source.element;
+        e.sourceView = source;
+        cleanups.push(source.dispose);
         break;
       }
       case 'canvas': {
@@ -161,36 +146,7 @@
       case 'slider':e.min=n.minimum;e.max=n.maximum;e.step=n.step||1;value(e,n.value);break;
       case 'table':renderTable(n.resize?e.firstElementChild:e,n);break;
       case 'list':case 'checked-list':renderList(e,n);e.querySelectorAll('input').forEach(input=>input.disabled=!n.enabled);break;
-      case 'source': {
-        const changed = e.dataset.document !== n.document;
-        e.dataset.document = n.document;
-        e.dataset.firstLine = n.firstLine;
-        e.dataset.lastLine = n.firstLine + n.lines.length;
-        e.firstChild.style.height = Math.max(1, n.totalLines) * 20 + 'px';
-        const code = e.firstChild.firstChild;
-        const signature = JSON.stringify([n.document, n.firstLine, n.lines, n.highlightFirst, n.highlightLast]);
-        if (code.dataset.signature !== signature) {
-          code.style.top = n.firstLine * 20 + 'px';
-          code.replaceChildren(...n.lines.map((line, index) => {
-            const row = element('div', 'source-line');
-            const number = n.firstLine + index;
-            row.dataset.line = number;
-            row.classList.toggle('source-selected', number >= n.highlightFirst && number <= n.highlightLast);
-            const gutter = element('span', 'source-number');
-            text(gutter, number + 1);
-            const content = element('span');
-            text(content, line || ' ');
-            row.append(gutter, content);
-            return row;
-          }));
-          code.dataset.signature = signature;
-        }
-        if (changed || e.dataset.scrollRevision !== String(n.scrollRevision)) {
-          e.dataset.scrollRevision = n.scrollRevision;
-          e.scrollTop = Math.max(0, n.scrollLine - 3) * 20;
-        }
-        break;
-      }
+      case 'source': e.sourceView.update(n); break;
       case 'canvas': {
         const image = e.graphViewport?.image || e.firstChild;
         if (n.image && image.src !== n.image) image.src = n.image;
@@ -214,6 +170,137 @@
         appendChildren(e,n.children||[]);break;
     }
     return e;
+  }
+  function sourceView(id) {
+    const outer=element('div','control-source-shell'), toolbar=element('div','source-search');
+    const input=element('input','control-field source-search-input');
+    input.type='text';input.maxLength=512;input.placeholder='Find in the whole file…';
+    input.setAttribute('aria-label','Find literal text in the whole entity file');
+    const caseLabel=element('label','source-search-case'), matchCase=element('input');
+    matchCase.type='checkbox';caseLabel.append(matchCase,document.createTextNode('Match case'));
+    function button(label,className,operation) {
+      const button=element('button','lr-btn '+className);button.type='button';text(button,label);
+      button.addEventListener('click',()=>find(operation));return button;
+    }
+    const previous=button('Previous','source-search-previous','previous'), next=button('Next','source-search-next','next');
+    const status=element('span','source-search-status');status.setAttribute('role','status');
+    toolbar.append(input,caseLabel,previous,next,status);
+    const viewport=element('div','control-source'),spacer=element('div','source-spacer'),code=element('div','source-lines');
+    viewport.tabIndex=0;viewport.setAttribute('role','region');viewport.setAttribute('aria-label','Raw current-level entity source');
+    spacer.append(code);viewport.append(spacer);
+    const grip=element('div','source-height-grip');grip.tabIndex=0;grip.setAttribute('role','separator');
+    grip.setAttribute('aria-orientation','horizontal');grip.setAttribute('aria-label','Resize entity source height');
+    grip.title='Drag to resize the source viewport; use Up/Down, Home or End when focused.';
+    outer.append(toolbar,viewport,grip);
+    let pendingScroll,pendingQuery,requestedQuery=null,drag=null,minimum=160,maximum=900,currentHeight=320,savedHeight=320,retired=false;
+    function find(operation, request = {document:viewport.dataset.document,query:input.value,caseSensitive:matchCase.checked}) {
+      clearTimeout(pendingQuery);
+      pendingQuery=null;
+      requestedQuery=request;
+      control(id,'source-find',{...request,operation});
+    }
+    input.addEventListener('input',()=>{
+      clearTimeout(pendingQuery);
+      const request={document:viewport.dataset.document,query:input.value,caseSensitive:matchCase.checked};
+      requestedQuery=request;
+      pendingQuery=setTimeout(()=>find('query',request),70);
+    });
+    matchCase.addEventListener('change',()=>find('query'));
+    viewport.addEventListener('scroll',()=>{
+      clearTimeout(pendingScroll);
+      pendingScroll=setTimeout(()=>{
+        const line=Math.max(0,Math.floor(viewport.scrollTop/20)-30);
+        if(line<Number(viewport.dataset.firstLine)||line+60>=Number(viewport.dataset.lastLine))
+          control(id,'source-scroll',{document:viewport.dataset.document,line});
+      },50);
+    });
+    function resize(height) {
+      currentHeight=Math.min(maximum,Math.max(minimum,Math.round(height)));
+      viewport.style.height=currentHeight+'px';grip.setAttribute('aria-valuenow',String(currentHeight));
+    }
+    function rememberHeight() {
+      if(currentHeight===savedHeight||retired)return;
+      savedHeight=currentHeight;control(id,'source-height',{height:currentHeight});
+    }
+    grip.addEventListener('pointerdown',event=>{
+      if(event.button!==0||drag)return;
+      event.preventDefault();grip.focus({preventScroll:true});
+      const pointer=event.pointerId,y=event.clientY,height=currentHeight;
+      drag=new AbortController();const options={capture:true,signal:drag.signal};
+      function stop() {
+        if(!drag)return;
+        drag.abort();drag=null;
+        if(grip.hasPointerCapture(pointer))grip.releasePointerCapture(pointer);
+        rememberHeight();
+      }
+      window.addEventListener('pointermove',move=>{if(move.pointerId===pointer){if(move.buttons&1)resize(height+move.clientY-y);else stop();}},options);
+      window.addEventListener('pointerup',up=>{if(up.pointerId===pointer){resize(height+up.clientY-y);stop();}},options);
+      window.addEventListener('pointercancel',cancel=>{if(cancel.pointerId===pointer)stop();},options);
+      window.addEventListener('blur',stop,options);
+      try{grip.setPointerCapture(pointer);}catch(error){if(error.name!=='NotFoundError')throw error;}
+    });
+    grip.addEventListener('keydown',event=>{
+      if(!['ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
+      event.preventDefault();
+      resize(event.key==='Home'?minimum:event.key==='End'?maximum:currentHeight+(event.key==='ArrowDown'?24:-24));
+      rememberHeight();
+    });
+    function content(textValue,matches) {
+      const span=element('span','source-content');
+      const cuts=new Set([0,textValue.length]);
+      for(const match of matches){cuts.add(Math.min(textValue.length,Math.max(0,match.start)));cuts.add(Math.min(textValue.length,Math.max(0,match.start+match.length)));}
+      const positions=[...cuts].sort((a,b)=>a-b);
+      for(let index=0;index+1<positions.length;index++) {
+        const start=positions[index],end=positions[index+1];
+        if(start===end)continue;
+        const covering=matches.filter(match=>match.start<end&&match.start+match.length>start);
+        const piece=element(covering.length?'mark':'span',covering.length?'source-match':'');
+        piece.classList.toggle('source-match-current',covering.some(match=>match.current));
+        text(piece,textValue.slice(start,end));span.append(piece);
+      }
+      if(!textValue.length)text(span,' ');
+      return span;
+    }
+    return {
+      element:outer,
+      update(n) {
+        const changed=viewport.dataset.document!==n.document;
+        if(changed||!n.enabled){clearTimeout(pendingQuery);pendingQuery=null;requestedQuery=null;clearTimeout(pendingScroll);}
+        viewport.dataset.document=n.document;viewport.dataset.firstLine=n.firstLine;viewport.dataset.lastLine=n.firstLine+n.lines.length;
+        if(requestedQuery&&requestedQuery.query===n.findQuery&&requestedQuery.caseSensitive===!!n.findCaseSensitive)requestedQuery=null;
+        if(changed||!n.enabled)input.value=n.findQuery||'';else if(!requestedQuery)value(input,n.findQuery);
+        if(!requestedQuery)matchCase.checked=!!n.findCaseSensitive;
+        text(status,n.findStatus);
+        status.setAttribute('aria-busy',String(!!n.findBusy));
+        input.disabled=matchCase.disabled=!n.enabled;
+        previous.disabled=next.disabled=!n.enabled||n.findBusy||!n.findQuery||!n.totalLines;
+        minimum=n.minimumHeight;maximum=n.maximumHeight;
+        grip.setAttribute('aria-valuemin',String(minimum));grip.setAttribute('aria-valuemax',String(maximum));
+        if(!drag){resize(n.viewportHeight);savedHeight=currentHeight;}
+        spacer.style.height=Math.max(1,n.totalLines)*20+'px';
+        const signature=JSON.stringify([n.document,n.firstLine,n.lines,n.highlightFirst,n.highlightLast,n.matches]);
+        if(code.dataset.signature!==signature) {
+          const byLine=new Map();
+          for(const match of n.matches||[]){if(!byLine.has(match.line))byLine.set(match.line,[]);byLine.get(match.line).push(match);}
+          code.style.top=n.firstLine*20+'px';
+          code.replaceChildren(...n.lines.map((line,index)=>{
+            const row=element('div','source-line'),number=n.firstLine+index,gutter=element('span','source-number');
+            row.dataset.line=number;row.classList.toggle('source-selected',number>=n.highlightFirst&&number<=n.highlightLast);
+            text(gutter,number+1);row.append(gutter,content(line,byLine.get(number)||[]));return row;
+          }));
+          code.dataset.signature=signature;
+        }
+        if(changed||viewport.dataset.scrollRevision!==String(n.scrollRevision)) {
+          viewport.dataset.scrollRevision=n.scrollRevision;viewport.scrollTop=Math.max(0,n.scrollLine-3)*20;
+          const marker=code.querySelector('.source-match-current');
+          if(n.scrollColumn>0&&marker){const r=marker.getBoundingClientRect(),v=viewport.getBoundingClientRect();viewport.scrollLeft=Math.max(0,viewport.scrollLeft+r.left-v.left-viewport.clientWidth/3);}
+          else viewport.scrollLeft=0;
+        }
+      },
+      dispose() {
+        retired=true;clearTimeout(pendingScroll);clearTimeout(pendingQuery);drag?.abort();drag=null;
+      }
+    };
   }
   function resizableTable(id,{height:initialHeight,minimum,maximum}) {
     const outer=element('div','control-resizable-table'), scroller=element('div','control-grid-table'), grip=element('div','control-table-grip');

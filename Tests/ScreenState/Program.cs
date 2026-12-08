@@ -11,6 +11,8 @@ internal static class Program
             ("entity graph preserves full labels and fixed graph scale while resizing", EntityGraphFollowChecks.CompleteLabelsAndStableViewportGeometry),
             ("background graph retention distinguishes focus from real transitions", EntityGraphFollowChecks.BackgroundRetentionDistinguishesRealTransitions),
             ("source viewport rejects stale document and removed control input", SourceViewportChecks.DocumentIdentityGuardsReadOnlyScrolling),
+            ("whole source literal search handles case, navigation and cancellation", SourceSearchChecks.WholeFileLiteralNavigationAndCancellation),
+            ("source search and height reject retired documents and controls", SourceSearchChecks.SearchAndHeightRespectDocumentAndControlLifetime),
             ("all tables resize without changing content or accepting retired input", TableSizingChecks.SizingPreservesRowsAndRejectsRetiredInput),
             ("game installation selection owns launch and attachment paths", GameInstallationChecks.SelectionOwnsLaunchAndAttachmentPath),
             ("browser identities follow the complete owner tree", BrowserLifetimeChecks.RetainedIdsFollowTheCompleteOwnerTree),

@@ -11,11 +11,13 @@ internal sealed class EntityGraphForm : LabPlusForm
     private readonly Func<int> _gameProcess;
     private readonly Func<string> _gameExecutable;
     private readonly Func<int, GameWindowFocus> _gameFocus;
-    private bool _retainedBackground;
+    private bool _retainedObservation;
+    private bool _contextUnavailable;
     private readonly UiSourceText _source = new() { Dock = DockStyle.Fill };
     private readonly UiText _sourceStatus = new() { Text = "Waiting for a fresh current-level snapshot.", Presentation = "entity-source-status" };
     private readonly UiText _sourceSelection = new() { Text = "Select an entity to locate its exact declaration.", Presentation = "entity-source-status" };
     private EntityTextDocument? _sourceDocument;
+    private readonly EntitySourceSearch _sourceSearch;
     private LevelEntitySource? _sourceResult;
     private string _sourceContext = "", _sourceSelectionKey = "";
     private CancellationTokenSource? _sourceCancellation;
@@ -46,6 +48,7 @@ internal sealed class EntityGraphForm : LabPlusForm
         _directory = directory; _gameProcess = gameProcess;
         _gameExecutable = gameExecutable ?? (() => "");
         _gameFocus = gameFocus ?? ForegroundGameWindow.Read;
+        _sourceSearch = new EntitySourceSearch(_source, ShowSourceWindow, () => Workspace?.Publish(true));
         Text = "LAB Plus — Entity links"; ClientSize = new Size(1180, 740); MinimumSize = new Size(1050, 660);
         StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false;
         BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro; Font = LabPlusTheme.Ui(10f);
@@ -66,7 +69,11 @@ internal sealed class EntityGraphForm : LabPlusForm
         var export = new UiAction { Text = "Export JSON…", AutoSize = true, Margin = new Padding(8, 0, 0, 0) };
         export.Click += (_, _) => Export(); toolbar.Controls.Add(copy); toolbar.Controls.Add(export);
         layout.Controls.Add(toolbar, 0, 0); layout.Controls.Add(_status, 0, 1);
-        var split = new UiSplit { Dock = DockStyle.Fill, Size = new Size(1150, 510), SplitterDistance = 270, Panel1MinSize = 220, Panel2MinSize = 600 };
+        var split = new UiSplit { Dock = DockStyle.Fill, Size = new Size(1150, 510), SplitterDistance = 270, Panel1MinSize = 220, Panel2MinSize = 600,
+            Presentation = "entity-graph-workspace" };
+        split.Panel1.Presentation = "entity-graph-list-column";
+        split.Panel2.Presentation = "entity-graph-detail-column";
+        _entities.Presentation = "entity-graph-entities";
         _entities.BackColor = Color.FromArgb(45, 45, 45); _entities.ForeColor = ForeColor;
         split.Panel1.Controls.Add(_entities);
         var right = new UiGrid { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty };
@@ -152,7 +159,8 @@ internal sealed class EntityGraphForm : LabPlusForm
                 _process = process;
                 _snapshot = null;
                 _selected = null;
-                _retainedBackground = false;
+                _retainedObservation = false;
+                _contextUnavailable = false;
                 RefreshSource();
                 Populate(); DrawSelection();
             }
@@ -160,20 +168,21 @@ internal sealed class EntityGraphForm : LabPlusForm
             EntityGraphSnapshot.Request(_directory, process);
             var snapshot = await Task.Run(() => EntityGraphSnapshot.Read(_directory, process));
             if (IsDisposed) return;
-            if (_gameProcess() != process) { _snapshot = null; _selected = null; _retainedBackground = false; RefreshSource(); Populate(); DrawSelection(); _status.Text = "Game process changed. Waiting for new data…"; return; }
+            if (_gameProcess() != process) { _snapshot = null; _selected = null; _retainedObservation = false; RefreshSource(); Populate(); DrawSelection(); _status.Text = "Game process changed. Waiting for new data…"; return; }
             var view = EntityGraphFollowPolicy.Apply(_snapshot, snapshot, _selected, _follow.Checked, _gameFocus(process), DateTimeOffset.UtcNow);
             _snapshot = view.Snapshot;
             _selected = view.Selected;
-            _retainedBackground = view.RetainedBackground;
+            _retainedObservation = view.RetainedObservation;
+            _contextUnavailable = view.ContextUnavailable;
             RefreshSource();
             Populate(); DrawSelection();
             snapshot = _snapshot;
             bool fresh = snapshot?.IsFresh(DateTimeOffset.UtcNow) == true;
-            _status.ForeColor = fresh ? ForeColor : Color.FromArgb(245, 190, 90);
-            _canvas.Enabled = _edges.Enabled = (fresh || _retainedBackground) && snapshot?.Ready == true;
+            _status.ForeColor = fresh && !_contextUnavailable ? ForeColor : Color.FromArgb(245, 190, 90);
+            _canvas.Enabled = _edges.Enabled = (fresh || _retainedObservation) && snapshot?.Ready == true;
             _entities.ForeColor = fresh ? ForeColor : Color.Gray;
             _status.Text = snapshot is null ? "Waiting for the updated viewer layer. Enable Collision Viewer, then restart the game through LAB Plus."
-                : $"{(_retainedBackground ? "Game in background — retained selection and graph" : fresh ? snapshot.Phase switch { "live" => "Observed references", "metadata_pending" => "Resolving entity metadata…", "loading" => "Loading / no active level", "waiting_meathook" => "Waiting for compatible meathook / game-frame callback", "metadata_unavailable" => "Entity metadata unavailable", _ => snapshot.Phase } : "Stale snapshot — last captured references")}" +
+                : $"{(_contextUnavailable ? "Last observed volume — current context unavailable; showing the last known graph and entity source" : _retainedObservation ? "Last observed volume — retained selection and graph" : fresh ? snapshot.Phase switch { "live" => "Observed references", "metadata_pending" => "Resolving entity metadata…", "loading" => "Loading / no active level", "waiting_meathook" => "Waiting for compatible meathook / game-frame callback", "metadata_unavailable" => "Entity metadata unavailable", _ => snapshot.Phase } : "Stale snapshot — last captured references")}" +
                   $" · {snapshot.Nodes.Count} entities · {snapshot.Edges.Count} links · {snapshot.Pending} pending types · {snapshot.Unavailable} unavailable · {snapshot.Limited} scan limits\n{snapshot.Map}";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -183,9 +192,10 @@ internal sealed class EntityGraphForm : LabPlusForm
                 var view = EntityGraphFollowPolicy.Apply(_snapshot, null, _selected, _follow.Checked, _gameFocus(_process), DateTimeOffset.UtcNow);
                 _snapshot = view.Snapshot;
                 _selected = view.Selected;
-                _retainedBackground = view.RetainedBackground;
+                _retainedObservation = view.RetainedObservation;
+                _contextUnavailable = view.ContextUnavailable;
                 RefreshSource(); Populate(); DrawSelection();
-                _status.Text = _retainedBackground ? "Game in background — retained last graph; waiting for a readable snapshot." : "Waiting for a readable graph snapshot…";
+                _status.Text = _retainedObservation ? "Last observed volume — current context unavailable; showing the last known graph and entity source." : "Waiting for a readable graph snapshot…";
             }
         }
         finally { _busy = false; }
@@ -198,7 +208,7 @@ internal sealed class EntityGraphForm : LabPlusForm
         try { snapshot.ExportJson(dialog.FileName); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { WorkspaceDialog.Show(this, ex.Message, "Export failed"); }
     }
-    private string SourceContext => _snapshot is { Ready: true } graph && (graph.IsFresh(DateTimeOffset.UtcNow) || _retainedBackground)
+    private string SourceContext => _snapshot is { Ready: true } graph && (graph.IsFresh(DateTimeOffset.UtcNow) || _retainedObservation)
         ? $"{_gameExecutable()}\n{graph.Process}\n{graph.MapIdentity}\n{graph.Map}" : "";
 
     private void ClearSource(string context)
@@ -209,6 +219,7 @@ internal sealed class EntityGraphForm : LabPlusForm
         _sourceCancellation = null;
         _sourceContext = context;
         _sourceDocument = null;
+        _sourceSearch.SetDocument(null);
         _sourceResult = null;
         _sourceSelectionKey = "";
         _source.DocumentId = Guid.NewGuid().ToString("N");
@@ -217,6 +228,7 @@ internal sealed class EntityGraphForm : LabPlusForm
         _source.Lines = [];
         _source.HighlightFirst = _source.HighlightLast = -1;
         _source.ScrollLine = 0;
+        _source.ScrollColumn = 0;
         _source.ScrollRevision++;
         _sourceSelection.Text = "Select an entity to locate its exact declaration.";
     }
@@ -250,6 +262,7 @@ internal sealed class EntityGraphForm : LabPlusForm
             _sourceDocument = result.Document;
             _sourceResult = result;
             _source.TotalLines = result.Document?.LineCount ?? 0;
+            _sourceSearch.SetDocument(result.Document);
             _sourceStatus.Text = result.Status + (result.Location.Length > 0 ? "\n" + result.Location : "");
             ShowSourceWindow(0);
             SyncSourceSelection();
@@ -288,6 +301,7 @@ internal sealed class EntityGraphForm : LabPlusForm
         if (_sourceDocument is null) return;
         _source.FirstLine = Math.Clamp(line, 0, Math.Max(0, _sourceDocument.LineCount - 1));
         _source.Lines = _sourceDocument.Window(_source.FirstLine);
+        _sourceSearch.RefreshHighlights();
     }
 
     private void SyncSourceSelection(bool forceScroll = false)
@@ -308,6 +322,7 @@ internal sealed class EntityGraphForm : LabPlusForm
         _source.HighlightFirst = span.FirstLine;
         _source.HighlightLast = span.LastLine;
         _source.ScrollLine = span.FirstLine;
+        _source.ScrollColumn = 0;
         _source.ScrollRevision++;
         ShowSourceWindow(Math.Max(0, span.FirstLine - 30));
     }
@@ -317,6 +332,7 @@ internal sealed class EntityGraphForm : LabPlusForm
         if (disposing)
         {
             _timer.Dispose();
+            _sourceSearch.Dispose();
             ClearSource("");
         }
         base.Dispose(disposing);

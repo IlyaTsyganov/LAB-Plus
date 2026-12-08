@@ -15,6 +15,9 @@ height grip (180–1200 CSS pixels). Arrow keys resize it; Home/End select its
 limits. Changing viewport or window dimensions preserves the graph's zoom, pan
 and node dimensions. SVG pixels stay CSS pixels instead of stretching an old
 viewBox to a different width. Fit graph explicitly recalculates the view.
+The entity list fills the complete graph/reference-table block above the source
+panel and keeps its own scrollbar. Resizing either graph or table grows that
+list to the same block height.
 
 The **Adjacent links** view keeps the selected entity's immediate incoming and
 outgoing neighbors. **Full logic chain** follows the entire connected component
@@ -33,6 +36,8 @@ distant fanout. Visible counts show displayed/connected totals and `LIMITED`
 when a display or native scan limit applies. A structural hub can exhaust that
 budget; the view then explicitly shows a partial observed chain. Zoom, pan,
 Fit graph and selecting another entity remain available in either mode.
+Clicking a displayed Full logic chain vertex preserves zoom, pan, node positions
+and the original capped admission root; only selection, details and source change.
 
 The source panel reads `maps/<current map>.entities` from the selected game
 installation. It displays the original text through bounded 220-line windows,
@@ -40,17 +45,43 @@ with line numbers and full-file scrolling. The document stays in the Game-owned
 source adapter/model; browser code renders literal text and requests viewports.
 It does not read files, write settings or interpret entity text as HTML.
 
+The source has a permanently visible literal search field, a Match case checkbox,
+Previous/Next buttons and a match counter. Search covers the complete raw file,
+including comments and strings, using ordinal comparisons; it does not change the
+exact selected-entity highlight. Navigation wraps through every occurrence,
+including beyond 20,000 matches. A debounced, cancellable worker counts and finds
+matches without copying all offsets into memory. Only the visible source window
+is projected; at most 2,000 visible highlight segments are supplied, with an
+explicit notice if that display limit applies. The current match is always marked.
+Replacing the document or closing the screen cancels old work, and messages from
+retired document/control identities cannot update the new source. There are no
+search keyboard shortcuts or hidden search panels.
+
+A separate source-height grip resizes the viewport between 160 and 900 CSS pixels.
+Pointer dragging and focused-grip Up/Down/Home/End work independently of window,
+graph and table sizing. The height stays with the open screen across document
+reloads; it is not saved to game or application settings. Retiring the control
+cancels its debounce timers and drag listeners.
+
 With Follow crosshair enabled, the volume inspector's exact graph key selects
 the corresponding entity. A highlight requires one unique `entityDef` name and
 the same declared/runtime class. The outer entity block is highlighted and
 scrolled into view. Strings, comments, reference fields, substring matches,
-duplicate names and class mismatches cannot select a declaration. A fresh
-foreground snapshot with no volume selection clears its highlight. When the
-game is in the background/minimized, the last graph, selection and associated
-source highlight remain available, including while snapshots are stale or
-temporarily unavailable. The UI labels this retained state. Confirmed entity
-absence, loading and known world/map/process/installation changes still clear
-obsolete identities. Manual selection and Go to selected entity remain available.
+duplicate names and class mismatches cannot select a declaration. A no-hit does
+not erase the last observed volume, including on the foreground/Alt-Tab boundary.
+The native graph keeps its own copied last-valid observation between graph
+samples; the live HUD and bookmark selection remain separate. A retained hit
+must still match a fresh current-map node's address, ID, generation and class.
+The transport distinguishes `crosshair` from `last-observed`; legacy ten-column
+headers remain readable. The graph and associated source stay available while
+snapshots are stale or unavailable, explicitly labelled as a last observation.
+An ambiguous loading/read failure alone cannot prove a new world. Confirmed
+entity absence and known world/map/process/installation changes retire obsolete
+identities. Manual selection and Go to selected entity remain available.
+Disabling the inspector clears its native last-hit mailbox. An already open
+Entity Links window may still show its previously observed, current-map node
+as **Last observed volume**, never as a new/current crosshair hit. This window
+history ends with that window; no managed selection is persisted across reopen.
 
 ## Installation adapter and asset selection
 
@@ -125,10 +156,13 @@ The browser scenario also checks the two graph modes, a third-hop relay and
 cycle without duplicated boxes, plus manual-file reload/change/missing/recovery.
 Pure projection fixtures cover transitive reachability, SCC layers, shared nodes,
 parallel fields, self-cycles, stable node/edge reordering and both display limits.
-Follow-policy fixtures distinguish background retention from foreground misses,
-unknown focus and confirmed entity/world/process changes. The real browser check
+Follow-policy fixtures preserve no-hit/unknown-focus observations and distinguish
+them from confirmed entity/world/process changes. The real browser check
 measures complete SVG label extents and resizes the viewport with outer-window,
 pointer-drag and keyboard actions without changing its transform or node size.
+It also clicks full-chain nodes after zoom/pan, checks stable node coordinates
+and exact source/highlight updates, and measures aligned entity-list heights
+after graph/table grip changes and at 125/150% browser scale.
 Background/foreground observations in this fixture are injected; it does not
 minimize or control a real running game.
 

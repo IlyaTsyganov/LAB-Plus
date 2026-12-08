@@ -40,6 +40,10 @@ internal static class Program
                 {
                     await EntitySourceChecks.Run(main, output); exit = 0; return;
                 }
+                if (args.Contains("--source-search-only"))
+                {
+                    await SourceSearchChecks.Run(main, output); exit = 0; return;
+                }
                 if (args.Contains("--workspace-prepare-only"))
                 {
                     await WorkspacePrepareChecks.Run(main); exit = 0; return;
@@ -88,6 +92,7 @@ internal static class Program
                 await Settle(main); await CompactChecks.Run(main,data,output);
                 await GameInstallationChecks.Run(main, data, output);
                 await EntitySourceChecks.Run(main, output);
+                await SourceSearchChecks.Run(main, output);
                 await SliderSettingsChecks.Run(main, data, milliseconds => settingsClock += milliseconds);
                 await Capture(main, output, "main-viewer");
                 var checks = new List<object>();

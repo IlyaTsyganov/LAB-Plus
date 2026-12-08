@@ -113,6 +113,15 @@ internal sealed class ScreenStateAdapter : IDisposable
                 node["highlightLast"] = source.HighlightLast;
                 node["scrollLine"] = source.ScrollLine;
                 node["scrollRevision"] = source.ScrollRevision;
+                node["scrollColumn"] = source.ScrollColumn;
+                node["findQuery"] = source.FindQuery;
+                node["findCaseSensitive"] = source.FindCaseSensitive;
+                node["findStatus"] = source.FindStatus;
+                node["findBusy"] = source.FindBusy;
+                node["matches"] = source.Matches.Select(match => new { line = match.Line, start = match.Start, length = match.Length, current = match.Current }).ToArray();
+                node["viewportHeight"] = source.ViewportHeight;
+                node["minimumHeight"] = UiSourceText.MinimumHeight;
+                node["maximumHeight"] = UiSourceText.MaximumHeight;
                 break;
             case UiInput text:
                 node["kind"] = text.Multiline ? "textarea" : "text"; node["value"] = text.Text;
@@ -255,7 +264,7 @@ internal sealed class ScreenStateAdapter : IDisposable
             return;
         }
         if (!_controls.TryGetValue(id, out var control) || control.IsDisposed) return;
-        if (!control.Enabled && action is not ("table-height" or "table-column" or "plot-viewport")) return;
+        if (!control.Enabled && action is not ("table-height" or "table-column" or "plot-viewport" or "source-height")) return;
         switch (action)
         {
             case "click" when control is UiAction button: button.PerformClick(); break;
@@ -318,6 +327,17 @@ internal sealed class ScreenStateAdapter : IDisposable
                 if (message.TryGetProperty("document", out var document) && document.GetString() == source.DocumentId
                     && message.TryGetProperty("line", out var line) && line.TryGetInt32(out int firstLine))
                     source.RequestViewport(firstLine);
+                break;
+            case "source-find" when control is UiSourceText findSource:
+                if (message.TryGetProperty("document", out var searchDocument) && searchDocument.GetString() == findSource.DocumentId
+                    && message.TryGetProperty("operation", out var operation) && operation.ValueKind == JsonValueKind.String
+                    && message.TryGetProperty("query", out var query) && query.ValueKind == JsonValueKind.String
+                    && message.TryGetProperty("caseSensitive", out var matchCase) && matchCase.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    findSource.RequestFind(operation.GetString()!, query.GetString()!, matchCase.GetBoolean());
+                break;
+            case "source-height" when control is UiSourceText resizedSource:
+                if (message.TryGetProperty("height", out var sourceHeight) && sourceHeight.TryGetInt32(out int requestedSourceHeight))
+                    resizedSource.ResizeViewport(requestedSourceHeight);
                 break;
         }
         _form.Workspace?.Publish(true);

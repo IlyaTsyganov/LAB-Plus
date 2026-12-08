@@ -163,6 +163,7 @@ workflow uses isolated synthetic executables and does not launch a game:
 ```powershell
 dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-profiles --installations-only
 dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-entities --entity-source-only
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-search --source-search-only
 ```
 
 Read-only production probes can inspect an explicitly supplied local executable
