@@ -90,6 +90,9 @@ It distinguishes automated checks from subsequent gameplay acceptance.
 The separate [Encounter Inspector](docs/encounter-inspector.md) adds authored
 encounter scripts, guarded retail 1.1 command/actor observations and faster LAB
 and Debug HUD updates, with explicit partial-data and gameplay-test boundaries.
+Its Scenario + blockers view links verified observed commands to original source
+lines and offers an independent selected-trigger world outline. Commands created
+before observation remain unmapped; trigger outlines currently show world bounds.
 
 Every pull request, including a draft or a PR into a refactoring branch, runs
 **Pull request checks / Windows build and fixtures**. It builds the native code,

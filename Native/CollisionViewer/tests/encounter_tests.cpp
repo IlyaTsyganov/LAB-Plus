@@ -11,8 +11,12 @@ static void hudRemove(unsigned,unsigned y) { hudRows.erase(y); }
 static void expect(bool condition,const char* message) { if(!condition) { fprintf(stderr,"FAIL: %s\n",message); exit(1); } }
 template<class T> static void put(void* memory,size_t offset,T value) { memcpy(static_cast<unsigned char*>(memory)+offset,&value,sizeof(value)); }
 #include "encounter_inspector_reader_checks.h"
+#include "encounter_highlight_reader_checks.h"
+#include "encounter_execution_reader_checks.h"
 int main() {
     checkEncounterInspectorReader();
+    checkEncounterHighlightReader();
+    checkEncounterExecutionReader();
     unsigned variant=0;
     for(const auto* selected:kGameProfiles) {
         const auto& profile=*selected;

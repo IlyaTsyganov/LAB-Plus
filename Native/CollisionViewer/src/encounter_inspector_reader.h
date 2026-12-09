@@ -1,7 +1,7 @@
 #pragma once
 
 #include "encounter_inspector_model.h"
-#include "enemy_telemetry.h"
+#include "encounter_managed_identity.h"
 #include <functional>
 #include <unordered_map>
 #include <unordered_set>
@@ -25,6 +25,8 @@ class EncounterInspectorReader {
     bool referenceLimited = false;
     bool timeLimited = false;
     std::function<bool()> cancelled;
+    std::function<void(uintptr_t, uintptr_t, int32_t, const std::string&, uint64_t)> commandObserved;
+    std::function<uint64_t(uintptr_t)> commandLifetime;
     EntityReference managerRef;
     uint32_t stringData = ~0u;
 
@@ -109,22 +111,7 @@ class EncounterInspectorReader {
             readEntityClass(memory, vtable, base, profile) == "idEncounterManager";
     }
     bool managedTokenIdentity(uintptr_t object, uint32_t expectedToken) const {
-        // Audited retail 1.1 B9EC30 derives the exact current spawn token from
-        // idManagedClass.objectNumber and the map's token table. B9E9E0/B9EB3D
-        // resolve that token to the corresponding pointer table entry. These
-        // are independent checks, not guessed packed generation/index bits.
-        if (expectedToken == 0x1fffffe || expectedToken == 0x1fffffd) return false;
-        const auto index = value<int32_t>(object, "idManagedClass", "objectNumber", "int");
-        if (!index || *index < 0 || *index >= 0x3ffe) return false;
-        uintptr_t system = 0, currentMap = 0, mapped = 0, finalMapped = 0, finalMap = 0;
-        uint32_t token = 0, finalToken = 0;
-        const auto tokenAddress = level.map + 0x21ad0 + uint64_t(*index) * 4;
-        const auto pointerAddress = level.map + 0x1ad0 + uint64_t(*index) * 8;
-        if (!memory.get(base + profile.gameSystemRva, system) || !memory.get(system + 0x50, currentMap) || currentMap != level.map ||
-            !memory.get(tokenAddress, token) || token != expectedToken || !memory.get(pointerAddress, mapped) || mapped != object) return false;
-        const auto finalIndex = value<int32_t>(object, "idManagedClass", "objectNumber", "int");
-        return finalIndex && *finalIndex == *index && memory.get(tokenAddress, finalToken) && finalToken == expectedToken &&
-            memory.get(pointerAddress, finalMapped) && finalMapped == object && memory.get(system + 0x50, finalMap) && finalMap == level.map;
+        return encounterManagedTokenIdentity(memory, base, profile, level, lookup, object, expectedToken);
     }
     struct ListCopy {
         uintptr_t address = 0, data = 0;
@@ -273,6 +260,7 @@ class EncounterInspectorReader {
             ++result.unavailable;
             return;
         }
+        const auto lifetime = commandLifetime ? commandLifetime(object) : 0;
         uintptr_t vtable = 0, owner = 0;
         uint32_t ownerToken = 0, serializedToken = 0;
         const auto type = commandType(object, vtable);
@@ -372,12 +360,19 @@ class EncounterInspectorReader {
             result.commands.resize(firstCommand);
             result.actors.resize(firstActor);
             ++result.unavailable;
+        } else if (commandObserved) {
+            commandObserved(object, vtable, *number, row.key, lifetime);
         }
     }
 public:
     EncounterInspectorReader(const WallMemory& readMemory, uintptr_t imageBase, const GameProfile& selectedProfile, const GraphLookup& typeLookup,
-        std::function<bool()> cancellation = {})
-        : memory(readMemory), base(imageBase), profile(selectedProfile), lookup(typeLookup), cancelled(std::move(cancellation)) {}
+        std::function<bool()> cancellation = {},
+        std::function<void(uintptr_t, uintptr_t, int32_t, const std::string&, uint64_t)> observed = {},
+        std::function<uint64_t(uintptr_t)> lifetime = {})
+        : memory(readMemory), base(imageBase), profile(selectedProfile), lookup(typeLookup), cancelled(std::move(cancellation)),
+          commandObserved(std::move(observed)), commandLifetime(std::move(lifetime)) {}
+
+    EntityReference selectedManager() const { return managerRef; }
 
     EncounterInspectorSnapshot capture(const EncounterInspectorRequest& request, uint64_t now, const LevelIdentity& current) {
         result = {};

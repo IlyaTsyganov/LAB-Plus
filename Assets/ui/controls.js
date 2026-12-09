@@ -91,6 +91,14 @@
         cleanups.push(source.dispose);
         break;
       }
+      case 'encounter-flow': {
+        const flow = window.LabEncounterFlow.create((context, operation, key) => control(n.id, 'encounter-flow', { context, operation, key }));
+        e = flow.element; e.encounterFlow = flow; cleanups.push(flow.dispose); break;
+      }
+      case 'encounter-triggers': {
+        const triggers = window.LabEncounterFlow.createTriggers((context, operation, key) => control(n.id, 'encounter-trigger', { context, operation, key }));
+        e = triggers.element; e.encounterTriggers = triggers; cleanups.push(triggers.dispose); break;
+      }
       case 'split': {
         if (n.splitResize) {
           const split = resizableSplit(n.id);
@@ -158,6 +166,8 @@
       case 'table':renderTable(n.resize?e.firstElementChild:e,n);break;
       case 'list':case 'checked-list':renderList(e,n);e.querySelectorAll('input').forEach(input=>input.disabled=!n.enabled);break;
       case 'source': e.sourceView.update(n); break;
+      case 'encounter-flow': e.encounterFlow.update(n); break;
+      case 'encounter-triggers': e.encounterTriggers.update(n); break;
       case 'canvas': {
         const image = e.graphViewport?.image || e.firstChild;
         if (n.image && image.src !== n.image) image.src = n.image;
@@ -414,12 +424,22 @@
       if (retired || !scrollRequest || !viewport.isConnected || viewport.clientHeight <= 0) return;
       const request = scrollRequest;
       if (request.document !== viewport.dataset.document) { scrollRequest = null; return; }
-      viewport.scrollTop = Math.max(0, request.line - 3) * 20;
+      viewport.scrollTop = Math.max(0, request.line - request.contextLines) * 20;
       const marker = code.querySelector('.source-match-current');
       if (request.column > 0 && marker) {
         const r = marker.getBoundingClientRect(), v = viewport.getBoundingClientRect();
         viewport.scrollLeft = Math.max(0, viewport.scrollLeft + r.left - v.left - viewport.clientWidth / 3);
       } else viewport.scrollLeft = 0;
+      if (request.reveal) {
+        // Explicit screen-owned source navigation can reveal its target in the
+        // containing tool viewport. Ordinary source screens retain their scroll.
+        const row = code.querySelector(`[data-line="${request.line}"]`), container = viewport.closest('.research-content');
+        if (row && container) {
+          const r = row.getBoundingClientRect(), v = container.getBoundingClientRect();
+          if (r.bottom > v.bottom) container.scrollTop += r.bottom - v.bottom + 8;
+          else if (r.top < v.top) container.scrollTop += r.top - v.top - 8;
+        }
+      }
       viewport.dataset.scrollRevision = request.revision;
       scrollRequest = null;
     }
@@ -464,7 +484,8 @@
           queueViewport();
         }
         if(changed||viewport.dataset.scrollRevision!==String(n.scrollRevision)) {
-          scrollRequest = { document:n.document, revision:String(n.scrollRevision), line:n.scrollLine, column:n.scrollColumn };
+          scrollRequest = { document:n.document, revision:String(n.scrollRevision), line:n.scrollLine, column:n.scrollColumn,
+            contextLines:Math.min(30,Math.max(0,n.scrollContextLines ?? 3)), reveal:!!n.revealScrollTarget };
           applyScrollRequest();
           if (scrollRequest) queueScrollRequest();
           queueViewport();

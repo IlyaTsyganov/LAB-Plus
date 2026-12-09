@@ -9,6 +9,11 @@ static void Check(bool condition, string message)
 }
 
 // Explicit acceptance modes. The normal fixture run never calls the game/Steam.
+if (args.Length == 2 && args[0] == "--execution-protocol")
+{
+    EncounterExecutionChecks.CheckNativeEmission(args[1]);
+    return 0;
+}
 if (args.Length == 3 && args[0] == "--entity-source-probe")
 {
     EntitySourceChecks.Probe(args[1], args[2]);
@@ -183,6 +188,8 @@ try
 {
     MotionChecks.Run(temporary);
     EncounterInspectorChecks.Run(temporary);
+    EncounterExecutionChecks.Run(temporary);
+    EncounterHighlightChecks.Run(temporary);
     var commandStore = new SettingsStore(Path.Combine(temporary, "canonical-commands"));
     var commandDefinitions = Regex.Matches(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "labplus_cvar_definitions.h")),
         """\{"([^"]+)",L"([^"]+)","([^"]+)",(\d+),(\d+),(\d+),nullptr,"[^"]+"\}""");

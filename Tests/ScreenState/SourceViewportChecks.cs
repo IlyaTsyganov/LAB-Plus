@@ -42,6 +42,13 @@ internal static class SourceViewportChecks
         string manualId = state[1].GetProperty("id").GetString()!;
         if (!state[0].GetProperty("fillAvailableHeight").GetBoolean() || state[1].GetProperty("fillAvailableHeight").GetBoolean())
             throw new Exception("Responsive source height was not an explicit opt-in contract.");
+        if (state[1].GetProperty("scrollContextLines").GetInt32() != 3 || state[1].GetProperty("revealScrollTarget").GetBoolean())
+            throw new Exception("Ordinary source views changed their navigation context or outer scrolling defaults.");
+        var reveal = new UiSourceText { ScrollContextLines = -2, RevealScrollTarget = true };
+        form.Controls.Add(reveal);
+        var revealState = JsonSerializer.SerializeToElement(projection.Snapshot(projection.Roots))[2];
+        if (revealState.GetProperty("scrollContextLines").GetInt32() != 0 || !revealState.GetProperty("revealScrollTarget").GetBoolean())
+            throw new Exception("Source target reveal was not explicit and bounded.");
         projection.Dispatch(JsonSerializer.SerializeToElement(new { id, action = "source-height", height = 700 }));
         projection.Dispatch(JsonSerializer.SerializeToElement(new { id = manualId, action = "source-height", height = 700 }));
         if (fill.ViewportHeight != 320 || manual.ViewportHeight != 700)

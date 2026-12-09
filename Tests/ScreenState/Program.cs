@@ -9,6 +9,8 @@ internal static class Program
     {
         (string Name, Action Run)[] tests = [
             ("encounter inspector preserves typed row states and context lifetime", EncounterInspectorChecks.RowToneDefaultsAndContextLifetime),
+            ("encounter flow follows verified waits and preserves manual browsing", EncounterFlowChecks.FollowAndManualBrowsingUseVerifiedIdentity),
+            ("encounter trigger actions require a current available selection", EncounterFlowChecks.TriggerActionsRequireCurrentAvailableSelection),
             ("encounter manager selection stays identified and reuses its separate window", EncounterInspectorChecks.ManagerSelectionDoesNotDriftAndChildIsReused),
             ("entity graph preserves full labels and fixed graph scale while resizing", EntityGraphFollowChecks.CompleteLabelsAndStableViewportGeometry),
             ("background graph retention distinguishes focus from real transitions", EntityGraphFollowChecks.BackgroundRetentionDistinguishesRealTransitions),

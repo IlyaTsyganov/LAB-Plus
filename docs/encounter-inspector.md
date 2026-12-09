@@ -17,6 +17,51 @@ accepted-close cleanup; it does not borrow another screen's controls. Changing
 the executable, process, map/world or manager identity invalidates the relevant
 source and observation context. Closing the window stops requests and owned work.
 
+## Scenario and blockers
+
+The main view is **Scenario + blockers**. Authored source order remains visible
+beside observed waits, their AND/OR children and parallel maintain commands.
+**Source**, **Actors** and **Triggers** provide the selected details. The source
+view retains the complete current-level file, original line numbers, literal
+search and the exact selected event span.
+
+An audited execution sidecar records a source event when it is dispatched and
+the runtime commands registered synchronously inside it. One source event can
+create several commands. The desktop validates the same capture token, time,
+world and manager, then compares event index, target, definition, enabled/client
+flags and every supported typed argument with the displayed source. Enum values
+come from independently guarded retail metadata. This verifies individual
+observed events, not the entire future plan. Unknown data, unsupported argument
+types or a source mismatch withdraw the corresponding execution mapping.
+
+This is a verified structural match to the displayed program position, not an
+immutable pointer back to the original text asset. The supported source format
+has explicit counts and contiguous `item[0]` through `item[N-1]` in file order
+for scripts, events and arguments. Other indexed layouts remain authored-only.
+The audited encounter constructor selects an initializer that preserves event
+order; the ordinary timeline initializer's time sort is a different path.
+Equal payloads at different supported indices retain distinct observed dispatch
+occurrences and logical positions. Unrecognized event controls are not ignored
+to obtain an exact match.
+
+Open the inspector before the encounter reaches the events to be observed.
+Commands created earlier, unobserved asynchronous registrations and lost bounded
+history cannot be retrospectively mapped by name or by subtracting one from a
+cursor. A recorded dispatch means issued/observed, not that its effects finished.
+
+**Follow observed waits** reveals a verified blocking wait when the anchor
+changes. Manual selection or scrolling pauses following; **Jump to active**
+explicitly resumes it. Counter refreshes do not move selection or scroll.
+Temporary unavailable mapping suppresses source links and execution markers;
+manual authored browsing remains available. A user can pin a chosen wait as a
+finish check; the pin is separate from the manager's actual exit state.
+
+**Triggers** lists validated current manager relationships. **Show in world**
+pins the selected outline independently of source browsing and crosshair
+inspection. The first implementation reports **Bounds only**, not an exact
+trigger surface. It never fires, enables or activates the trigger. See the
+[outline contract and limitations](encounter-highlight.md).
+
 ## Counters and conditions
 
 `maintainAICount` has several different quantities. Its desired AI count is a

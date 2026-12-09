@@ -5,7 +5,7 @@ namespace LabPlus;
 
 // Owns one requested manager, its observation history and optional source read.
 // Published native values remain distinct from authored source and missed history.
-internal sealed class EncounterInspectorForm : LabPlusForm
+internal sealed partial class EncounterInspectorForm : LabPlusForm
 {
     internal override WorkspaceScreenDescription WorkspaceDescription =>
         new("ENCOUNTER INSPECTOR", "Read one encounter's script, current commands and observed actors.");
@@ -17,16 +17,14 @@ internal sealed class EncounterInspectorForm : LabPlusForm
     private readonly EncounterObservationHistory _history = new();
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = UiRefreshCadence.LiveMilliseconds };
     private readonly UiText _status = new() { Text = "Waiting for the selected encounter…" };
-    private readonly UiText _runtimeDetail = new();
-    private readonly UiText _waitStatus = new() { ForeColor = Color.FromArgb(240, 205, 130) };
-    private readonly UiText _sourceStatus = new() { Text = "Waiting for a current-level context." };
+    private readonly UiText _sourceStatus = new() { Text = "Waiting for a current-level context.", Presentation = "encounter-source-status" };
     private readonly UiText _actorStatus = new();
     private readonly UiText _actorDetail = new();
     private readonly UiTabs _tabs = new();
-    private readonly UiTable _commands = Table("encounter-runtime", [("Current command", 220), ("Kind", 170), ("Target / threshold", 110), ("Observed counter", 120), ("Total budget", 100), ("Tracked references", 110), ("Observed alive", 180), ("Runtime label", 170), ("State / threshold", 350)]);
-    private readonly UiTable _plan = Table("encounter-plan", [("Script", 75), ("Event", 75), ("Event definition", 230), ("Kind", 120), ("Authored arguments", 650)]);
+    private readonly UiEncounterFlow _flow = new() { Presentation = "encounter-scenario" };
+    private readonly UiText _sourceSelection = new();
     private readonly UiTable _actors = Table("encounter-actors", [("ID / generation", 130), ("Class", 200), ("Name", 230), ("Observed state", 140), ("HP", 120), ("Membership", 210), ("First / last seen (UTC)", 220)]);
-    private readonly UiSourceText _raw = new();
+    private readonly UiSourceText _raw = new() { ScrollContextLines = 0, RevealScrollTarget = true };
     private readonly EntitySourceSearch _rawSearch;
     private ActiveEncounter _manager;
     private EncounterInspectorSnapshot? _snapshot;
@@ -67,51 +65,39 @@ internal sealed class EncounterInspectorForm : LabPlusForm
         BackColor = Color.FromArgb(35, 35, 35);
         ForeColor = Color.Gainsboro;
         Font = LabPlusTheme.Ui(10f);
-        var layout = new UiStack { Dock = DockStyle.Fill, Padding = new(12) };
+        var layout = new UiStack { Dock = DockStyle.Fill, Padding = new(12), Presentation = "encounter-inspector-layout" };
         var toolbar = new UiToolbar();
         var reload = new UiAction { Text = "Reload script source" };
         reload.Click += (_, _) => RefreshSource(force: true);
-        toolbar.Controls.Add(reload);
-        layout.Controls.AddRange([toolbar, _status, _tabs]);
-        Controls.Add(layout);
-
-        var runtime = new UiTab { Text = "Live commands / conditions" };
-        runtime.Controls.AddRange([
-            new UiText { Text = "Blocking waits / end conditions — current blocking commands, not a universal encounter-completed flag. Values marked — are unavailable." },
-            _waitStatus, _commands, _runtimeDetail,
-            new UiText { Text = "Maintain: target = desired concurrent AI; progress = cumulative respawns; budget = total respawn budget; tracked = manager references, not a confirmed living count. Waiting and initialized are native flags. No wait evaluator is called." }
-        ]);
-        var plan = new UiTab { Text = "Static script plan" };
         var fullSource = new UiAction { Text = "Show full manager source" };
-        fullSource.Click += (_, _) => SetRaw(_script?.Raw(_script.Span) ?? "");
-        plan.Controls.AddRange([
+        fullSource.Click += (_, _) => { if (_script is { } source) { _flow.PauseFollowing(); _tabs.SelectedIndex = 0; _sourceSelection.Text = "Full manager declaration: " + source.ManagerName; ShowSourceRange(source.Source, source.Span.FirstLine, source.Span.LastLine); } };
+        toolbar.Controls.AddRange([reload, fullSource]);
+        layout.Controls.AddRange([toolbar, _status, _flow, _tabs]);
+        Controls.Add(layout);
+        var sourceTab = new UiTab { Text = "Source" };
+        sourceTab.Controls.AddRange([
             _sourceStatus,
-            new UiText { Text = "Authored configuration only. Row order is not verified execution progress. Spawn targets describe potential spawn locations, not live actor identities. Select a row to read its original source." },
-            _plan, fullSource, _raw
+            _sourceSelection, _raw
         ]);
-        var actors = new UiTab { Text = "Observed actors" };
+        var actors = new UiTab { Text = "Actors" };
         actors.Controls.AddRange([
             _actorStatus, _actors, _actorDetail,
             new UiText { Text = "History begins when this inspector connects. Disappearance is unobserved, not death. Dead requires an explicit game observation; unknown HP remains —. History clears when process, world or manager identity changes." }
         ]);
-        _tabs.TabPages.AddRange([runtime, plan, actors]);
-        _commands.VirtualMode = _plan.VirtualMode = _actors.VirtualMode = true;
-        _commands.CellValueNeeded += (_, e) => { if (e.RowIndex < _runtime.Count) e.Value = RuntimeCell(_runtime[e.RowIndex], e.ColumnIndex); };
-        _commands.CellToolTipTextNeeded += (_, e) => { if (e.RowIndex >= 0 && e.RowIndex < _runtime.Count) e.ToolTipText = _runtime[e.RowIndex].Detail; };
-        _commands.SelectionChanged += (_, _) => ShowRuntimeDetail();
-        _plan.CellValueNeeded += (_, e) =>
-        {
-            if (e.RowIndex >= _events.Count) return;
-            var row = _events[e.RowIndex];
-            e.Value = e.ColumnIndex switch { 0 => row.Script, 1 => row.Event.Index, 2 => row.Event.Name, 3 => row.Event.Kind.ToString(), 4 => Arguments(row.Event), _ => "" };
-        };
-        _plan.SelectionChanged += (_, _) => ShowEventSource();
+        var triggers = new UiTab { Text = "Triggers" };
+        InitializeTriggers(triggers);
+        _tabs.TabPages.AddRange([sourceTab, actors, triggers]);
+        _flow.SelectionChanged += ShowEventSource;
+        _flow.LocationRequested += ShowEventSource;
+        _flow.ViewChanged += () => Workspace?.Publish();
+        _raw.FindRequested += _ => _flow.PauseFollowing();
+        _actors.VirtualMode = true;
         _actors.CellValueNeeded += (_, e) => { if (e.RowIndex < _observed.Count) e.Value = ActorCell(_observed[e.RowIndex], e.ColumnIndex); };
         _actors.CellToolTipTextNeeded += (_, e) => { if (e.RowIndex >= 0 && e.RowIndex < _observed.Count) e.ToolTipText = _observed[e.RowIndex].Detail; };
         _actors.SelectionChanged += (_, _) => ShowActorDetail();
         _raw.ViewportChanged += first => ShowRawWindow(first);
-        _timer.Tick += async (_, _) => await RefreshSnapshot();
-        Shown += async (_, _) => { _timer.Start(); await RefreshSnapshot(); };
+        _timer.Tick += async (_, _) => { await RefreshSnapshot(); _ = RefreshTriggers(); };
+        Shown += async (_, _) => { _timer.Start(); await RefreshSnapshot(); _ = RefreshTriggers(); };
     }
 
     private static UiTable Table(string presentation, (string Name, int Width)[] columns)
@@ -179,7 +165,8 @@ internal sealed class EncounterInspectorForm : LabPlusForm
             {
                 EncounterInspectorSnapshot.Request(_directory, process, token, manager.Id, manager.Generation, DateTimeOffset.UtcNow);
                 return (Snapshot: EncounterInspectorSnapshot.Read(_directory, process, token, manager.Id, manager.Generation),
-                    Managers: ActiveEncounterSnapshot.Read(_directory, process));
+                    Managers: ActiveEncounterSnapshot.Read(_directory, process),
+                    Execution: EncounterExecutionSnapshot.Read(_directory, process, token, manager.Id, manager.Generation));
             });
             _requestWork = work;
             var result = await work;
@@ -196,7 +183,7 @@ internal sealed class EncounterInspectorForm : LabPlusForm
                 MarkUnavailable("No fresh inspector response — waiting for the compatible viewer callback. Any displayed values are the last observation.");
                 return;
             }
-            ApplySnapshot(snapshot);
+            ApplySnapshot(snapshot, result.Execution);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -209,7 +196,7 @@ internal sealed class EncounterInspectorForm : LabPlusForm
         }
     }
 
-    internal void ApplySnapshot(EncounterInspectorSnapshot snapshot)
+    internal void ApplySnapshot(EncounterInspectorSnapshot snapshot, EncounterExecutionSnapshot? execution = null)
     {
         if (IsDisposed) return;
         bool fresh = snapshot.IsFresh(DateTimeOffset.UtcNow);
@@ -220,8 +207,6 @@ internal sealed class EncounterInspectorForm : LabPlusForm
         }
         int actorIndex = _actors.CurrentCell?.RowIndex ?? -1;
         var selectedActor = actorIndex >= 0 && actorIndex < _observed.Count ? _observed[actorIndex] : null;
-        int commandIndex = _commands.CurrentCell?.RowIndex ?? -1;
-        string? selectedCommand = commandIndex >= 0 && commandIndex < _runtime.Count ? _runtime[commandIndex].Key : null;
         if (_snapshot is { } previous && snapshot.Captured < previous.Captured)
         {
             _status.Text = "An older capture was ignored; retaining the latest observed encounter values.";
@@ -239,6 +224,7 @@ internal sealed class EncounterInspectorForm : LabPlusForm
             _acceptedLevel = level;
         }
         _snapshot = snapshot;
+        _execution = execution;
         _runtimeAvailable = snapshot.Ready;
         string key = _executable + "\n" + snapshot.ContextKey;
         if (snapshot.Ready && fresh && key != _runtimeKey)
@@ -255,22 +241,11 @@ internal sealed class EncounterInspectorForm : LabPlusForm
             _observed = _history.Apply(snapshot, DateTimeOffset.UtcNow);
         }
         RefreshSource();
-        _commands.CurrentCell = _actors.CurrentCell = null;
-        _commands.RowCount = _runtime.Count;
+        _actors.CurrentCell = null;
         _actors.RowCount = _observed.Count;
-        int nextCommand = selectedCommand is null ? -1 : _runtime.ToList().FindIndex(command => command.Key == selectedCommand);
         int nextActor = selectedActor is null ? -1 : _observed.ToList().FindIndex(actor => actor.Id == selectedActor.Id && actor.Generation == selectedActor.Generation);
-        if (nextCommand >= 0) _commands.CurrentCell = _commands.Rows[nextCommand].Cells[0];
         if (nextActor >= 0) _actors.CurrentCell = _actors.Rows[nextActor].Cells[0];
         _actorStatus.Text = $"Observed since connection: {_observed.Count} actors · {_observed.Count(actor => actor.State == "alive")} last observed alive · {_observed.Count(actor => actor.State == "dead")} confirmed dead · {_observed.Count(actor => actor.State is "unobserved" or "unknown")} unobserved / unknown. {(fresh && snapshot.Ready ? "" : "Current actor state unavailable; last observed values.")} {(_history.Limited ? "History limit reached; older observations were discarded." : "")}";
-        for (int i = 0; i < _runtime.Count; i++) _commands.Rows[i].Tone = IsWait(_runtime[i])
-            ? UiTableRowTone.Accent : UiTableRowTone.Neutral;
-        _waitStatus.Text = "Why waiting — observed wait commands: " + string.Join(" · ", _runtime
-            .Where(IsWait).Select(command =>
-                $"{command.TypeName}: {command.Threshold} (waiting {Flag(command.Waiting)})"));
-        if (!_runtime.Any(IsWait))
-            _waitStatus.Text = "Why waiting — no blocking wait command was observed. This does not prove encounter completion.";
-        if (!fresh || !snapshot.Ready) _waitStatus.Text = "Current commands unavailable — last observed values. " + _waitStatus.Text;
         for (int i = 0; i < _observed.Count; i++)
         {
             _actors.Rows[i].Unavailable = _observed[i].State is "unobserved" or "unknown";
@@ -279,23 +254,15 @@ internal sealed class EncounterInspectorForm : LabPlusForm
                 "alive" => UiTableRowTone.Positive, "dead" => UiTableRowTone.Negative, _ => UiTableRowTone.Muted
             };
         }
-        ShowRuntimeDetail();
+        UpdateFlow();
         ShowActorDetail();
-        _commands.Invalidate();
         _actors.Invalidate();
     }
 
     private static string Number(int? value) => value?.ToString(CultureInfo.InvariantCulture) ?? "—";
     private static string Number(double? value) => value?.ToString("0.##", CultureInfo.InvariantCulture) ?? "—";
     private static bool IsWait(EncounterRuntimeCommand command) => command.Kind.StartsWith("wait_", StringComparison.Ordinal) || command.Kind == "unknown_wait";
-    private object RuntimeCell(EncounterRuntimeCommand command, int column) => column switch
-    {
-        0 => CommandTitle(command), 1 => command.Kind, 2 => Number(command.Target), 3 => Number(command.Progress),
-        4 => command.Budget == -1 ? "Unlimited" : Number(command.Budget), 5 => Number(command.Tracked),
-        6 => ObservedAlive(command), 7 => command.RuntimeLabel,
-        8 => $"waiting {Flag(command.Waiting)} · initialized {Flag(command.Initialized)} · disabled {Flag(command.Disabled)} · {command.Threshold}", _ => ""
-    };
-    private string CommandTitle(EncounterRuntimeCommand command)
+    private int CommandDepth(EncounterRuntimeCommand command)
     {
         int depth = 0;
         var current = command;
@@ -306,7 +273,7 @@ internal sealed class EncounterInspectorForm : LabPlusForm
             depth++;
             current = parent;
         }
-        return new string(' ', Math.Min(depth, 8) * 2) + (depth > 0 ? "↳ " : "") + command.TypeName;
+        return depth;
     }
     private string ObservedAlive(EncounterRuntimeCommand command)
     {
@@ -326,14 +293,6 @@ internal sealed class EncounterInspectorForm : LabPlusForm
         6 => $"{actor.FirstSeen:HH:mm:ss} / {actor.LastSeen:HH:mm:ss}", _ => ""
     };
 
-    private void ShowRuntimeDetail()
-    {
-        int row = _commands.CurrentCell?.RowIndex ?? -1;
-        _runtimeDetail.Text = row >= 0 && row < _runtime.Count
-            ? $"{_runtime[row].Key} · parent {_runtime[row].ParentKey}\n{_runtime[row].Detail}"
-            : "Select a current command for its evidence. Runtime commands are not mapped to source event indices without proof.";
-    }
-
     private void ShowActorDetail()
     {
         int row = _actors.CurrentCell?.RowIndex ?? -1;
@@ -343,17 +302,17 @@ internal sealed class EncounterInspectorForm : LabPlusForm
     private void ClearObservations()
     {
         _snapshot = null;
+        _execution = null;
         _runtimeAvailable = false;
         _lastReady = null;
         _runtimeKey = "";
         _history.Reset();
         _runtime = [];
         _observed = [];
-        _commands.RowCount = _actors.RowCount = 0;
+        _actors.RowCount = 0;
         _actorStatus.Text = "No observations in this context.";
         _actorDetail.Text = "";
-        _runtimeDetail.Text = "";
-        _waitStatus.Text = "";
+        ClearTriggers();
         ClearSource();
     }
 
@@ -365,11 +324,14 @@ internal sealed class EncounterInspectorForm : LabPlusForm
         _sourceResult = null;
         _script = null;
         _events = [];
-        _plan.RowCount = 0;
+        _authoredRows = [];
+        _flow.SetSource([]);
         _sourceStatus.Text = "Current-level script source unavailable in this context.";
+        _sourceStatus.ToolTipText = null;
         _sourceStatusBase = _sourceStatus.Text;
         _sourceAuthoredOnly = false;
         SetRaw("");
+        UpdateFlow();
     }
 
     private void RefreshSource(bool force = false)
@@ -414,12 +376,10 @@ internal sealed class EncounterInspectorForm : LabPlusForm
     {
         _runtimeAvailable = false;
         _status.Text = message;
-        if (!_waitStatus.Text.StartsWith("Current commands unavailable", StringComparison.Ordinal))
-            _waitStatus.Text = "Current commands unavailable — last observed values. " + _waitStatus.Text;
         if (!_actorStatus.Text.Contains("Current actor state unavailable", StringComparison.Ordinal))
             _actorStatus.Text += " Current actor state unavailable; last observed values.";
         UpdateSourceStatus();
-        _commands.Invalidate();
+        UpdateFlow();
     }
 
     private void RequireSelection(string message)
@@ -446,13 +406,18 @@ internal sealed class EncounterInspectorForm : LabPlusForm
                 || _gameProcess() != process || _gameExecutable() != executable) return;
             _sourceResult = loaded.source;
             _script = loaded.parsed?.Document;
-            _sourceStatusBase = loaded.source.Status + "\n" + (loaded.parsed?.Message ?? "No readable source; live observations remain available.");
-            if (_script?.Diagnostics.Count > 0) _sourceStatusBase += "\n" + string.Join(" · ", _script.Diagnostics.Take(12));
+            _sourceStatusBase = _script is null ? loaded.parsed?.Message ?? loaded.source.Status
+                : "Installation source · authored manager" + (_script.Diagnostics.Count > 0 ? " · structural diagnostics (see details)" : " · exact declaration");
+            _sourceStatus.ToolTipText = loaded.source.Status + "\n" + (loaded.parsed?.Message ?? "No readable source; live observations remain available.")
+                + (_script?.Diagnostics.Count > 0 ? "\n" + string.Join(" · ", _script.Diagnostics.Take(12)) : "");
             UpdateSourceStatus();
             _events = _script?.Scripts.SelectMany(script => script.Events.Select(item => (script.Index, item))).ToList() ?? [];
-            _plan.RowCount = _events.Count;
-            if (_events.Count > 0) _plan.CurrentCell = _plan.Rows[0].Cells[0];
-            ShowEventSource();
+            _authoredRows = _events.Select(row => new EncounterScenarioRow(new EncounterEventAddress(row.Script, row.Event.Index).Key,
+                row.Script, row.Event.Index, row.Event.Span.FirstLine + 1, EventTitle(row.Event.Name), row.Event.Name,
+                Arguments(row.Event), row.Event.Kind.ToString())).ToArray();
+            _flow.SetSource(_authoredRows);
+            UpdateFlow();
+            UpdateTriggerView();
             Workspace?.Publish(true);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -471,11 +436,35 @@ internal sealed class EncounterInspectorForm : LabPlusForm
         }
     }
 
-    private static string Arguments(EncounterScriptEvent item) => string.Join(" · ", item.Arguments.Select(argument => $"[{argument.Index}] {argument.Type}: {argument.Value}"));
+    private static string Arguments(EncounterScriptEvent item)
+    {
+        string value = string.Join(" · ", item.Arguments.Select(argument => $"[{argument.Index}] {argument.Type}: {argument.Value}"));
+        return value.Length <= 600 ? value : value[..600] + "… · full arguments remain in Source";
+    }
     private void ShowEventSource()
     {
-        int row = _plan.CurrentCell?.RowIndex ?? -1;
-        SetRaw(_script is not null && row >= 0 && row < _events.Count ? _script.Raw(_events[row].Event.Span) : "");
+        var selected = _flow.SelectedRow;
+        var item = selected is null ? null : _events.FirstOrDefault(row => row.Script == selected.Script && row.Event.Index == selected.Event).Event;
+        if (_script is null || item is null) { _sourceSelection.Text = "Select a scenario event to read its source."; SetRaw(""); return; }
+        _sourceSelection.Text = $"Source {selected!.Script}.{selected.Event} · {item.Name} · lines {item.Span.FirstLine + 1}–{item.Span.LastLine + 1}";
+        ShowSourceRange(_script.Source, item.Span.FirstLine, item.Span.LastLine);
+    }
+
+    private void ShowSourceRange(EntityTextDocument document, int first, int last)
+    {
+        if (!ReferenceEquals(_rawDocument, document))
+        {
+            _rawDocument = document;
+            _raw.DocumentId = Guid.NewGuid().ToString("N");
+            _raw.TotalLines = document.LineCount;
+            _rawSearch.SetDocument(document);
+        }
+        _raw.HighlightFirst = first;
+        _raw.HighlightLast = last;
+        _raw.ScrollLine = first;
+        _raw.ScrollColumn = 0;
+        _raw.ScrollRevision++;
+        ShowRawWindow(Math.Max(0, first - 30));
     }
     private void SetRaw(string text)
     {
@@ -523,6 +512,7 @@ internal sealed class EncounterInspectorForm : LabPlusForm
         {
             _timer.Dispose();
             _rawSearch.Dispose();
+            _highlightSession?.Dispose();
             ReleaseRequest();
             _sourceCancellation?.Cancel();
             _sourceCancellation = null;

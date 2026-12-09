@@ -112,6 +112,10 @@ The normal native build and fixture runner include these focused checks:
 | `VolumeHistoryTests.exe` | Retained geometry generations and release |
 | `AiFreezeTests.exe` | Grouped AI cvar capture, owned/borrowed restoration, partial delivery, foreign binding/value changes and pause/loading lifecycle with synthetic callbacks |
 | `EncounterInspectorTests.exe` | Standalone copied request/snapshot model, token/PID/TTL, counter meanings, nullable values and output bounds |
+| `EncounterExecutionTests.exe` | Observed dispatch occurrences, one-to-many command origins, context changes and bounded provenance history |
+| `EncounterExecutionHooksTests.exe` | Isolated real detours, original-call count, nested/concurrent dispatch, exception cleanup, destructor return and disable |
+| `EncounterExecutionEnumsTests.exe` | Relocated retail enum identities, 64-bit masks, corruption and unavailable reads |
+| `EncounterHighlightTests.exe` | Independent selection scope/revisions, request lease, bounds-only geometry and owner retirement |
 
 Each includes its production owner first. Value/computation fixtures compile
 without Windows or Vulkan; the reader fixture uses Win32 without the Vulkan
@@ -212,6 +216,33 @@ source or explicitly unavailable, rather than being silently reinterpreted.
 The live-refresh scenario stops the generic workspace polling timer and checks
 that a live LAB screen publishes completed observations itself. Its TSV-to-DOM
 timings include probe overhead and are not measurements of game latency or FPS.
+
+Execution provenance adds a separate paired sidecar; Launcher checks reject
+source/runtime mismatches, unsupported typed arguments, duplicate/orphan records,
+stale or foreign captures and collapsed loop occurrences. ScreenState checks
+cover following versus manual source browsing and current trigger actions. The
+native hook fixture detours only functions in its own test executable, never a
+running game. Read-only enum metadata validation is available separately:
+
+```powershell
+python Tools/PatchAudit/verify_encounter_execution_enums.py '<retail-1.1-exe>' --self-test
+python Tools/PatchAudit/verify_encounter_execution_profile.py '<retail-1.1-exe>' --self-test
+```
+
+For an actual native-serializer/managed-parser interoperability check, emit a
+fully synthetic sample and run its explicit Launcher mode:
+
+```powershell
+.\Native\CollisionViewer\bin\EncounterExecutionTests.exe --protocol-sample build/execution-sample.tsv
+dotnet run --project Tests/Launcher/LauncherTests.csproj --configuration Release -- --execution-protocol build/execution-sample.tsv
+```
+
+The [native provenance record](docs/encounter-execution-native.md) describes the
+four detours, ownership, narrow source-order contract and reproducible audits.
+
+Selected trigger geometry is deliberately labelled Bounds only. Check it in
+retail 1.1 with Collision Viewer off; isolated model/memory/browser fixtures do
+not establish live in-game positioning or rendering.
 
 ## Full local build and output
 

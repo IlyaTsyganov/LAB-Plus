@@ -48,6 +48,22 @@ REQUIRED_FIELDS = {
     },
     'idEncounterSpawn_t': {'actor': (8, 32, 'idManagedClassPtr < idEntity >', '')},
 }
+# Highlight authority uses typed native manager membership, never names alone.
+for _name, _offset, _type in (
+        ('preCombatTriggers', 0xdb8, 'idEncounterTrigger_PreCombat'),
+        ('commitTriggers', 0xdd0, 'idEncounterTrigger_Commit'),
+        ('exitTriggers', 0xde8, 'idEncounterTrigger_Exit'),
+        ('userFlagTriggers', 0xe00, 'idEncounterTrigger_RaiseUserFlag'),
+        ('combatGroupingTriggers', 0xe18, 'idEncounterTrigger_OverrideCombatGrouping'),
+        ('ambientAudioTriggers', 0xe30, 'idEncounterTrigger_AmbientAIAudio')):
+    REQUIRED_FIELDS['idEncounterManager'][_name] = (
+        _offset, 24, f'idList < idManagedClassPtr < {_type} > , TAG_IDLIST , false >', '')
+    REQUIRED_FIELDS[f'idManagedClassPtr < {_type} >'] = {
+        'spawnId': (0, 4, 'idSpawnId', ''), 'serializedSpawnId': (4, 4, 'idSpawnId', ''),
+        'ptr': (8, 8, _type, '*')}
+REQUIRED_FIELDS['idEntity'] = {'physics': (0x1d0, 8, 'idPhysics', '*')}
+REQUIRED_FIELDS['idPhysics'] = {'mapInstance': (0x70, 8, 'idMapInstance', '*')}
+REQUIRED_FIELDS['idHavokPhysics_Base'] = {'bodyBoundsWorld': (0xe0, 24, 'idBounds', '')}
 for _type in ('idEntity', 'idAI2', 'idEncounterManager'):
     REQUIRED_FIELDS[f'idManagedClassPtr < {_type} >'] = {
         'spawnId': (0, 4, 'idSpawnId', ''), 'serializedSpawnId': (4, 4, 'idSpawnId', ''),

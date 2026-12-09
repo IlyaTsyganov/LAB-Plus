@@ -114,6 +114,8 @@ internal sealed class ScreenStateAdapter : IDisposable
                 node["scrollLine"] = source.ScrollLine;
                 node["scrollRevision"] = source.ScrollRevision;
                 node["scrollColumn"] = source.ScrollColumn;
+                node["scrollContextLines"] = Math.Clamp(source.ScrollContextLines, 0, 30);
+                node["revealScrollTarget"] = source.RevealScrollTarget;
                 node["findQuery"] = source.FindQuery;
                 node["findCaseSensitive"] = source.FindCaseSensitive;
                 node["findStatus"] = source.FindStatus;
@@ -124,6 +126,36 @@ internal sealed class ScreenStateAdapter : IDisposable
                 node["maximumWindowLines"] = UiSourceText.MaximumWindowLines;
                 node["minimumHeight"] = UiSourceText.MinimumHeight;
                 node["maximumHeight"] = UiSourceText.MaximumHeight;
+                break;
+            case UiEncounterFlow flow:
+                node["kind"] = "encounter-flow";
+                node["context"] = flow.Context;
+                node["scripts"] = flow.SourceRows.GroupBy(row => row.Script).Select(group => new { index = group.Key, count = group.Count() }).ToArray();
+                node["rows"] = flow.VisibleRows;
+                node["activities"] = flow.Activities;
+                node["dispatches"] = flow.Dispatches;
+                node["binding"] = flow.Binding;
+                node["bindingDetail"] = flow.BindingDetail;
+                node["live"] = flow.Live;
+                node["follow"] = flow.Follow;
+                node["canFollow"] = flow.CanFollow;
+                node["selected"] = flow.Selected;
+                node["script"] = flow.Script;
+                node["pinned"] = flow.Pinned;
+                node["scrollRevision"] = flow.ScrollRevision;
+                node["first"] = flow.First;
+                node["total"] = flow.ScriptRows.Count;
+                node["windowSize"] = UiEncounterFlow.WindowSize;
+                break;
+            case UiEncounterTriggers triggers:
+                node["kind"] = "encounter-triggers";
+                node["context"] = triggers.Context;
+                node["rows"] = triggers.Rows;
+                node["selected"] = triggers.Selected;
+                node["status"] = triggers.Status;
+                node["worldStatus"] = triggers.WorldStatus;
+                node["canClear"] = triggers.CanClear;
+                node["canInspect"] = triggers.CanInspect;
                 break;
             case UiInput text:
                 node["kind"] = text.Multiline ? "textarea" : "text"; node["value"] = text.Text;
@@ -273,6 +305,20 @@ internal sealed class ScreenStateAdapter : IDisposable
         if (!control.Enabled && action is not ("table-height" or "table-column" or "plot-viewport" or "source-height" or "split-width")) return;
         switch (action)
         {
+            case "encounter-flow" when control is UiEncounterFlow flow:
+                if (message.TryGetProperty("context", out var flowContext) && flowContext.ValueKind == JsonValueKind.String
+                    && message.TryGetProperty("operation", out var flowOperation) && flowOperation.ValueKind == JsonValueKind.String
+                    && message.TryGetProperty("key", out var flowKey) && flowKey.ValueKind == JsonValueKind.String
+                    && flowKey.GetString()!.Length <= 160)
+                    flow.Input(flowContext.GetString()!, flowOperation.GetString()!, flowKey.GetString()!);
+                break;
+            case "encounter-trigger" when control is UiEncounterTriggers triggers:
+                if (message.TryGetProperty("context", out var triggerContext) && triggerContext.ValueKind == JsonValueKind.String
+                    && message.TryGetProperty("operation", out var triggerOperation) && triggerOperation.ValueKind == JsonValueKind.String
+                    && message.TryGetProperty("key", out var triggerKey) && triggerKey.ValueKind == JsonValueKind.String
+                    && triggerKey.GetString()!.Length <= 320)
+                    triggers.Input(triggerContext.GetString()!, triggerOperation.GetString()!, triggerKey.GetString()!);
+                break;
             case "click" when control is UiAction button: button.PerformClick(); break;
             case "check" when control is UiChoice radio: radio.Checked = message.GetProperty("value").GetBoolean(); break;
             case "check" when control is UiToggle check: check.Checked = message.GetProperty("value").GetBoolean(); break;

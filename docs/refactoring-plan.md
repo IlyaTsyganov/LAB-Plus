@@ -242,3 +242,13 @@ the [feedback acceptance record](user-feedback-acceptance.md) records the final
 local checks and remaining combat/performance acceptance. The Wiki approval
 draft remains unpublished. The draft PR continues to target the unchanged
 experimental base; this continuation does not merge or publish a release.
+
+The v8 continuation implements the selected Scenario + blockers design,
+observed dispatch-to-source structural matching and an independent selected
+encounter-trigger world outline. The existing feedback branch and draft PR are
+retained. The [native provenance record](encounter-execution-native.md) and
+[outline contract](encounter-highlight.md) document the audited retail 1.1 scope,
+ownership and unavailable outcomes. Runtime source matching requires canonical
+counted arrays and matching supported payloads; it is not an immutable text-asset
+backpointer. In-game combat/rendering and performance acceptance remain separate
+from the rebuilt fixtures, isolated real detours and browser checks.

@@ -391,6 +391,33 @@ It never calls condition evaluators, which can mutate engine state. Existing
 manager and Invisible Numbers protocols keep their meanings. See the
 [encounter inspector contract and evidence](docs/encounter-inspector.md).
 
+`UiEncounterFlow` owns source browsing, following verified observed waits,
+bounded scenario windows and explicit scroll revisions. Its renderer consumes
+prepared rows and actions through the ordinary screen adapter. Value updates do
+not replace manual selection or trigger a source jump. `EncounterSourceBinding`
+compares copied dispatch descriptors with the authored target, event definition,
+flags and typed arguments; `EncounterExecutionSnapshot` validates the paired
+sidecar. Unknown or mismatched provenance cannot produce a source marker.
+Source hashing is cached by immutable parsed document, inside the complete
+process/installation/world/manager observation context.
+
+The native execution capture owns four guarded MinHook detours, nested
+thread-local dispatch scopes and a bounded copied provenance ledger. The hooks
+forward the original operations and exceptions; command destruction invalidates
+allocator-address associations. Their module and successful trampolines have
+process lifetime. Observation leases can expire independently of those resources.
+This supplements read-only command sampling; it does not invoke wait evaluators.
+The [native provenance record](docs/encounter-execution-native.md) explains the
+verified execution/initializer boundaries and the structural source-match scope.
+
+`EncounterTriggerHighlightSession` owns a separate selection token/revision and
+request lease. Its native bridge validates current typed manager relationships
+and prepares only the selected target's world bounds. The Vulkan composition
+point can render that outline while Collision Viewer is off without starting a
+complete scene scan. Source declaration matching, current runtime association
+and geometry availability remain separate facts. See the
+[selected-trigger outline contract](docs/encounter-highlight.md).
+
 Tables may opt into prepared `UiTableRowTone` values for observed actor states
 and blocking waits. The adapter serializes that enum; the browser accepts only
 the corresponding fixed style names. Ordinary tables remain neutral. Tones do

@@ -50,10 +50,11 @@ internal static class EncounterInspectorChecks
             [new("m", 30, 2, "idAI2", "imp", 60, 100, "alive", "tracked", "Observed HP"),
              new("m", 31, 2, "idAI2", "imp_dead", 0, 100, "dead", "tracked", "Explicit death")]);
         form.ApplySnapshot(snapshot);
-        var commands = Field<UiTable>(form, "_commands");
+        var commands = Field<UiEncounterFlow>(form, "_flow");
         var actors = Field<UiTable>(form, "_actors");
-        Check(commands.RowCount == 2 && commands.Rows[1].Tone == UiTableRowTone.Accent
-            && commands.CellValue(0, 4)?.ToString() == "Unlimited" && commands.CellValue(0, 6)?.ToString() == "≥ 1 observed",
+        Check(commands.Activities.Count == 2 && commands.Activities[1].Kind == "wait"
+            && commands.Activities[0].Metrics.Any(metric => metric.Label == "Total spawn budget" && metric.Value == "Unlimited")
+            && commands.Activities[0].Metrics.Any(metric => metric.Label == "Observed alive" && metric.Value == "≥ 1 observed"),
             "Unknown waits or partial observed-alive count were guessed or not accented.");
         Check(actors.Rows[0].Tone == UiTableRowTone.Positive && actors.Rows[1].Tone == UiTableRowTone.Negative,
             "Confirmed actor states did not have distinct prepared tones.");
@@ -67,7 +68,7 @@ internal static class EncounterInspectorChecks
         form.ApplySnapshot(snapshot with { Captured = now.AddMilliseconds(6), Phase = "read_error", Map = "", WorldIdentity = "",
             ManagerName = "", Commands = [], Actors = [] });
         Check(actors.RowCount == 3 && Field<IReadOnlyList<EncounterObservedActor>>(form, "_observed").Count(actor => actor.State == "dead") == 2
-            && commands.CellValue(0, 6)?.ToString() == "Unavailable — last observation",
+            && commands.Activities[0].Metrics.Any(metric => metric.Label == "Observed alive" && metric.Value == "Unavailable — last observation"),
             "A transient unknown-context read forgot deaths or presented a fresh zero alive count.");
         form.ApplySnapshot(reordered with { Captured = now.AddMilliseconds(7) });
         Check(Field<IReadOnlyList<EncounterObservedActor>>(form, "_observed").Single(actor => actor.Id == 30).FirstSeen == now,
@@ -77,17 +78,17 @@ internal static class EncounterInspectorChecks
         form.ApplySnapshot(snapshot with { Captured = now.AddMilliseconds(6), Map = "foreign/map", WorldIdentity = "300:400", ManagerName = "foreign" });
         Check(actors.RowCount == 3 && !Field<bool>(form, "_requiresSelection"), "Older but still fresh foreign identity cleared the latest accepted world.");
         form.ApplySnapshot(snapshot with { Commands = [snapshot.Commands[0] with { Progress = 0 }, snapshot.Commands[1]] });
-        Check(commands.CellValue(0, 3)?.ToString() == "8", "An older but fresh snapshot replaced current counters.");
+        Check(commands.Activities[0].Metrics.Any(metric => metric.Label == "Cumulative (re)spawns" && metric.Value == "8"), "An older but fresh snapshot replaced current counters.");
         form.ApplySnapshot(snapshot with { Captured = now.AddMilliseconds(10), Actors = [] });
         Check(Field<IReadOnlyList<EncounterObservedActor>>(form, "_observed").Any(actor => actor.Id == 33 && actor.State == "unobserved"),
             "Disappearance was inferred to be death.");
         form.ApplySnapshot(snapshot with { Captured = now.AddMilliseconds(20), WorldIdentity = "100:300" });
-        Check(commands.RowCount == 0 && actors.RowCount == 0 && Field<bool>(form, "_requiresSelection"),
+        Check(commands.Activities.Count == 0 && actors.RowCount == 0 && Field<bool>(form, "_requiresSelection"),
             "A new world reused the selected manager identity or retained old rows.");
         form.BindManager(Manager(), "test/map");
         Check(!Field<bool>(form, "_requiresSelection"), "Explicit same-ID reselection did not reconnect after a world transition.");
         form.ApplySnapshot(snapshot with { ManagerName = "another_manager" });
-        Check(commands.RowCount == 0 && Field<bool>(form, "_requiresSelection"), "A reused ID bound an unrelated manager name.");
+        Check(commands.Activities.Count == 0 && Field<bool>(form, "_requiresSelection"), "A reused ID bound an unrelated manager name.");
         var source = Field<UiSourceText>(form, "_raw");
         source.ScrollColumn = 500;
         source.HighlightFirst = 5;

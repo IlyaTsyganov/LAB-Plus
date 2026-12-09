@@ -15,6 +15,8 @@ internal sealed class UiSourceText : UiNode
     internal int ScrollLine { get; set; }
     internal long ScrollRevision { get; set; }
     internal int ScrollColumn { get; set; }
+    internal int ScrollContextLines { get; init; } = 3;
+    internal bool RevealScrollTarget { get; init; }
     internal string FindQuery { get; set; } = "";
     internal bool FindCaseSensitive { get; set; }
     internal string FindStatus { get; set; } = "Find literal text in the whole file.";

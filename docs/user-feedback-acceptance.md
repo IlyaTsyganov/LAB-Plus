@@ -426,3 +426,67 @@ AI freeze cycle is unchanged, and real Windows 11 dossier acceptance remains
 outstanding. The Wiki patch still awaits approval and was not published. No
 experimental-base merge, release or source-branch push is authorized by these
 checks.
+
+## v8: Scenario + blockers, execution source links and trigger outlines
+
+The separate Encounter Inspector now shows the authored scenario beside observed
+blocking waits, nested AND/OR conditions and persistent maintain commands.
+Source/Actors/Triggers provide details. The source view keeps the complete
+current-level document, global line numbers, case-sensitive/insensitive literal
+search and the exact selected span. At 1240×850 and 100% scale, the selected
+source line is visible with Scenario and Why waiting without outer scrolling.
+At 125%/150%, Jump and Show source reveal the selected line. Counter refreshes
+preserve both inner and outer scroll. Manual browsing/search pauses following;
+explicit Jump resumes it. A finish check is a user pin, not a guessed engine flag.
+
+Four audited retail 1.1 MinHook detours record real dispatch occurrences and
+synchronous command origins, including one-to-many creation. Separate native
+event scopes shadow nested foreign or same-definition calls. Pre-registration
+and pre-read receipts, destruction and guarded current identities reject address
+reuse. Original operations/results and C++/SEH exceptions are preserved.
+The official pinned source and complete MinHook/HDE license are included.
+
+The desktop accepts only paired fresh runtime/execution captures and compares
+the observed event's target, definition, flags and every supported typed value.
+Canonical counted source arrays, the actual encounter component and its audited
+initializer establish the narrow logical-position contract. This is a verified
+structural source match, not a physical pointer to immutable original asset text.
+Earlier or unobserved commands, unsupported syntax/types and mismatches remain
+unmapped. The initial native literal reader is ASCII-only; four independently
+guarded enum types retain their full 64-bit values. Future source rows remain
+authored data rather than inferred execution history.
+
+Triggers use a separate owner token/revision and renewable lease. Discovery
+validates current typed manager relationships; source declaration matching is a
+separate fact. Show in world requests the selected target's current AABB outline
+while Collision Viewer is off, without a complete scene scan. The UI explicitly
+labels Bounds only. A ready acknowledgement confirms prepared geometry, not GPU
+visibility; stale acknowledgements withdraw that status. Clear, close, world
+changes and owner replacement cannot clear a newer or unrelated tool's selection.
+No trigger is fired or enabled, and crosshair selection is unchanged.
+
+Verification uses rebuilt native binaries and synthetic fixtures, including real
+detours inside the test executable. The native execution audit checks 19 fields,
+13 entry/consumer fingerprints, initializer/vtable relationships, private
+corruption rejection and ASLR. Enum metadata checks cover four types/64 symbols;
+the existing inspector/highlight audit covers 61 fields and eight consumers.
+The native serializer's emitted TSV is accepted by the actual managed parser and
+typed source verifier. Focused and full WebView checks cover selection/follow,
+actual source visibility, history, trigger ownership, duplicate reference roles,
+stale acknowledgements and retirement. Ordinary source search/fill-height checks
+protect the default behavior of the Inspector's opt-in reveal/context settings.
+
+Final local verification passed: Release publish, both MSVC libraries and all
+43 native suites; Launcher, architecture (763 types), 46/46 ScreenState, 421 HUD
+and 33 update checks; the complete real WebView workflow and InspectorPreview.
+The focused Inspector was checked at 100%/125%/150%, including actual source-hit
+visibility, and affected ordinary source search/fill-height previews passed.
+Screenshots were inspected. Native builds retain existing unused-function
+warnings; managed publication completed without compiler warnings or errors.
+
+The package manifest records the final local checks, exact feature-branch commit,
+CI status and runtime/ZIP hashes. The experimental source branch and Wiki remain
+unchanged. No real-game hooks, encounter actions or rendering tests were performed
+during this continuation: retail 1.1 combat, selected bounds positioning and
+performance still require gameplay acceptance. Open the Inspector before the
+events to be captured; existing commands are not retrospectively assigned a line.

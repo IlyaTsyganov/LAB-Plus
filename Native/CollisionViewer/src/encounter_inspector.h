@@ -1,6 +1,7 @@
 #pragma once
 
 #include "encounter_inspector_reader.h"
+#include "encounter_execution_capture.h"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -61,6 +62,22 @@ static bool writeEncounterInspector(const EncounterInspectorSnapshot& snapshot, 
         return false;
     }
 }
+static bool writeEncounterExecution(const EncounterExecutionSnapshot& snapshot, const std::filesystem::path& directory) {
+    const auto text = serializeEncounterExecution(snapshot);
+    if (directory.empty() || text.empty()) return false;
+    try {
+        std::filesystem::create_directories(directory);
+        auto path = directory / (L"encounter-execution-" + std::to_wstring(snapshot.request.process) + L".tsv");
+        auto temporary = path;
+        temporary += L".tmp";
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        out.write(text.data(), std::streamsize(text.size()));
+        out.close();
+        return out && MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+    } catch (const std::filesystem::filesystem_error&) {
+        return false;
+    }
+}
 
 // Existing meathook callback owns capture and all metadata API access. A pinned
 // process-lifetime worker owns request/file I/O; no game object pointer crosses
@@ -69,6 +86,7 @@ class EncounterInspectorBridge {
     std::mutex exchange;
     std::optional<EncounterInspectorRequest> requested;
     std::shared_ptr<const EncounterInspectorSnapshot> latest;
+    std::shared_ptr<const EncounterExecutionSnapshot> latestExecution;
     std::unordered_map<std::string, GraphType> schemas;
     std::unordered_map<std::string, ULONGLONG> retryMetadata;
     const MeathookHudApi* api = nullptr;
@@ -92,6 +110,7 @@ class EncounterInspectorBridge {
         captureAt = ticks + 100;
         capturedToken = request->token;
         EncounterInspectorSnapshot snapshot;
+        std::optional<EncounterExecutionSnapshot> execution;
         snapshot.request = *request;
         snapshot.captured = now;
         const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
@@ -118,9 +137,20 @@ class EncounterInspectorBridge {
                 };
                 const auto level = readLevelIdentity(WallMemory{}, base, *profile);
                 const auto deadline = GetTickCount64() + 3;
-                snapshot = EncounterInspectorReader(WallMemory{}, base, *profile, lookup,
-                    [deadline] { return GetTickCount64() >= deadline; }).capture(*request, now, level);
+                const WallMemory memory;
+                std::vector<EncounterExecutionCommandReference> commands;
+                EncounterInspectorReader reader(memory, base, *profile, lookup,
+                    [deadline] { return GetTickCount64() >= deadline; },
+                    [&](uintptr_t object, uintptr_t vtable, int32_t number, const std::string& key, uint64_t lifetime) {
+                        commands.push_back({object, vtable, number, key, lifetime});
+                    }, [](uintptr_t object) { return encounterExecutionCapture().registrationVersion(object); });
+                snapshot = reader.capture(*request, now, level);
                 if (snapshot.phase == "live" && !gameplayVisible(WallMemory{}, base, *profile)) snapshot.phase = "paused";
+                // Populate missing typed schemas only through the existing
+                // bounded game-frame metadata owner, never from a detour.
+                encounterExecutionLayout(lookup);
+                for (const char* type : {"idTargetSpawnGroup", "idTarget", "idTrigger"}) lookup(type);
+                execution = encounterExecutionCapture().capture(snapshot, base, *profile, level, reader.selectedManager(), schemas, commands);
             }
         } catch (...) {
             snapshot.commands.clear();
@@ -128,8 +158,21 @@ class EncounterInspectorBridge {
             snapshot.phase = "read_error";
             snapshot.detail = "Read-only encounter capture failed.";
         }
+        if (!execution) {
+            encounterExecutionCapture().suspend();
+            EncounterExecutionSnapshot unavailable;
+            unavailable.request = snapshot.request;
+            unavailable.captured = snapshot.captured;
+            unavailable.phase = snapshot.phase;
+            unavailable.map = snapshot.map;
+            unavailable.world = snapshot.world;
+            unavailable.script = snapshot.script;
+            unavailable.detail = "Dispatch provenance is unavailable for this observation.";
+            execution = std::move(unavailable);
+        }
         std::lock_guard<std::mutex> lock(exchange);
         latest = std::make_shared<const EncounterInspectorSnapshot>(std::move(snapshot));
+        latestExecution = std::make_shared<const EncounterExecutionSnapshot>(std::move(*execution));
     }
     void run() {
         const auto directory = researchDirectory();
@@ -138,19 +181,27 @@ class EncounterInspectorBridge {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             const auto request = labAppAvailable() ? readEncounterInspectorRequest(directory, encounterEpochMillis()) : std::nullopt;
             std::shared_ptr<const EncounterInspectorSnapshot> snapshot;
+            std::shared_ptr<const EncounterExecutionSnapshot> execution;
             {
                 std::lock_guard<std::mutex> lock(exchange);
                 requested = request;
-                if (!request) latest.reset();
+                if (!request) {
+                    latest.reset();
+                    latestExecution.reset();
+                }
                 snapshot = latest;
+                execution = latestExecution;
             }
             if (!request) {
+                encounterExecutionCapture().suspend();
                 written.reset();
                 continue;
             }
             if (snapshot && snapshot->request.token == request->token && snapshot->request.manager == request->manager &&
                 snapshot->request.generation == request->generation) {
-                if (snapshot != written && writeEncounterInspector(*snapshot, directory)) written = snapshot;
+                if (snapshot != written && execution && execution->captured == snapshot->captured &&
+                    execution->request.token == snapshot->request.token && writeEncounterInspector(*snapshot, directory) &&
+                    writeEncounterExecution(*execution, directory)) written = snapshot;
             } else {
                 EncounterInspectorSnapshot waiting;
                 waiting.request = *request;

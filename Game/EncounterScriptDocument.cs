@@ -19,8 +19,14 @@ public sealed record EncounterScriptEvent(int Index, string Name, EncounterEvent
 {
     public EncounterMaintainData? Maintain { get; init; }
     public string? GroupLabel { get; init; }
+    public bool BindingSupported { get; init; }
+    public bool Enabled { get; init; } = true;
+    public bool ClientDisabled { get; init; }
 }
-public sealed record EncounterScriptDefinition(int Index, string Target, IReadOnlyList<EncounterScriptEvent> Events, EncounterSourceSpan Span);
+public sealed record EncounterScriptDefinition(int Index, string Target, IReadOnlyList<EncounterScriptEvent> Events, EncounterSourceSpan Span)
+{
+    public bool BindingSupported { get; init; }
+}
 public sealed record EncounterScriptParseResult(EncounterScriptParseStatus Status, string Message, EncounterScriptDocument? Document);
 
 // Authored data only. File order and wait classifications never prove that a
@@ -101,10 +107,22 @@ public sealed class EncounterScriptDocument
                         arguments.Add(new(argumentIndex, values, SpanOf(source, argument)));
                     }
                     var parsed = new EncounterScriptEvent(eventIndex, name, Kind(name), arguments, SpanOf(source, item));
-                    parsed = parsed with { GroupLabel = Label(parsed), Maintain = Maintain(parsed) };
+                    bool? enabled = Boolean(item, "eventEnabled", true), clientDisabled = Boolean(item, "clientDisabled", false);
+                    bool supported = item.Children.All(child => child.Key is "eventCall" or "eventEnabled" or "clientDisabled")
+                        && call is not null && call.Children.All(child => child.Key is "eventDef" or "args")
+                        && Scalar(call, "eventDef") is { Length: > 0 }
+                        && enabled is not null && clientDisabled is not null
+                        && (args is null || CompleteArguments(args, arguments));
+                    parsed = parsed with { GroupLabel = Label(parsed), Maintain = Maintain(parsed), BindingSupported = supported,
+                        Enabled = enabled ?? true, ClientDisabled = clientDisabled ?? false };
                     events.Add(parsed);
                 }
-                scripts.Add(new(index, target, events.AsReadOnly(), SpanOf(source, script)));
+                scripts.Add(new(index, target, events.AsReadOnly(), SpanOf(source, script))
+                {
+                    BindingSupported = script.Children.All(child => child.Key is "entity" or "events" or "enabled")
+                        && CompleteIndexed(groups) && eventList is not null && CompleteIndexed(eventList)
+                        && Boolean(script, "enabled", true) == true
+                });
             }
             cancellation.ThrowIfCancellationRequested();
             var document = new EncounterScriptDocument(source, managerName, SpanOf(source, manager.Outer), scripts.AsReadOnly(), diagnostics.AsReadOnly());
@@ -133,6 +151,25 @@ public sealed class EncounterScriptDocument
         if (found is { IsBlock: true }) throw Bad($"Expected a scalar {key} value.");
         return found?.Value;
     }
+
+    private static bool? Boolean(Node parent, string key, bool fallback)
+    {
+        string? value = Scalar(parent, key);
+        return value is null ? fallback : bool.TryParse(value, out bool flag) ? flag : null;
+    }
+
+    private static bool CompleteArguments(Node args, IReadOnlyList<EncounterScriptArgument> arguments) =>
+        CompleteIndexed(args)
+        && arguments.All(argument => argument.Values.Count == 1 && !argument.Values[0].IsBlock);
+
+    // Both an indexed loader and an append-in-file-order loader agree on this
+    // canonical representation. Gaps, missing counts and reordered item keys
+    // remain readable authored data, but do not establish an execution ordinal.
+    private static bool CompleteIndexed(Node list) =>
+        int.TryParse(Scalar(list, "num"), NumberStyles.None, CultureInfo.InvariantCulture, out int count)
+        && count is >= 0 and <= MaximumItems && list.Children.Count == count + 1
+        && list.Children.Where(child => child.Key != "num").Select(child => child.Key)
+            .SequenceEqual(Enumerable.Range(0, count).Select(index => $"item[{index}]"));
 
     private static IReadOnlyList<(int Index, Node Node)> Items(Node parent, string path, List<string> diagnostics)
     {
