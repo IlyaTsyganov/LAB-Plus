@@ -17,7 +17,7 @@ internal sealed class ActiveEncountersForm : LabPlusForm
     private readonly UiToggle _inactive = new() { Text = "Show inactive managers", AutoSize = true, Margin = new Padding(10, 4, 0, 0) };
     private readonly UiText _status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
     private readonly UiTable _grid = new();
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 250 };
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = UiRefreshCadence.LiveMilliseconds };
     private ActiveEncounterSnapshot? _snapshot;
     private List<ActiveEncounter> _visible = [];
     private bool _busy;
@@ -104,7 +104,11 @@ internal sealed class ActiveEncountersForm : LabPlusForm
         {
             if (!IsDisposed) { _snapshot = null; Filter(); _status.Text = "Waiting for a readable encounter snapshot…"; }
         }
-        finally { _busy = false; }
+        finally
+        {
+            _busy = false;
+            if (!IsDisposed) Workspace?.Publish();
+        }
     }
 
     private void Filter()

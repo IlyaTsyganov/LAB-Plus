@@ -232,3 +232,21 @@ using the native `ai_enable` / `ai_enablePhysics` pair in v3. Windows 11 and the
 remaining per-map, initial-value and lifecycle scenarios still require their
 separate gameplay acceptance. Earlier freeze-action candidates are historical
 failures, not the current implementation.
+
+## Selected feedback integration — 2026-12-09
+
+The user authorized integration into `codex/refactored-experimental`, while
+deferring the new Encounter Inspector. `codex/feedback-without-encounter-inspector`
+starts at the v6 feedback commit `b18fdf5` and adds only independent improvements
+from the later work: faster existing LAB/Debug HUD updates and the Entity File
+initial/reopen scroll correction. The original Active Encounters list remains.
+The new Inspector, Scenario/blocker tracking, execution hooks and selected-trigger
+world outline are excluded from this integration.
+
+The complete encounter work is preserved separately in
+[`codex/encounter-inspector-wip`](https://github.com/IlyaTsyganov/LAB-Plus/tree/codex/encounter-inspector-wip)
+at `5e041b976585f7ee4268931aa0b3e050188cdc78`. Draft PR #24 contains that deferred
+work and must not be used to integrate this selected cut. The integration PR
+records its own exact head, local verification and GitHub checks; earlier v7/v8
+suite counts and packages do not establish acceptance of this different cut.
+This authorization does not include `main`, Wiki edits or a release.

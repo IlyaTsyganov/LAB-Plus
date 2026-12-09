@@ -32,7 +32,7 @@ internal sealed class MovementLabForm : LabPlusForm
     private readonly UiRange _time = new() { Dock = DockStyle.Fill, Minimum = 0, Maximum = 1, TickStyle = TickStyle.None, SmallChange = 50, LargeChange = 500 };
     private readonly MotionPlot _plot = new() { Dock = DockStyle.Fill };
     private readonly UiTable _comparison = new();
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 250 };
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = UiRefreshCadence.LiveMilliseconds };
     private readonly List<MotionAttempt> _saved;
     private MotionSnapshot? _snapshot;
     private MotionAttempt? _active;
@@ -192,7 +192,11 @@ internal sealed class MovementLabForm : LabPlusForm
             UpdateComparison(); PublishOverlay(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { if (!IsDisposed) _status.Text = "Waiting for readable movement data: " + ex.Message; }
-        finally { _busy = false; }
+        finally
+        {
+            _busy = false;
+            if (!IsDisposed) Workspace?.Publish();
+        }
     }
     private void UpdateComparison()
     {

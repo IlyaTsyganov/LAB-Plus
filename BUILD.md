@@ -180,6 +180,10 @@ dotnet run --project Tests/Launcher/LauncherTests.csproj --configuration Release
 
 See [the feedback acceptance record](docs/user-feedback-acceptance.md) for final
 results, supported scope and separate Windows 11/in-game acceptance.
+`--lab-refresh-only` checks publication by an existing LAB window with the generic
+workspace fallback stopped. It records twelve isolated TSV-to-visible-DOM samples
+in `lab-live-refresh.json`, including polling, file reads and browser transport.
+This measurement is not game latency or FPS. The full preview includes this case.
 `--table-sizing-only` exercises common table column/height dragging, keyboard
 adjustments, snapshot retention and disposal in an isolated real WebView window.
 The [source adapter record](docs/entity-source.md) explains active archive

@@ -352,3 +352,41 @@ physical test window; replacing it with a short document recovered without a
 blank top. This is browser-layout emulation, not an actual 5,400-pixel monitor.
 The draft PR and package manifest record the final full verification and commit.
 Real Windows 11 Alt-Tab acceptance remains outstanding.
+
+## Selected integration without Encounter Inspector — 2026-12-09
+
+The integration cut retains all feedback changes through v6 above. The new
+Encounter Inspector, Scenario/blockers, exact live command tracking, execution
+hooks and selected-trigger world outline remain separately preserved at
+`codex/encounter-inspector-wip`, commit
+`5e041b976585f7ee4268931aa0b3e050188cdc78`. The existing Active Encounters list
+and HUD remain available; their faster refresh is independent of the deferred
+feature. No inspector-only protocol, script renderer or hook dependency is
+included in this cut.
+
+Existing Active Encounters, Invisible Numbers, Finisher Visualizer and Movement
+Lab windows now poll at a 100 ms target and publish completed reads immediately.
+Support-plane changes also publish directly. The protected-cvar sampler changes
+from a 500 ms post-read delay to a serial 100 ms start-to-start target, including
+read cost, with a five-second registry cache, 500 ms failure backoff and no
+queued catch-up reads. Active-encounter background capture and Debug HUD
+formatting, and lighting-setting polling, use 100 ms intervals. Collision Viewer
+discovery/geometry schedules remain unchanged. Other existing specialized
+schedules, such as movement-file publication, are not a claim of end-to-end
+100 ms latency.
+
+The Entity File source view now retains a pending selection/search jump until
+its DOM viewport is attached and visible. It does not report a detached
+viewport's clamped scroll position over that pending jump. Disposal cancels the
+pending frame. The real WebView regression covers source loading before first
+projection as well as closing/reopening a file on a late declaration.
+
+Verification for this cut uses a fresh native rebuild and the 38-suite runner,
+managed fixtures, the real WebView scenarios and a clean 31-file runtime package.
+The integration PR records the actual results and exact checked head. The
+deterministic sampler checks cover publication, read cost, serialization,
+failure/recovery and cancellation. The live-window preview stops the generic
+workspace fallback and records isolated TSV-to-DOM measurements, not game FPS
+or real in-game latency. No new game session is inferred from these checks.
+The user-confirmed retail 1.1 AI ON/OFF result remains the v3 observation;
+real Windows 11 dossier/Alt-Tab verification remains outstanding.

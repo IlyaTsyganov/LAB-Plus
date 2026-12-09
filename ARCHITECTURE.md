@@ -378,6 +378,17 @@ change's evidence and outstanding gameplay checks.
 
 ## Acceptance evidence
 
+Existing live LAB windows use the 100 ms `UiRefreshCadence` target and publish
+completed reads directly through their workspace. Their busy guards prevent
+overlapping reads; the generic workspace fallback is not the delivery clock.
+`ProtectedCvarSampler` owns a serial 100 ms start-to-start current-value read,
+including read cost, with 500 ms failure backoff and cancellation before late
+publication. `ProtectedCvarMonitor` retains its independent five-second registry
+cache. Existing active-encounter capture/HUD formatting and the lighting setting
+poll use 100 ms intervals. Collision Viewer discovery and geometry schedules
+retain their existing cadence. These are polling targets, not a game-latency or
+frame-rate guarantee.
+
 Architecture fixtures protect managed dependency direction; behavioral fixtures
 protect settings, lifetime, profiles and protocols. Standalone native fixtures
 protect extracted computations; browser previews cover real event transport and

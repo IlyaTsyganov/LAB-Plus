@@ -326,6 +326,7 @@
     outer.append(toolbar,viewport,grip);
     let pendingScroll,pendingQuery,requestedQuery=null,drag=null,minimum=160,maximum=900,currentHeight=320,savedHeight=320,retired=false;
     let fillHeight = false, maximumLines = 1024;
+    let scrollRequest = null, scrollFrame = null;
     function find(operation, request = {document:viewport.dataset.document,query:input.value,caseSensitive:matchCase.checked}) {
       clearTimeout(pendingQuery);
       pendingQuery=null;
@@ -343,6 +344,11 @@
       clearTimeout(pendingScroll);
       pendingScroll = setTimeout(() => {
         if (retired || !viewport.isConnected) return;
+        // A first projection can arrive before attachment. Do not report the
+        // detached element's clamped top as user navigation over its pending
+        // model-directed selection/search jump.
+        applyScrollRequest();
+        if (scrollRequest) return;
         const total = Number(viewport.dataset.totalLines);
         if (!total) return;
         const visible = Math.ceil(viewport.clientHeight / 20);
@@ -355,7 +361,7 @@
       }, 50);
     }
     viewport.addEventListener('scroll', queueViewport);
-    const viewportObserver = new ResizeObserver(queueViewport);
+    const viewportObserver = new ResizeObserver(() => { applyScrollRequest(); queueViewport(); });
     viewportObserver.observe(viewport);
     function resize(height) {
       currentHeight=Math.min(maximum,Math.max(minimum,Math.round(height)));
@@ -404,6 +410,23 @@
       if(!textValue.length)text(span,' ');
       return span;
     }
+    function applyScrollRequest() {
+      if (retired || !scrollRequest || !viewport.isConnected || viewport.clientHeight <= 0) return;
+      const request = scrollRequest;
+      if (request.document !== viewport.dataset.document) { scrollRequest = null; return; }
+      viewport.scrollTop = Math.max(0, request.line - 3) * 20;
+      const marker = code.querySelector('.source-match-current');
+      if (request.column > 0 && marker) {
+        const r = marker.getBoundingClientRect(), v = viewport.getBoundingClientRect();
+        viewport.scrollLeft = Math.max(0, viewport.scrollLeft + r.left - v.left - viewport.clientWidth / 3);
+      } else viewport.scrollLeft = 0;
+      viewport.dataset.scrollRevision = request.revision;
+      scrollRequest = null;
+    }
+    function queueScrollRequest() {
+      if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
+      scrollFrame = requestAnimationFrame(() => { scrollFrame = null; applyScrollRequest(); queueViewport(); });
+    }
     return {
       element:outer,
       update(n) {
@@ -441,15 +464,16 @@
           queueViewport();
         }
         if(changed||viewport.dataset.scrollRevision!==String(n.scrollRevision)) {
-          viewport.dataset.scrollRevision=n.scrollRevision;viewport.scrollTop=Math.max(0,n.scrollLine-3)*20;
-          const marker=code.querySelector('.source-match-current');
-          if(n.scrollColumn>0&&marker){const r=marker.getBoundingClientRect(),v=viewport.getBoundingClientRect();viewport.scrollLeft=Math.max(0,viewport.scrollLeft+r.left-v.left-viewport.clientWidth/3);}
-          else viewport.scrollLeft=0;
+          scrollRequest = { document:n.document, revision:String(n.scrollRevision), line:n.scrollLine, column:n.scrollColumn };
+          applyScrollRequest();
+          if (scrollRequest) queueScrollRequest();
           queueViewport();
         }
       },
       dispose() {
         retired=true;clearTimeout(pendingScroll);clearTimeout(pendingQuery);viewportObserver.disconnect();drag?.abort();drag=null;
+        if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
+        scrollFrame = null;scrollRequest = null;
       }
     };
   }
