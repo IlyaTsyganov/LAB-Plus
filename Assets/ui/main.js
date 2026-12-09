@@ -64,8 +64,8 @@
     ].map(buildGeometryRow).join('');
 
     return buildHeading('Collision Viewer', 'Geometry and rendering', true) +
-      '<section class="lr-gamebar lr-panel"><label class="lr-path-field">Game executable' +
-      '<input id="game-path" type="text" readonly aria-label="Game executable"></label>' +
+      '<section class="lr-gamebar lr-panel"><label class="lr-path-field">Game version' +
+      '<select id="game-installation" class="control-select" data-game-installation="select" aria-label="Game version"></select></label>' +
       '<button type="button" class="lr-btn" data-action="choose" aria-label="Browse for game executable" title="Browse for game executable">' +
       '<span class="lr-folder-icon" aria-hidden="true"></span></button>' +
       '<button type="button" class="lr-btn lr-primary" data-action="launch">Launch game</button></section>' +
@@ -137,7 +137,26 @@
       '</div><label class="lr-tint"><span class="lr-range-label"><span>Red screen opacity</span>' +
       '<output id="tint-output">100%</output></span>' +
       '<input type="range" class="lr-range" min="0" max="100" step="1" data-lab="tintOpacity" aria-label="Red screen opacity">' +
-      '<span class="lr-range-label"><span>Clear · 0%</span><span>Default · 100%</span></span></label></section>';
+      '<span class="lr-range-label"><span>Clear · 0%</span><span>Default · 100%</span></span></label>' +
+      '</section>';
+  }
+
+  function buildOther() {
+    return buildHeading('Other', 'Game installations and input') +
+      '<section class="lr-panel lr-installations"><h3 class="lr-panel-title">Game installations</h3>' +
+      '<p class="lr-small">Add installed versions, then choose one in Viewer. All versions share the game’s Steam saves.</p>' +
+      '<div class="lr-installation-controls"><label class="lr-path-field">Installation' +
+      '<select class="control-select" data-game-installation="select" aria-label="Manage game installation"></select></label>' +
+      '<button type="button" class="lr-btn" data-action="choose">+ Add executable</button>' +
+      '<button type="button" class="lr-btn" data-game-installation="remove">Remove</button></div>' +
+      '<label class="lr-path-field">Display name<input type="text" class="control-field" maxlength="120" ' +
+      'data-game-installation="rename" aria-label="Game installation display name"></label>' +
+      '<p class="lr-small">Leave the name empty to use the detected game version.</p>' +
+      '<p id="installation-path" class="lr-small"></p></section>' +
+      '<section class="lr-panel lr-input-options"><h3 class="lr-panel-title">Input</h3>' +
+      '<label class="lr-toggle"><span>Windows 11 Alt-Tab / dossier workaround' +
+      '<span class="lr-small">Experimental; requires in-game verification on Windows 11.</span></span>' +
+      '<input type="checkbox" class="lr-switch" data-preference="altTabDossierWorkaroundEnabled" aria-label="Windows 11 Alt-Tab / dossier workaround"></label></section>';
   }
 
   function renderHeader() {
@@ -145,8 +164,10 @@
     const gameRunning = state.gameStatus === 'Running';
     const restart = state.viewerStatus === 'Restart game' || state.viewerStatus === 'Update pending' ||
       state.labStatus === 'Restart game';
+    const selectedRunning = state.labStatus === 'Restart game' || state.labStatus?.startsWith('Running ');
     document.getElementById('header-status').textContent = gameRunning
-      ? (restart ? 'Restart game' : 'Running ' + (state.gameVersion || 'unknown'))
+      ? (!selectedRunning ? 'Game running · selected installation not attached'
+        : restart ? 'Restart game' : 'Running ' + (state.gameVersion || 'unknown'))
       : (state.launchStatus || 'Game not running');
   }
 
@@ -156,6 +177,7 @@
     content.innerHTML = page === 'Viewer' ? buildViewer()
       : page === 'Research' ? buildResearch()
       : page === 'LAB' ? buildLab()
+      : page === 'Other' ? buildOther()
       : buildHeading('Saves', 'Checkpoint library') + '<div id="saves-controls" class="saves-content"></div>';
     built = page;
 
@@ -233,14 +255,42 @@
       output.setAttribute('aria-disabled', String(!state.enabled));
       output.setAttribute('aria-valuenow', state.distance);
     }
-    const gamePath = document.getElementById('game-path');
-    if (gamePath) {
-      gamePath.value = state.gamePath || '';
-      gamePath.placeholder = 'Select DOOMEternalx64vk.exe';
-      gamePath.title = state.gamePath || '';
-    }
     const launch = content.querySelector('[data-action=launch]');
     if (launch) launch.disabled = !state.canLaunch;
+  }
+
+  function applyGameInstallations() {
+    const installations = state.gameInstallations || [];
+    const selected = installations.find(item => item.id === state.selectedGameInstallationId);
+    content.querySelectorAll('select[data-game-installation]').forEach(select => {
+      const options = installations.map(item => [item.id, item.displayName]);
+      const signature = JSON.stringify(options);
+      if (select.dataset.options !== signature) {
+        select.replaceChildren();
+        if (!options.length) select.add(new Option('No installation added', ''));
+        for (const [id, label] of options) select.add(new Option(label, id));
+        select.dataset.options = signature;
+      }
+      select.value = state.selectedGameInstallationId || '';
+      select.title = selected?.executablePath || 'Add DOOMEternalx64vk.exe to choose a game version';
+      select.disabled = !state.canEditGameInstallations || !installations.length;
+    });
+    const name = content.querySelector('input[data-game-installation="rename"]');
+    if (name) {
+      if (document.activeElement !== name || name.dataset.id !== selected?.id) name.value = selected?.name || '';
+      name.dataset.id = selected?.id || '';
+      name.placeholder = selected?.detectedVersion || 'Unknown version';
+      name.disabled = !state.canEditGameInstallations || !selected;
+    }
+    const path = document.getElementById('installation-path');
+    if (path) path.textContent = selected?.executablePath || 'No installation added.';
+    const remove = content.querySelector('[data-game-installation="remove"]');
+    if (remove) remove.disabled = !state.canEditGameInstallations || !selected;
+    const add = content.querySelector('[data-action="choose"]');
+    if (add) add.disabled = !state.canEditGameInstallations;
+    content.querySelectorAll('[data-preference]').forEach(input => {
+      input.checked = !!state[input.dataset.preference];
+    });
   }
 
   function applyLabState() {
@@ -272,6 +322,7 @@
     renderNavigation();
     applyViewerState();
     applyLabState();
+    applyGameInstallations();
     if (page === 'Saves') {
       ui.renderControls(document.getElementById('saves-controls'), state.saves || []);
     }
@@ -284,6 +335,10 @@
       ui.send({kind: 'navigate', page});
       render();
       return;
+    }
+    const remove = event.target.closest('[data-game-installation="remove"]');
+    if (remove && !remove.disabled) {
+      ui.send({kind: 'game-installation', action: 'remove', id: state.selectedGameInstallationId});
     }
     const action = event.target.closest('[data-action]');
     if (action && !action.disabled) {
@@ -307,6 +362,9 @@
         : input instanceof HTMLSelectElement ? input.value : Number(input.value);
       ui.send({kind: 'setting', name: input.dataset.setting, value, deferSave});
     }
+    if (input.dataset.preference) {
+      ui.send({kind: 'preference', name: input.dataset.preference, value: input.checked});
+    }
     if (input.dataset.lab) {
       const value = input.type === 'checkbox' ? input.checked
         : input.type === 'color' ? input.value : Number(input.value);
@@ -319,6 +377,14 @@
 
   function handleChange(event) {
     const input = event.target;
+    if (input.dataset.gameInstallation && !input.disabled) {
+      const action = input.dataset.gameInstallation;
+      if (action === 'select') {
+        ui.send({kind: 'game-installation', action, id: input.value});
+      } else if (action === 'rename') {
+        ui.send({kind: 'game-installation', action, id: input.dataset.id, name: input.value});
+      }
+    }
     if (input.matches('[data-window-size]')) {
       ui.send({kind: 'window-size', value: input.value});
     }

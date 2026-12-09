@@ -8,6 +8,21 @@ internal static class Program
     private static int Main()
     {
         (string Name, Action Run)[] tests = [
+            ("encounter inspector preserves typed row states and context lifetime", EncounterInspectorChecks.RowToneDefaultsAndContextLifetime),
+            ("encounter flow follows verified waits and preserves manual browsing", EncounterFlowChecks.FollowAndManualBrowsingUseVerifiedIdentity),
+            ("encounter trigger actions require a current available selection", EncounterFlowChecks.TriggerActionsRequireCurrentAvailableSelection),
+            ("encounter manager selection stays identified and reuses its separate window", EncounterInspectorChecks.ManagerSelectionDoesNotDriftAndChildIsReused),
+            ("entity graph preserves full labels and fixed graph scale while resizing", EntityGraphFollowChecks.CompleteLabelsAndStableViewportGeometry),
+            ("background graph retention distinguishes focus from real transitions", EntityGraphFollowChecks.BackgroundRetentionDistinguishesRealTransitions),
+            ("source viewport rejects stale document and removed control input", SourceViewportChecks.DocumentIdentityGuardsReadOnlyScrolling),
+            ("source fill height is explicit and visible capacity remains bounded", SourceViewportChecks.FillHeightIsExplicitAndViewportCapacityIsBounded),
+            ("whole source literal search handles case, navigation and cancellation", SourceSearchChecks.WholeFileLiteralNavigationAndCancellation),
+            ("source search and height reject retired documents and controls", SourceSearchChecks.SearchAndHeightRespectDocumentAndControlLifetime),
+            ("all tables resize without changing content or accepting retired input", TableSizingChecks.SizingPreservesRowsAndRejectsRetiredInput),
+            ("opt-in split sizing rejects stale input and preserves bounded width", SplitLayoutChecks.WidthIsOptInBoundedAndOwnedByTheCurrentSplit),
+            ("entity file owns its separate window and rejects retired contexts", EntityFileChecks.SourceWindowLifetimeAndContextRebinding),
+            ("entity file documentation notice opens only its fixed destination", EntityFileChecks.WikiNoticeOpensOnlyItsFixedDestination),
+            ("game installation selection owns launch and attachment paths", GameInstallationChecks.SelectionOwnsLaunchAndAttachmentPath),
             ("browser identities follow the complete owner tree", BrowserLifetimeChecks.RetainedIdsFollowTheCompleteOwnerTree),
             ("browser identities prune disposed roots without projection", BrowserLifetimeChecks.DisposedRootsArePrunedWithoutProjection),
             ("checkpoint list filters account, category and search fields", PracticeSaveListChecks.FiltersAccountCategoryAndSearch),

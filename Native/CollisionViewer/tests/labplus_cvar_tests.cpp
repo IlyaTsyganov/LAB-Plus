@@ -227,7 +227,69 @@ static void checkTriggerValueQueries(const MeathookHudApi& api,const std::wstrin
     expect(!printLabTriggerQuery(api,{"labplus_trigger_set","idTrigger","0"},ini)&&!printLabTriggerQuery(api,{"labplus_trigger_set","idTrigger;quit"},ini),
         "value writes and invalid classes are not swallowed by the query handler");
 }
+static uintptr_t aiGateBinding = 0;
+static unsigned aiGateWrites = 0;
+static void* captureAiGateFind(void*, const char*) { return reinterpret_cast<void*>(aiGateBinding); }
+static void captureAiGateSet(void*, const char* name, const char* text, int) {
+    ++aiGateWrites;
+    auto* variable = reinterpret_cast<void*>(aiGateBinding);
+    uintptr_t data = 0; memcpy(&data, variable, sizeof(data));
+    put(reinterpret_cast<void*>(data), 0, reinterpret_cast<uintptr_t>(text));
+    put(reinterpret_cast<void*>(data), 8, atoi(text));
+    expect(!strcmp(name, "ai_enablePhysics"), "AI gate setter addresses only the verified configuration name");
+}
+// Exercises the actual process-global cvar adapter against synthetic owned
+// memory and captured setter callbacks. No game code/process is executed.
+static void checkAiFreezeCvarAdapter() {
+    std::vector<unsigned char> image(0x6130000), system(64);
+    auto address=[](auto& bytes) { return reinterpret_cast<uintptr_t>(bytes.data()); };
+    auto base=address(image);
+    std::vector<unsigned char> cvarData(112), foreignCvar(8), foreignData(112);
+    const auto variable = base + 0x612f4d0;
+    put(image.data(), 0x612f4d0, address(cvarData));
+    put(cvarData.data(), 0, reinterpret_cast<uintptr_t>("1")); put(cvarData.data(), 8, 1);
+    put(cvarData.data(), 40, reinterpret_cast<uintptr_t>("ai_enablePhysics"));
+    LabCvarSystem cvarSystem{address(system), reinterpret_cast<uintptr_t>(&captureAiGateFind)};
+    LabCvarFactory cvarFactory{1, 1, reinterpret_cast<uintptr_t>(&captureAiGateSet)};
+    auto cvar = readAiFreezeCvarValue(WallMemory{}, base, kProfile11, cvarSystem, "ai_enablePhysics");
+    expect(cvar && cvar->number == 1 && cvar->variable == variable && cvar->data == address(cvarData),
+        "AI gate adapter captures exact static object/data/name/value ABI");
+    aiGateBinding = variable; aiGateWrites = 0;
+    expect(deliverAiFreezeCvarValue(WallMemory{}, base, kProfile11, cvarSystem, cvarFactory, "ai_enablePhysics", *cvar, "0") && aiGateWrites == 1,
+        "AI gate uses the existing native SetString ABI instead of writing engine storage");
+    auto disabled = readAiFreezeCvarValue(WallMemory{}, base, kProfile11, cvarSystem, "ai_enablePhysics");
+    expect(disabled && disabled->number == 0 && disabled->sameIdentity(*cvar), "AI gate setter delivery requires observed zero before readiness");
+    put(foreignCvar.data(), 0, address(foreignData)); put(foreignData.data(), 0, reinterpret_cast<uintptr_t>("0"));
+    put(foreignData.data(), 8, 0); put(foreignData.data(), 40, reinterpret_cast<uintptr_t>("ai_enablePhysics"));
+    // Normal duplicate registration can return a distinct canonical object
+    // whose data is shared by the static consumers (verified RegisterStaticVar).
+    put(foreignCvar.data(), 0, address(cvarData));
+    aiGateBinding = address(foreignCvar);
+    auto alias = readAiFreezeCvarValue(WallMemory{}, base, kProfile11, cvarSystem, "ai_enablePhysics", aiGateBinding);
+    expect(alias && alias->bindingSupported && alias->data == cvar->data && alias->variable != cvar->variable,
+        "canonical aliases are supported only through the exact shared consumer data block");
+    expect(deliverAiFreezeCvarValue(WallMemory{}, base, kProfile11, cvarSystem, cvarFactory, "ai_enablePhysics", *alias, "1") && aiGateWrites == 2,
+        "native canonical alias setter updates the same static consumer data");
+    put(cvarData.data(), 8, 0); put(cvarData.data(), 0, reinterpret_cast<uintptr_t>("0"));
+    put(foreignCvar.data(), 0, address(foreignData));
+    aiGateBinding = address(foreignCvar);
+    expect(!deliverAiFreezeCvarValue(WallMemory{}, base, kProfile11, cvarSystem, cvarFactory, "ai_enablePhysics", *disabled, "1") && aiGateWrites == 2,
+        "changed engine Find binding with same name cannot mutate a foreign object");
+    auto foreign = readAiFreezeCvarValue(WallMemory{}, base, kProfile11, cvarSystem, "ai_enablePhysics", aiGateBinding);
+    expect(foreign && !foreign->bindingSupported && !foreign->sameIdentity(*disabled), "foreign binding is observable for release, never eligible as an original baseline");
+    aiGateBinding = variable;
+    put(cvarData.data(), 8, 1); put(cvarData.data(), 0, reinterpret_cast<uintptr_t>("1"));
+    expect(!deliverAiFreezeCvarValue(WallMemory{}, base, kProfile11, cvarSystem, cvarFactory, "ai_enablePhysics", *disabled, "1") && aiGateWrites == 2,
+        "externally changed AI gate value is preserved at the final setter boundary");
+    std::string failure;
+    expect(!aiFreezeCodeMatches(WallMemory{},base,kProfile10,&failure)&&failure.find("Unsupported game version")!=std::string::npos,
+        "unsupported patch diagnostics name version before reading/calling native code");
+    expect(!aiFreezeCodeMatches(WallMemory{},base,kProfile11,&failure)&&failure.find("RVA 0x1ea4a0")!=std::string::npos,
+        "modified native consumer diagnostics identify exact failed guard");
+    puts("PASS: native AI cvar snapshot/Find binding/SetString ABI, foreign value preservation and compatibility diagnostics (synthetic memory only)");
+}
 int main() {
+    checkAiFreezeCvarAdapter();
     MeathookHudApi api{}; api.consolePrint=print; api.executeCommand=execute;
     checkNativeCvarDescriptionsAndCompletion();
     auto temporary=std::filesystem::temp_directory_path()/(L"labplus-Cvar-Test-"+std::to_wstring(GetCurrentProcessId()));

@@ -8,3 +8,5 @@ Game executables, SDK executables, extracted game resources, Havok assets, scene
 The optional local inspector interoperates with [meathook's public native API](https://github.com/brongo/m3337ho0o0ok/blob/master/m34thook/mh_native_api.hpp). No meathook binary or implementation is bundled. Encounter-name annotations are extracted from the user-supplied community reference.
 
 The local `labplus_` command bridge also documents the command-system ABI from meathook's `cmdsystem.hpp` / `cmdsystem.cpp` and validates it against the installed v7.2 API and engine RTTI. It uses the engine's registration method; no meathook implementation or game executable is redistributed.
+
+- MinHook, Tsuda Kageyu, pinned official commit 1e2fe868bfae031db0013b4a51b73bd294ec23d6. Selected unmodified x64 sources are under third_party/MinHook. The full MinHook/HDE BSD notices are retained there and in Assets/licenses/MinHook-BSD2.txt for runtime redistribution.

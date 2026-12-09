@@ -83,6 +83,17 @@ The maintained experimental version is `codex/refactored-experimental`. It
 contains the complete PR #2–9 stack and the development guidance. Integration
 into `main` and release publication remain separate maintainer decisions.
 
+The [user feedback acceptance record](docs/user-feedback-acceptance.md) describes
+executable installation profiles, the optional Windows 11 dossier workaround,
+AI-freeze investigation and vector Entity Links with current-level source text.
+It distinguishes automated checks from subsequent gameplay acceptance.
+The separate [Encounter Inspector](docs/encounter-inspector.md) adds authored
+encounter scripts, guarded retail 1.1 command/actor observations and faster LAB
+and Debug HUD updates, with explicit partial-data and gameplay-test boundaries.
+Its Scenario + blockers view links verified observed commands to original source
+lines and offers an independent selected-trigger world outline. Commands created
+before observation remain unmapped; trigger outlines currently show world bounds.
+
 Every pull request, including a draft or a PR into a refactoring branch, runs
 **Pull request checks / Windows build and fixtures**. It builds the native code,
 runs architecture and behavioral fixtures and validates the runtime package.

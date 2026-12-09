@@ -210,3 +210,45 @@ OpenForms сами по себе не доказывают утечку; отд�
 
 В этом продолжении не запускаются игра, Steam или операции с реальными
 сохранениями. `main`, исходные базы PR #2–9 и релизы сохраняются.
+
+## User feedback candidate — 2026-12-08
+
+`codex/user-feedback-profiles-input-entities` starts from the experimental branch
+at `5b20687fe33cb1e5a2dc005b1bb6ca74fec26481`. It prepares persistent executable
+profiles, an optional Windows 11 dossier workaround, a guarded global native
+AI-settings command for retail 1.1, vector Entity Links with Adjacent links /
+Full logic chain views, and exact current-level source selection in a separate
+Entity file window. Nonmodal tools have independent taskbar windows; Entity
+Links supplies a resizable list/graph split and a table that follows window height.
+
+The [feedback acceptance record](user-feedback-acceptance.md) lists the component
+boundaries, independent review, local builds/fixtures, browser screenshots,
+31-file runtime package and separate gameplay checks. The draft review targets
+`codex/refactored-experimental`; that source branch, `main`, original PR bases
+and releases are not changed by this work. The PR records its exact published
+HEAD and remote CI result. No new game/Steam session or real save operation was
+performed by the agents. The user confirmed the basic retail 1.1 AI ON/OFF cycle
+using the native `ai_enable` / `ai_enablePhysics` pair in v3. Windows 11 and the
+remaining per-map, initial-value and lifecycle scenarios still require their
+separate gameplay acceptance. Earlier freeze-action candidates are historical
+failures, not the current implementation.
+
+The v7 continuation on the same feedback branch adds a separate Encounter
+Inspector and faster LAB/Debug HUD observations, excluding Collision Viewer
+scheduling. It preserves source/runtime/history distinctions and supports the
+new guarded runtime command reader only on audited retail 1.1. The
+[inspector record](encounter-inspector.md) describes the evidence and limitations;
+the [feedback acceptance record](user-feedback-acceptance.md) records the final
+local checks and remaining combat/performance acceptance. The Wiki approval
+draft remains unpublished. The draft PR continues to target the unchanged
+experimental base; this continuation does not merge or publish a release.
+
+The v8 continuation implements the selected Scenario + blockers design,
+observed dispatch-to-source structural matching and an independent selected
+encounter-trigger world outline. The existing feedback branch and draft PR are
+retained. The [native provenance record](encounter-execution-native.md) and
+[outline contract](encounter-highlight.md) document the audited retail 1.1 scope,
+ownership and unavailable outcomes. Runtime source matching requires canonical
+counted arrays and matching supported payloads; it is not an immutable text-asset
+backpointer. In-game combat/rendering and performance acceptance remain separate
+from the rebuilt fixtures, isolated real detours and browser checks.

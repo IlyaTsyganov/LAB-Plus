@@ -88,9 +88,10 @@ static ULONGLONG researchReset=0,researchMarker=0;
 static std::string researchMarkerLabel;
 static bool showPlayerCollider=false,showMotionPaths=true,motionFollowTarget=true;
 static std::atomic<bool> showSupportHud{false},showPlayerPositionHud{false},showPlayerAnglesHud{false};
+static bool encounterHighlightActive();
 static bool nativeOverlayNeeded() {
     return enabled||showEnemyHealthBars.load()||showEnemyHealthHud.load()||showGameTimersHud.load()||
-        showSpeedrunTechsHud.load()||showSyncTarget.load()||showPlayerPositionHud.load()||showPlayerAnglesHud.load()||showSupportHud.load()||showActiveEncountersHud.load();
+        showSpeedrunTechsHud.load()||showSyncTarget.load()||showPlayerPositionHud.load()||showPlayerAnglesHud.load()||showSupportHud.load()||showActiveEncountersHud.load()||encounterHighlightActive();
 }
 static DWORD motionProcess=0;
 static uint32_t collisionMode=1;
@@ -559,9 +560,13 @@ static bool debugHudEngineVisible(const MeathookHudApi* api) {
 #include "game_timers.h"
 #include "speedrun_techs.h"
 #include "sync_target_preview.h"
+#include "ai_freeze.h"
 #include "sync_target_presentation.h"
 #include "invisible_numbers.h"
 #include "invisible_numbers_capture.h"
+#include "encounter_inspector.h"
+#include "encounter_highlight_bridge.h"
+static bool encounterHighlightActive() { return encounterHighlight().active(); }
 #include "enemy_health_bars.h"
 #include "debug_hud_render.h"
 static bool debugHudSmokeTest() { static const bool active=[] { wchar_t value[8]{}; return GetEnvironmentVariableW(L"LABPLUS_TEST_DEBUG_HUD",value,8)&&value[0]==L'1'; }(); return active; }
@@ -683,7 +688,7 @@ static uint32_t collectVertices(const GameCamera& camera,std::vector<Vertex>& ou
     InspectorHit selected;
     const ULONGLONG now=GetTickCount64();
     if(enabled&&inspectVolumes&&!smokeTest()&&!sceneTest()&&!occlusionCase()) {
-        selected=pickInspectorVolume(camera,visible,radius);
+        selected=pickInspectorVolume(camera,visible,radius,showDisabledVolumes);
         InspectorPacket packet;
         packet.level=runtimeLevel; packet.profile=currentGameProfile();
         packet.base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
@@ -770,6 +775,7 @@ static uint32_t collectVertices(const GameCamera& camera,std::vector<Vertex>& ou
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()&&motionProcess==GetCurrentProcessId()) appendMovementVertices(camera,output);
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()) {
         auto highlight=levelStates().snapshot(); if(highlight) appendStateHighlight(camera,output,*highlight,runtimeLevel,encounterEpochMillis());
+        encounterHighlight().append(camera,output);
     }
     static ULONGLONG lastReport=0;
     if(output.size()>std::numeric_limits<uint32_t>::max()) throw std::runtime_error("Visible collision geometry exceeds Vulkan draw vertex count");
@@ -1143,6 +1149,8 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue,const VkPr
     if(testMode) updateViewerSettings();
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()) labConsole().connect();
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()) activeEncounters().connect();
+    if(!smokeTest()&&!sceneTest()&&!occlusionCase()) encounterInspector().connect();
+    if(!smokeTest()&&!sceneTest()&&!occlusionCase()) encounterHighlight().connect();
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()) invisibleNumbers().connect();
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()&&showSupportHud.load()) supportPlaneHud().report();
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()) entityGraph().connect();

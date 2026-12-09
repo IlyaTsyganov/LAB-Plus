@@ -16,7 +16,7 @@ internal static class DeferredSettingsChecks
         var state = Snapshot();
         Require(state.EnumerateObject().Select(property => property.Name).ToHashSet().SetEquals(
             ["appVersion", "enabled", "shots", "projectileMode", "world", "triggers", "walls", "inspector", "disabled", "history",
-             "style", "distance", "gamePath", "gameVersion", "gameStatus", "viewerStatus", "desruStatus", "canLaunch", "preview",
+             "style", "distance", "gamePath", "gameVersion", "gameInstallations", "selectedGameInstallationId", "canEditGameInstallations", "altTabDossierWorkaroundEnabled", "gameStatus", "viewerStatus", "desruStatus", "canLaunch", "preview",
              "appearances", "lab", "labStatus"]),
             "The main screen changed its browser contract: " + string.Join(", ", state.EnumerateObject().Select(property => property.Name)));
         Require(state.GetProperty("enabled").GetBoolean() && state.GetProperty("distance").GetInt32() == 100 &&

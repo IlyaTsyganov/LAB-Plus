@@ -8,6 +8,7 @@ internal sealed partial class MainForm
     private Hud.Runtime.SettingsStore _hudStore = null!;
     private Hud.Runtime.GameMonitor _hudMonitor = null!;
     private bool _labClosing;
+    private bool _labGamePathDirty;
 
     private void InitializeLabFeatures()
     {
@@ -39,10 +40,29 @@ internal sealed partial class MainForm
         if (Host is not null) Host.Location = new Point(Math.Clamp(Host.Left,area.Left,Math.Max(area.Left,area.Right-Host.Width)),Math.Clamp(Host.Top,area.Top,Math.Max(area.Top,area.Bottom-Host.Height)));
     }
 
+    private void SuspendMismatchedLabGamePath()
+    {
+        var current = _hudStore.Snapshot();
+        if (current.GamePath == _settings.SelectedGamePath &&
+            current.AltTabDossierWorkaroundEnabled == _settings.AltTabDossierWorkaroundEnabled) return;
+        // A failed settings export must not leave the monitor attached to the
+        // previous installation. The existing deferred-save operation retries it.
+        _labGamePathDirty = true;
+        _hudStore.Preview("gamePath", JsonSerializer.SerializeToElement(""));
+    }
+
     private void SyncLabGamePath()
     {
-        if (_hudStore.Snapshot().GamePath == _settings.GameExecutablePath) return;
-        _hudStore.Update(s => { s.GamePath = _settings.GameExecutablePath; return true; });
+        var current = _hudStore.Snapshot();
+        if (!_labGamePathDirty && current.GamePath == _settings.SelectedGamePath &&
+            current.AltTabDossierWorkaroundEnabled == _settings.AltTabDossierWorkaroundEnabled) return;
+        _hudStore.Update(s =>
+        {
+            s.GamePath = _settings.SelectedGamePath;
+            s.AltTabDossierWorkaroundEnabled = _settings.AltTabDossierWorkaroundEnabled;
+            return true;
+        });
+        _labGamePathDirty = false;
     }
 
     private void ConfigureLabLaunch(ProcessStartInfo start) =>

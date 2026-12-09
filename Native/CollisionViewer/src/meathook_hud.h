@@ -93,6 +93,9 @@ struct InspectorPacket {
     ULONGLONG geometryAt=0;
     EntityStatus geometryState=EntityStatus::Enabled;
 };
+// Separate graph provenance. A retained hit never becomes the current HUD /
+// bookmark target and its original timestamp is not refreshed.
+struct InspectorGraphSelection { InspectorPacket packet; bool retained = false; };
 struct InspectorEncounter { std::string label,technical; };
 static InspectorEncounter inspectorEncounter(const MeathookHudApi& api,const InspectorPacket& current,const std::string& entityName) {
     InspectorEncounter result; result.label=encounterLabel(current.level.name,entityName);
@@ -134,6 +137,7 @@ static InspectorEncounter inspectorEncounter(const MeathookHudApi& api,const Ins
 class MeathookHud {
     std::mutex mutex;
     InspectorPacket packet;
+    InspectorPacket graphLastObserved;
     const MeathookHudApi* api=nullptr;
     ULONGLONG retryAt=0;
     ULONGLONG reportAt=0;
@@ -246,9 +250,39 @@ public:
         note(message);
     }
     void publish(InspectorPacket next) {
-        std::lock_guard<std::mutex> lock(mutex); packet=std::move(next);
+        // Presentation owns hit production. Only current, live map references
+        // may replace the graph mailbox; cached geometry is never a new hit.
+        bool validHit = false;
+        if (next.enabled && next.profile && next.base && next.level && next.entity && !next.historicalGeometry &&
+            next.entity.map == next.level.map) {
+            const WallMemory memory;
+            uintptr_t vtable = 0;
+            validHit = readLevelIdentity(memory, next.base, *next.profile) == next.level &&
+                enemyTelemetryIdentity(memory, next.base, *next.profile, next.entity) &&
+                memory.get(next.entity.address, vtable) &&
+                readEntityClass(memory, vtable, next.base, *next.profile) == next.entity.className;
+        }
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!next.enabled || (next.profile && next.base && next.level && graphLastObserved.entity &&
+            (graphLastObserved.level != next.level || graphLastObserved.base != next.base ||
+                graphLastObserved.profile != next.profile))) graphLastObserved = {};
+        if (validHit) graphLastObserved = next;
+        packet = std::move(next);
     }
     InspectorPacket selection() { std::lock_guard<std::mutex> lock(mutex); return packet; }
+    InspectorGraphSelection graphSelection(const LevelIdentity& level, ULONGLONG now = GetTickCount64()) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!level) return {}; // Unavailable is not proof of a new world.
+        if (graphLastObserved.level != level) graphLastObserved = {};
+        if (!graphLastObserved.entity) return {};
+        const bool current = packet.enabled && !packet.historicalGeometry && packet.level == graphLastObserved.level &&
+            packet.profile == graphLastObserved.profile && packet.base == graphLastObserved.base &&
+            packet.entity.address == graphLastObserved.entity.address && packet.entity.map == graphLastObserved.entity.map &&
+            packet.entity.id == graphLastObserved.entity.id && packet.entity.generation == graphLastObserved.entity.generation &&
+            packet.entity.className == graphLastObserved.entity.className && packet.updated == graphLastObserved.updated &&
+            packet.updated <= now && now - packet.updated < 1500;
+        return {graphLastObserved, !current};
+    }
 };
 // Intentionally process-lifetime: meathook retains its callback without an
 // unregister API. Do not destroy a mutex while the engine can still call it.

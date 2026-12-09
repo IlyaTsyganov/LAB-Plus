@@ -110,11 +110,24 @@ The normal native build and fixture runner include these focused checks:
 | `VolumeOutlineGeometryTests.exe` | Exact dash endpoints, precedence, subdivisions and payloads |
 | `ViewGeometryTests.exe` | Camera visibility, picking and candidate ordering |
 | `VolumeHistoryTests.exe` | Retained geometry generations and release |
+| `AiFreezeTests.exe` | Grouped AI cvar capture, owned/borrowed restoration, partial delivery, foreign binding/value changes and pause/loading lifecycle with synthetic callbacks |
+| `EncounterInspectorTests.exe` | Standalone copied request/snapshot model, token/PID/TTL, counter meanings, nullable values and output bounds |
+| `EncounterExecutionTests.exe` | Observed dispatch occurrences, one-to-many command origins, context changes and bounded provenance history |
+| `EncounterExecutionHooksTests.exe` | Isolated real detours, original-call count, nested/concurrent dispatch, exception cleanup, destructor return and disable |
+| `EncounterExecutionEnumsTests.exe` | Relocated retail enum identities, 64-bit masks, corruption and unavailable reads |
+| `EncounterHighlightTests.exe` | Independent selection scope/revisions, request lease, bounds-only geometry and owner retirement |
 
 Each includes its production owner first. Value/computation fixtures compile
 without Windows or Vulkan; the reader fixture uses Win32 without the Vulkan
 translation unit. Existing integration fixtures and recorded goldens remain in
 the full runner. Rebuild before rerunning after source changes.
+
+`EncounterTests.exe` additionally exercises the production encounter-inspector
+memory reader against synthetic Win32 memory, including typed adopted actors,
+death flags versus component HP, stale managed tokens, RTTI, generation reuse,
+loading and a shared reference-visit bound. This reader remains an integration
+header tested with the existing Vulkan fixture; it is not claimed to be a
+standalone pure library.
 
 ## Check the actual interface
 
@@ -151,6 +164,85 @@ Inspect the generated screenshots as well as the exit status. These checks cover
 browser events, windows and DPI scaling; they are outside the PR workflow.
 Live game, per-patch behavior, GPU rendering and performance acceptance still
 need their own measurements and observations.
+
+## Feedback feature checks
+
+Launcher fixtures include executable-profile migration/selection, deterministic
+dossier input policy and raw entity source/archive validation. ScreenState checks
+cover selection ownership and vector projection. The focused real WebView profile
+workflow uses isolated synthetic executables and does not launch a game:
+
+```powershell
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-profiles --installations-only
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-entities --entity-source-only
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-search --source-search-only
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-layout --entity-layout-only
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-taskbar --taskbar-only
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-file-layout --entity-file-layout-only
+```
+
+Read-only production probes can inspect an explicitly supplied local executable
+and current-map source. They do not execute the game, change archives or print
+game asset text:
+
+```powershell
+dotnet run --project Tests/Launcher/LauncherTests.csproj --configuration Release -- --installation-profile '<absolute-game-exe>'
+dotnet run --project Tests/Launcher/LauncherTests.csproj --configuration Release -- --entity-source-probe '<absolute-game-exe>' 'game/sp/e1m1_intro/e1m1_intro'
+```
+
+See [the feedback acceptance record](docs/user-feedback-acceptance.md) for final
+results, supported scope and separate Windows 11/in-game acceptance.
+`--table-sizing-only` exercises common table column/height dragging, keyboard
+adjustments, snapshot retention and disposal in an isolated real WebView window.
+The [source adapter record](docs/entity-source.md) explains active archive
+selection; the [input and AI record](docs/user-feedback-input-ai.md) documents
+the experimental workaround, global command and offline image-audit command.
+
+Encounter Inspector adds Launcher checks for exact authored event extraction,
+nullable runtime counters, token/generation/world boundaries, request cleanup
+and bounded actor history. ScreenState checks cover manager selection and the
+separate window's context lifetime. Its native fixtures and executable-image
+audit are described in [the inspector contract](docs/encounter-inspector.md).
+The focused real WebView scenario uses isolated source/snapshots:
+
+```powershell
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-encounters --encounter-inspector-only
+dotnet run --project Tests/VisualPreview/VisualPreview.csproj --configuration Release -- build/feedback-live-refresh --lab-refresh-only
+```
+
+It does not establish real combat behaviour or compatibility outside the audited
+retail 1.1 runtime reader. New source/event formats must remain visible as raw
+source or explicitly unavailable, rather than being silently reinterpreted.
+The live-refresh scenario stops the generic workspace polling timer and checks
+that a live LAB screen publishes completed observations itself. Its TSV-to-DOM
+timings include probe overhead and are not measurements of game latency or FPS.
+
+Execution provenance adds a separate paired sidecar; Launcher checks reject
+source/runtime mismatches, unsupported typed arguments, duplicate/orphan records,
+stale or foreign captures and collapsed loop occurrences. ScreenState checks
+cover following versus manual source browsing and current trigger actions. The
+native hook fixture detours only functions in its own test executable, never a
+running game. Read-only enum metadata validation is available separately:
+
+```powershell
+python Tools/PatchAudit/verify_encounter_execution_enums.py '<retail-1.1-exe>' --self-test
+python Tools/PatchAudit/verify_encounter_execution_profile.py '<retail-1.1-exe>' --self-test
+```
+
+For an actual native-serializer/managed-parser interoperability check, emit a
+fully synthetic sample and run its explicit Launcher mode:
+
+```powershell
+.\Native\CollisionViewer\bin\EncounterExecutionTests.exe --protocol-sample build/execution-sample.tsv
+dotnet run --project Tests/Launcher/LauncherTests.csproj --configuration Release -- --execution-protocol build/execution-sample.tsv
+```
+
+The [native provenance record](docs/encounter-execution-native.md) describes the
+four detours, ownership, narrow source-order contract and reproducible audits.
+
+Selected trigger geometry is deliberately labelled Bounds only. Check it in
+retail 1.1 with Collision Viewer off; isolated model/memory/browser fixtures do
+not establish live in-game positioning or rendering.
 
 ## Full local build and output
 

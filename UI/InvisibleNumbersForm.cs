@@ -20,7 +20,7 @@ internal sealed class InvisibleNumbersForm : LabPlusForm
     private readonly UiToggle _timersHud = new() { Text = "Timer HUD", AutoSize = true };
     private readonly UiToggle _techsHud = new() { Text = "Speedrun tech HUD", AutoSize = true };
     private readonly UiTable _enemies = new(), _timers = new();
-    private readonly System.Windows.Forms.Timer _refresh = new() { Interval = 250 };
+    private readonly System.Windows.Forms.Timer _refresh = new() { Interval = UiRefreshCadence.LiveMilliseconds };
     private List<EnemyNumber> _enemyRows = [];
     private IReadOnlyList<TimerNumber> _timerRows = [];
     private IReadOnlyList<TechNumber> _techRows = [];
@@ -31,7 +31,7 @@ internal sealed class InvisibleNumbersForm : LabPlusForm
     {
         _settings = settings; _directory = directory; _save = save; _gameProcess = gameProcess;
         Text = "LAB Plus - Invisible numbers"; ClientSize = new(1060, 760); MinimumSize = new(800, 600);
-        StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterParent;
         Font = LabPlusTheme.Ui(10f); BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro;
         var layout = new UiGrid { Dock = DockStyle.Fill, Padding = new(12), ColumnCount = 1, RowCount = 8 };
         layout.ColumnStyles.Add(new(SizeType.Percent, 100));
@@ -126,7 +126,11 @@ internal sealed class InvisibleNumbersForm : LabPlusForm
         {
             if (!IsDisposed) { _enemyRows = []; _timerRows = []; _techRows = []; _enemies.RowCount = 0; _timers.RowCount = 0; _techs.RowCount = 0; _status.Text = "Waiting for a readable game snapshot."; }
         }
-        finally { _busy = false; }
+        finally
+        {
+            _busy = false;
+            if (!IsDisposed) Workspace?.Publish();
+        }
     }
     protected override void Dispose(bool disposing) { if (disposing) _refresh.Dispose(); base.Dispose(disposing); }
 }

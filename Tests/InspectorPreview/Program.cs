@@ -154,7 +154,7 @@ internal static class Program
             while (graphGrid.RowCount == 0 && DateTime.UtcNow < deadline) { Application.DoEvents(); Thread.Sleep(5); }
             ((System.Windows.Forms.Timer)graphType.GetField("_timer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(graphForm)!).Stop();
             if (graphGrid.RowCount != 1 || graphGrid.Rows[0].Cells[2].Value?.ToString() != "owners[0]") throw new Exception("Crosshair graph did not show exact owner evidence");
-            var nodeList = Descendants(graphForm).OfType<UiList>().Single();
+            var nodeList = Descendants(graphForm).OfType<UiList>().Single(node => node is not UiSelect);
             int managerIndex = nodeList.Items.Cast<LabPlus.Game.EntityGraphNode>().ToList().FindIndex(node => node.Key == "101:3");
             nodeList.SelectedIndex = managerIndex;
             if (graphGrid.RowCount != 2 || Descendants(graphForm).OfType<UiToggle>().Single(check => check.Text == "Follow crosshair").Checked)

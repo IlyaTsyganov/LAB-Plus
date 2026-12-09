@@ -10,7 +10,16 @@ $headers = Join-Path $nativeDirectory '..\..\third_party\Vulkan-Headers\include'
 $output = Join-Path $nativeDirectory 'bin'
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $flags = @('-std=c++17', '-fms-extensions', '-D_WIN32_WINNT=0x0A00', '-DNTDDI_VERSION=0x0A000000', '-O2', '-static', "-I$headers")
-& $Compiler @flags -shared (Join-Path $nativeDirectory 'src\vulkan_layer.cpp') -o (Join-Path $output 'labplus-layer.dll') -luser32 -lbcrypt
+$hookBuild = Join-Path $nativeDirectory 'build/minhook'
+New-Item -ItemType Directory -Path $hookBuild -Force | Out-Null
+$hookObjects = @()
+foreach ($hookSource in @('buffer.c', 'hook.c', 'trampoline.c', 'hde/hde64.c')) {
+    $hookObject = Join-Path $hookBuild (([IO.Path]::GetFileNameWithoutExtension($hookSource)) + '.o')
+    & $Compiler -x c -std=c11 -O2 -c (Join-Path $nativeDirectory "../../third_party/MinHook/src/$hookSource") -o $hookObject
+    if ($LASTEXITCODE -ne 0) { throw "MinHook compilation failed: $hookSource" }
+    $hookObjects += $hookObject
+}
+& $Compiler @flags -shared (Join-Path $nativeDirectory 'src\vulkan_layer.cpp') @hookObjects -o (Join-Path $output 'labplus-layer.dll') -luser32 -lbcrypt
 if ($LASTEXITCODE -ne 0) { throw 'Native layer compilation failed.' }
 $suites = [ordered]@{
  'app_lifetime_tests.cpp'='AppLifetimeTests';
@@ -25,6 +34,12 @@ $suites = [ordered]@{
  'sync_target_tests.cpp'='SyncTargetTests';
  'sync_target_model_tests.cpp'='SyncTargetModelTests';
  'reflection_schema_tests.cpp'='ReflectionSchemaTests';
+ 'ai_freeze_tests.cpp'='AiFreezeTests';
+ 'encounter_inspector_tests.cpp'='EncounterInspectorTests';
+ 'encounter_execution_tests.cpp'='EncounterExecutionTests';
+ 'encounter_execution_hooks_tests.cpp'='EncounterExecutionHooksTests';
+ 'encounter_execution_enums_tests.cpp'='EncounterExecutionEnumsTests';
+ 'encounter_highlight_tests.cpp'='EncounterHighlightTests';
  'sync_target_reader_tests.cpp'='SyncTargetReaderTests';
  'sync_target_guidance_tests.cpp'='SyncTargetGuidanceTests';
  'sync_target_presentation_tests.cpp'='SyncTargetPresentationTests';
@@ -50,7 +65,7 @@ foreach ($entry in $suites.GetEnumerator()) {
     $entryFlags = @()
     if ((Get-Content -LiteralPath $source -Raw) -match '\bwmain\s*\(') { $entryFlags += '-municode' }
     Write-Output "Building $($entry.Value)"
-    & $Compiler @flags @entryFlags $source -o $target -luser32 -lbcrypt
+    & $Compiler @flags @entryFlags $source @hookObjects -o $target -luser32 -lbcrypt
     if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $($entry.Value)" }
     if ($RunTests -and $entry.Value.EndsWith('Tests')) {
         Push-Location (Join-Path $nativeDirectory '..\..')

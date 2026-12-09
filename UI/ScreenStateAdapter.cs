@@ -103,6 +103,60 @@ internal sealed class ScreenStateAdapter : IDisposable
                 node["collapsible"] = label.FindForm()?.WorkspaceDescription.CollapseLongText != false
                     && label.Font.SizeInPoints <= 9.5f && label.Text.Length > 220;
                 node["small"] = label.Font.SizeInPoints <= 9.5f || label.Text.Length > 160; break;
+            case UiSourceText source:
+                node["kind"] = "source";
+                node["document"] = source.DocumentId;
+                node["totalLines"] = source.TotalLines;
+                node["firstLine"] = source.FirstLine;
+                node["lines"] = source.Lines;
+                node["highlightFirst"] = source.HighlightFirst;
+                node["highlightLast"] = source.HighlightLast;
+                node["scrollLine"] = source.ScrollLine;
+                node["scrollRevision"] = source.ScrollRevision;
+                node["scrollColumn"] = source.ScrollColumn;
+                node["scrollContextLines"] = Math.Clamp(source.ScrollContextLines, 0, 30);
+                node["revealScrollTarget"] = source.RevealScrollTarget;
+                node["findQuery"] = source.FindQuery;
+                node["findCaseSensitive"] = source.FindCaseSensitive;
+                node["findStatus"] = source.FindStatus;
+                node["findBusy"] = source.FindBusy;
+                node["matches"] = source.Matches.Select(match => new { line = match.Line, start = match.Start, length = match.Length, current = match.Current }).ToArray();
+                node["viewportHeight"] = source.ViewportHeight;
+                node["fillAvailableHeight"] = source.FillAvailableHeight;
+                node["maximumWindowLines"] = UiSourceText.MaximumWindowLines;
+                node["minimumHeight"] = UiSourceText.MinimumHeight;
+                node["maximumHeight"] = UiSourceText.MaximumHeight;
+                break;
+            case UiEncounterFlow flow:
+                node["kind"] = "encounter-flow";
+                node["context"] = flow.Context;
+                node["scripts"] = flow.SourceRows.GroupBy(row => row.Script).Select(group => new { index = group.Key, count = group.Count() }).ToArray();
+                node["rows"] = flow.VisibleRows;
+                node["activities"] = flow.Activities;
+                node["dispatches"] = flow.Dispatches;
+                node["binding"] = flow.Binding;
+                node["bindingDetail"] = flow.BindingDetail;
+                node["live"] = flow.Live;
+                node["follow"] = flow.Follow;
+                node["canFollow"] = flow.CanFollow;
+                node["selected"] = flow.Selected;
+                node["script"] = flow.Script;
+                node["pinned"] = flow.Pinned;
+                node["scrollRevision"] = flow.ScrollRevision;
+                node["first"] = flow.First;
+                node["total"] = flow.ScriptRows.Count;
+                node["windowSize"] = UiEncounterFlow.WindowSize;
+                break;
+            case UiEncounterTriggers triggers:
+                node["kind"] = "encounter-triggers";
+                node["context"] = triggers.Context;
+                node["rows"] = triggers.Rows;
+                node["selected"] = triggers.Selected;
+                node["status"] = triggers.Status;
+                node["worldStatus"] = triggers.WorldStatus;
+                node["canClear"] = triggers.CanClear;
+                node["canInspect"] = triggers.CanInspect;
+                break;
             case UiInput text:
                 node["kind"] = text.Multiline ? "textarea" : "text"; node["value"] = text.Text;
                 node["readonly"] = text.ReadOnly; node["maxLength"] = text.MaxLength;
@@ -131,6 +185,9 @@ internal sealed class ScreenStateAdapter : IDisposable
             case UiSplit split:
                 node["kind"] = "split"; node["vertical"] = split.Orientation == Orientation.Vertical;
                 node["ratio"] = Math.Clamp(split.SplitterDistance / (double)Math.Max(1, split.Orientation == Orientation.Vertical ? split.Width : split.Height), .18, .82);
+                node["splitResize"] = split.BrowserResizableSplitter && split.Orientation == Orientation.Vertical
+                    ? new { distance = split.SplitterDistance, minimum = split.BrowserFirstMinimum,
+                        secondMinimum = split.BrowserSecondMinimum, grip = UiSplit.BrowserSplitterWidth } : null;
                 node["children"] = new[] { Capture(split.Panel1), Capture(split.Panel2) }; break;
             case UiToolbar flow:
                 node["kind"] = flow.FlowDirection is FlowDirection.TopDown or FlowDirection.BottomUp ? "column" : "toolbar";
@@ -158,6 +215,8 @@ internal sealed class ScreenStateAdapter : IDisposable
                 if (plot.Height > cap) plot.Height = cap;
                 node["kind"] = "canvas";
                 node["image"] = Picture(plot);
+                node["viewport"] = plot.BrowserViewport is { } viewport
+                    ? new { width = plot.Width, height = plot.Height, minimum = viewport.MinimumHeight, maximum = viewport.MaximumHeight } : null;
                 node["actions"] = CaptureVisible(plot.Controls);
                 break;
             case UiStack panel:
@@ -174,7 +233,8 @@ internal sealed class ScreenStateAdapter : IDisposable
         var columns = grid.Columns.Cast<UiTableColumn>().Where(c => c.Visible).OrderBy(c => c.DisplayIndex).ToArray();
         node["columns"] = columns.Select(c => new
         {
-            index = c.Index, text = c.HeaderText, sortable = c.SortMode == DataGridViewColumnSortMode.Programmatic,
+            index = c.Index, text = c.HeaderText, width = c.UserWidth,
+            minimum = Math.Clamp(c.MinimumWidth, 64, 2000), sortable = c.SortMode == DataGridViewColumnSortMode.Programmatic,
             sort = c.Index == grid.SortColumn ? grid.SortDirection.ToString().ToLowerInvariant() : "none"
         }).ToArray();
         node["resize"] = grid.ResizableHeight
@@ -186,7 +246,8 @@ internal sealed class ScreenStateAdapter : IDisposable
             if (grid.Rows[row].IsNewRow) continue;
             var values = columns.Select(c => Convert.ToString(grid.Rows[row].Cells[c.Index].FormattedValue, System.Globalization.CultureInfo.CurrentCulture) ?? "").ToArray();
             rows.Add(new { index = row, values, titles=columns.Select(c=>grid.CellTip(row,c.Index)).ToArray(), selected = grid.Rows[row].Selected,
-                subtitle=grid.Rows[row].Subtitle, note=grid.Rows[row].Note, unavailable=grid.Rows[row].Unavailable });
+                subtitle=grid.Rows[row].Subtitle, note=grid.Rows[row].Note, unavailable=grid.Rows[row].Unavailable,
+                tone=grid.Rows[row].Tone.ToString().ToLowerInvariant() });
         }
         node["rows"] = rows; node["total"] = grid.RowCount;
         node["selected"] = grid.CurrentCell?.RowIndex ?? -1;
@@ -207,6 +268,12 @@ internal sealed class ScreenStateAdapter : IDisposable
         }
         if (!entry.Dirty) return entry.Image;
         if (control.Width <= 0 || control.Height <= 0) return "";
+        if (control.BrowserSvg is { } svg)
+        {
+            string vector = "data:image/svg+xml;base64," + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(svg));
+            _pictures[control] = (false, vector);
+            return vector;
+        }
         using var bitmap = new Bitmap(control.Width, control.Height);
         control.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size));
         using var stream = new MemoryStream(); bitmap.Save(stream, ImageFormat.Png);
@@ -235,9 +302,23 @@ internal sealed class ScreenStateAdapter : IDisposable
             return;
         }
         if (!_controls.TryGetValue(id, out var control) || control.IsDisposed) return;
-        if (!control.Enabled && action != "table-height") return;
+        if (!control.Enabled && action is not ("table-height" or "table-column" or "plot-viewport" or "source-height" or "split-width")) return;
         switch (action)
         {
+            case "encounter-flow" when control is UiEncounterFlow flow:
+                if (message.TryGetProperty("context", out var flowContext) && flowContext.ValueKind == JsonValueKind.String
+                    && message.TryGetProperty("operation", out var flowOperation) && flowOperation.ValueKind == JsonValueKind.String
+                    && message.TryGetProperty("key", out var flowKey) && flowKey.ValueKind == JsonValueKind.String
+                    && flowKey.GetString()!.Length <= 160)
+                    flow.Input(flowContext.GetString()!, flowOperation.GetString()!, flowKey.GetString()!);
+                break;
+            case "encounter-trigger" when control is UiEncounterTriggers triggers:
+                if (message.TryGetProperty("context", out var triggerContext) && triggerContext.ValueKind == JsonValueKind.String
+                    && message.TryGetProperty("operation", out var triggerOperation) && triggerOperation.ValueKind == JsonValueKind.String
+                    && message.TryGetProperty("key", out var triggerKey) && triggerKey.ValueKind == JsonValueKind.String
+                    && triggerKey.GetString()!.Length <= 320)
+                    triggers.Input(triggerContext.GetString()!, triggerOperation.GetString()!, triggerKey.GetString()!);
+                break;
             case "click" when control is UiAction button: button.PerformClick(); break;
             case "check" when control is UiChoice radio: radio.Checked = message.GetProperty("value").GetBoolean(); break;
             case "check" when control is UiToggle check: check.Checked = message.GetProperty("value").GetBoolean(); break;
@@ -266,6 +347,11 @@ internal sealed class ScreenStateAdapter : IDisposable
                 else { grid.CurrentCell = grid.Rows[row].Cells[column]; grid.Rows[row].Selected = true; }
                 if (action == "row-double") grid.DoubleClickCell(row,column);
                 break;
+            case "table-column" when control is UiTable resizedColumn:
+                if (message.TryGetProperty("column", out var resizeColumn) && resizeColumn.TryGetInt32(out int resizedColumnIndex)
+                    && message.TryGetProperty("width", out var columnWidth) && columnWidth.TryGetInt32(out int width))
+                    resizedColumn.ResizeColumn(resizedColumnIndex, width);
+                break;
             case "table-height" when control is UiTable { ResizableHeight: true } resized:
                 if (message.TryGetProperty("height", out var tableHeight) && tableHeight.TryGetInt32(out int height))
                     resized.RequestResize(height);
@@ -283,6 +369,36 @@ internal sealed class ScreenStateAdapter : IDisposable
             case "more" when control is UiTable grid: _limits[grid] = Math.Min(grid.RowCount, _limits.GetValueOrDefault(grid, 200) + 200); break;
             case "mouse" when control is UiPlot plot:
                 Mouse(plot, message);
+                break;
+            case "plot-viewport" when control is UiPlot { BrowserViewport: not null } resizedPlot:
+                if (message.TryGetProperty("width", out var viewportWidth) && viewportWidth.TryGetInt32(out int plotWidth)
+                    && message.TryGetProperty("height", out var viewportHeight) && viewportHeight.TryGetInt32(out int plotHeight))
+                    resizedPlot.ResizeBrowserViewport(plotWidth, plotHeight);
+                break;
+            case "source-scroll" when control is UiSourceText source:
+                if (message.TryGetProperty("document", out var document) && document.GetString() == source.DocumentId
+                    && message.TryGetProperty("line", out var line) && line.TryGetInt32(out int firstLine))
+                {
+                    int sourceWindowLines = 220;
+                    if (message.TryGetProperty("lines", out var requestedLines) && !requestedLines.TryGetInt32(out sourceWindowLines)) break;
+                    source.RequestViewport(firstLine, sourceWindowLines);
+                }
+                break;
+            case "source-find" when control is UiSourceText findSource:
+                if (message.TryGetProperty("document", out var searchDocument) && searchDocument.GetString() == findSource.DocumentId
+                    && message.TryGetProperty("operation", out var operation) && operation.ValueKind == JsonValueKind.String
+                    && message.TryGetProperty("query", out var query) && query.ValueKind == JsonValueKind.String
+                    && message.TryGetProperty("caseSensitive", out var matchCase) && matchCase.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    findSource.RequestFind(operation.GetString()!, query.GetString()!, matchCase.GetBoolean());
+                break;
+            case "source-height" when control is UiSourceText resizedSource:
+                if (message.TryGetProperty("height", out var sourceHeight) && sourceHeight.TryGetInt32(out int requestedSourceHeight))
+                    resizedSource.ResizeViewport(requestedSourceHeight);
+                break;
+            case "split-width" when control is UiSplit resizedSplit:
+                if (message.TryGetProperty("distance", out var splitDistance) && splitDistance.TryGetInt32(out int distance)
+                    && message.TryGetProperty("extent", out var splitExtent) && splitExtent.TryGetInt32(out int extent))
+                    resizedSplit.ResizeBrowserSplitter(distance, extent);
                 break;
         }
         _form.Workspace?.Publish(true);

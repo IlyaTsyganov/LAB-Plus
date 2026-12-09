@@ -15,6 +15,7 @@ internal sealed class LabSettings
     public bool LightingFix { get; set; } = true;
     public bool ModbotFix { get; set; } = true;
     public bool RemoveCheckpointDelay { get; set; }
+    public bool AltTabDossierWorkaroundEnabled { get; set; }
     public bool HideDriverName { get; set; } = true;
     public bool SpeedometersEnabled { get; set; }
     public double TintOpacity { get; set; } = 100;
