@@ -23,7 +23,7 @@ internal sealed class SupportPlaneForm : LabPlusForm
     {
         _settings = settings; _save = save;
         Text = "LAB Plus — Support plane projections & angles"; ClientSize = new Size(1100, 480); MinimumSize = new Size(960, 440);
-        StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false; AutoScaleMode = AutoScaleMode.Font;
+        StartPosition = FormStartPosition.CenterParent;  AutoScaleMode = AutoScaleMode.Font;
         BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro; Font = LabPlusTheme.Ui(10f);
         var layout = new UiGrid { Dock = DockStyle.Fill, Padding = new Padding(12), RowCount = 4, ColumnCount = 1 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -60,6 +60,7 @@ internal sealed class SupportPlaneForm : LabPlusForm
         _status.Text = plane is null ? source + "\nNo support plane at this sample. A tangent angle is unavailable."
             : $"{source}\nNormal: ({plane.Normal.X:+0.000;-0.000;0.000}, {plane.Normal.Y:+0.000;-0.000;0.000}, {plane.Normal.Z:+0.000;-0.000;0.000}) · Surface slope against gravity: {Angle(plane.Slope)}\nContact: ({sample!.ContactPoint.X:0.000}, {sample.ContactPoint.Y:0.000}, {sample.ContactPoint.Z:0.000})";
         for (int i = 0; i < _views.Length; ++i) _views[i].SetCut(plane?.Cuts[i]);
+        Workspace?.Publish();
     }
 }
 internal sealed class PlaneProjection(string name) : UiPlot

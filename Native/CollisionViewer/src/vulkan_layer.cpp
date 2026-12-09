@@ -559,6 +559,7 @@ static bool debugHudEngineVisible(const MeathookHudApi* api) {
 #include "game_timers.h"
 #include "speedrun_techs.h"
 #include "sync_target_preview.h"
+#include "ai_freeze.h"
 #include "sync_target_presentation.h"
 #include "invisible_numbers.h"
 #include "invisible_numbers_capture.h"
@@ -683,7 +684,7 @@ static uint32_t collectVertices(const GameCamera& camera,std::vector<Vertex>& ou
     InspectorHit selected;
     const ULONGLONG now=GetTickCount64();
     if(enabled&&inspectVolumes&&!smokeTest()&&!sceneTest()&&!occlusionCase()) {
-        selected=pickInspectorVolume(camera,visible,radius);
+        selected=pickInspectorVolume(camera,visible,radius,showDisabledVolumes);
         InspectorPacket packet;
         packet.level=runtimeLevel; packet.profile=currentGameProfile();
         packet.base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));

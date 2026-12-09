@@ -21,13 +21,46 @@ internal static class Program
         using var context=new ApplicationContext();
         int exit = 1;
         long settingsClock = 0;
-        using var main = new MainForm(() => settingsClock) { ShowInTaskbar = false };
+        using var main = new MainForm(() => settingsClock);
+        if (!args.Contains("--taskbar-only")) main.ShowInTaskbar = false;
         if (args.Contains("--offscreen")) { main.StartPosition = FormStartPosition.Manual; main.Location = new Point(-12000, -12000); }
         main.Shown += async (_, _) =>
         {
             try
             {
                 await main.Workspace!.Ready.WaitAsync(TimeSpan.FromSeconds(30));
+                if (args.Contains("--taskbar-only"))
+                {
+                    await TaskbarWindowChecks.Run(main, data, output); exit = 0; return;
+                }
+                if (args.Contains("--lab-refresh-only"))
+                {
+                    await LiveRefreshChecks.Run(main, output); exit = 0; return;
+                }
+                if (args.Contains("--entity-layout-only"))
+                {
+                    await EntityLayoutChecks.Run(main, output); exit = 0; return;
+                }
+                if (args.Contains("--entity-file-layout-only"))
+                {
+                    await EntityFileLayoutChecks.Run(main, output); exit = 0; return;
+                }
+                if (args.Contains("--table-sizing-only"))
+                {
+                    await TableSizingChecks.Run(main); exit = 0; return;
+                }
+                if (args.Contains("--installations-only"))
+                {
+                    await GameInstallationChecks.Run(main, data, output); exit = 0; return;
+                }
+                if (args.Contains("--entity-source-only"))
+                {
+                    await EntitySourceChecks.Run(main, output); exit = 0; return;
+                }
+                if (args.Contains("--source-search-only"))
+                {
+                    await SourceSearchChecks.Run(main, output); exit = 0; return;
+                }
                 if (args.Contains("--workspace-prepare-only"))
                 {
                     await WorkspacePrepareChecks.Run(main); exit = 0; return;
@@ -71,13 +104,20 @@ internal static class Program
                 }
                 await WorkspaceContractChecks.Run(main);
                 await WorkspacePrepareChecks.Run(main);
+                await TableSizingChecks.Run(main);
                 await BrowserLifetimeChecks.Run(main);
                 await Settle(main); await CompactChecks.Run(main,data,output);
+                await GameInstallationChecks.Run(main, data, output);
+                await EntitySourceChecks.Run(main, output);
+                await EntityLayoutChecks.Run(main, output);
+                await EntityFileLayoutChecks.Run(main, output);
+                await LiveRefreshChecks.Run(main, output);
+                await SourceSearchChecks.Run(main, output);
                 await SliderSettingsChecks.Run(main, data, milliseconds => settingsClock += milliseconds);
                 await Capture(main, output, "main-viewer");
                 var checks = new List<object>();
                 checks.Add(await Inspect(main, "main-viewer"));
-                foreach (string page in new[] { "Research", "Saves", "LAB", "Viewer" })
+                foreach (string page in new[] { "Research", "Saves", "LAB", "Other", "Viewer" })
                 { await Script(main, $"document.querySelector('[data-screen={page}]').click()"); await Settle(main); checks.Add(await Inspect(main, "main-" + page.ToLowerInvariant())); await Capture(main, output, "main-" + page.ToLowerInvariant()); }
                 await Script(main, "document.querySelector('[data-setting=walls]').click()"); await Settle(main);
                 if (!new SettingsStore(data).Load().ShowInvisibleWalls) throw new Exception("Browser switch did not persist through the C# settings handler.");
@@ -124,7 +164,7 @@ internal static class Program
                 }
                 if(startupErrors.Count>0)throw new AggregateException(startupErrors);
                 File.WriteAllText(Path.Combine(output, "dom-checks.json"), JsonSerializer.Serialize(checks, new JsonSerializerOptions { WriteIndented = true }));
-                Console.WriteLine("PASS: browser controls persist settings; Viewer/Research/Saves/LAB and 11 child windows rendered with the shared CSS.");
+                Console.WriteLine("PASS: browser controls persist settings; Viewer/Research/Saves/LAB/Other and child windows rendered with the shared CSS.");
                 exit = 0;
             }
             catch(Exception ex) { Console.Error.WriteLine(ex); Console.Error.WriteLine("Browser stage: " + main.Workspace?.StartupStage); if(main.Workspace?.Browser.CoreWebView2 is not null)Console.Error.WriteLine(await main.Workspace.Browser.ExecuteScriptAsync("JSON.stringify({url:location.href,ready:document.readyState,visible:document.visibilityState,files:[...document.scripts].map(s=>s.src),body:document.body.innerText})")); }
@@ -381,8 +421,11 @@ internal static class Program
     { using var stream = File.Create(Path.Combine(directory, name + ".png")); await form.Workspace!.Browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream); }
     private static async Task<JsonElement> Inspect(LabPlusForm form, string name)
     {
+        if (JsonSerializer.Deserialize<bool>(await Script(form,
+            "[...document.querySelectorAll('.control-source,.control-source *')].every(e=>getComputedStyle(e).fontFamily.includes('monospace'))")) != true)
+            throw new Exception("Raw source must retain its readable monospace font in " + name);
         if(JsonSerializer.Deserialize<bool>(await Script(form,"document.activeElement.closest('.window-actions')!==null")))throw new Exception("Window activation focused the minimize/maximize controls in "+name);
-        string json = await Script(form, "JSON.stringify({width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth,fonts:[...new Set([...document.querySelectorAll('.lr-app *')].filter(e=>e.getClientRects().length).map(e=>getComputedStyle(e).fontFamily))],gradient:getComputedStyle(document.querySelector('.lr-app')).backgroundImage,controls:document.querySelectorAll('button,input,select,textarea').length,metrics:[...document.querySelectorAll('.lr-brand,.lr-nav,.lr-heading,.lr-subtitle,.lr-panel-title,.lr-caption,.lr-toggle,.lr-range-label,.lr-range,.lr-inspector,.lr-advanced,.lr-game,.lr-statusbar')].map(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return{cls:e.className,x:r.x,y:r.y,w:r.width,h:r.height,font:s.fontSize,line:s.lineHeight,fontWeight:s.fontWeight,margin:s.margin,pad:s.padding}}),panels:[...document.querySelectorAll('.lr-panel')].map(e=>({x:e.getBoundingClientRect().x,y:e.getBoundingClientRect().y,width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height}))})");
+        string json = await Script(form, "JSON.stringify({width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth,fonts:[...new Set([...document.querySelectorAll('.lr-app *')].filter(e=>e.getClientRects().length&&!e.closest('.control-source')).map(e=>getComputedStyle(e).fontFamily))],gradient:getComputedStyle(document.querySelector('.lr-app')).backgroundImage,controls:document.querySelectorAll('button,input,select,textarea').length,metrics:[...document.querySelectorAll('.lr-brand,.lr-nav,.lr-heading,.lr-subtitle,.lr-panel-title,.lr-caption,.lr-toggle,.lr-range-label,.lr-range,.lr-inspector,.lr-advanced,.lr-game,.lr-statusbar')].map(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return{cls:e.className,x:r.x,y:r.y,w:r.width,h:r.height,font:s.fontSize,line:s.lineHeight,fontWeight:s.fontWeight,margin:s.margin,pad:s.padding}}),panels:[...document.querySelectorAll('.lr-panel')].map(e=>({x:e.getBoundingClientRect().x,y:e.getBoundingClientRect().y,width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height}))})");
         string raw = JsonSerializer.Deserialize<string>(json)!;
         using var document = JsonDocument.Parse(raw);
         var result = document.RootElement;

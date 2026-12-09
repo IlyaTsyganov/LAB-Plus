@@ -210,3 +210,43 @@ OpenForms сами по себе не доказывают утечку; отд�
 
 В этом продолжении не запускаются игра, Steam или операции с реальными
 сохранениями. `main`, исходные базы PR #2–9 и релизы сохраняются.
+
+## User feedback candidate — 2026-12-08
+
+`codex/user-feedback-profiles-input-entities` starts from the experimental branch
+at `5b20687fe33cb1e5a2dc005b1bb6ca74fec26481`. It prepares persistent executable
+profiles, an optional Windows 11 dossier workaround, a guarded global native
+AI-settings command for retail 1.1, vector Entity Links with Adjacent links /
+Full logic chain views, and exact current-level source selection in a separate
+Entity file window. Nonmodal tools have independent taskbar windows; Entity
+Links supplies a resizable list/graph split and a table that follows window height.
+
+The [feedback acceptance record](user-feedback-acceptance.md) lists the component
+boundaries, independent review, local builds/fixtures, browser screenshots,
+31-file runtime package and separate gameplay checks. The draft review targets
+`codex/refactored-experimental`; that source branch, `main`, original PR bases
+and releases are not changed by this work. The PR records its exact published
+HEAD and remote CI result. No new game/Steam session or real save operation was
+performed by the agents. The user confirmed the basic retail 1.1 AI ON/OFF cycle
+using the native `ai_enable` / `ai_enablePhysics` pair in v3. Windows 11 and the
+remaining per-map, initial-value and lifecycle scenarios still require their
+separate gameplay acceptance. Earlier freeze-action candidates are historical
+failures, not the current implementation.
+
+## Selected feedback integration — 2026-12-09
+
+The user authorized integration into `codex/refactored-experimental`, while
+deferring the new Encounter Inspector. `codex/feedback-without-encounter-inspector`
+starts at the v6 feedback commit `b18fdf5` and adds only independent improvements
+from the later work: faster existing LAB/Debug HUD updates and the Entity File
+initial/reopen scroll correction. The original Active Encounters list remains.
+The new Inspector, Scenario/blocker tracking, execution hooks and selected-trigger
+world outline are excluded from this integration.
+
+The complete encounter work is preserved separately in
+[`codex/encounter-inspector-wip`](https://github.com/IlyaTsyganov/LAB-Plus/tree/codex/encounter-inspector-wip)
+at `5e041b976585f7ee4268931aa0b3e050188cdc78`. Draft PR #24 contains that deferred
+work and must not be used to integrate this selected cut. The integration PR
+records its own exact head, local verification and GitHub checks; earlier v7/v8
+suite counts and packages do not establish acceptance of this different cut.
+This authorization does not include `main`, Wiki edits or a release.

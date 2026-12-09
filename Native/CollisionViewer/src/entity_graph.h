@@ -49,6 +49,7 @@ struct EntityGraphSnapshot {
     LevelIdentity level; std::string phase="waiting_meathook";
     uint32_t unavailable=0,pending=0,limited=0;
     uint32_t selectedId=0,selectedGeneration=0; bool selected=false;
+    std::string selectionKind="crosshair";
     std::vector<GraphNode> nodes; std::vector<GraphEdge> edges;
 };
 static bool graphRequestFresh(const std::filesystem::path& directory,uint64_t now) {
@@ -60,7 +61,7 @@ class EntityGraphReader {
     std::unordered_map<uintptr_t,std::string> classes;
 public:
     EntityGraphSnapshot capture(const WallMemory& memory,uintptr_t base,const GameProfile& profile,const LevelIdentity& level,
-                                const GraphLookup& lookup,const InspectorPacket& selected={}) {
+                                const GraphLookup& lookup,const InspectorPacket& selected={},bool retainedSelection=false) {
         EntityGraphSnapshot result; result.captured=encounterEpochMillis(); result.level=level;
         uintptr_t system=0,map=0,list=0; uint32_t count=0;
         if(!level||!memory.get(base+profile.gameSystemRva,system)||!memory.get(system+0x50,map)||map!=level.map) { result.phase="loading"; return result; }
@@ -196,12 +197,17 @@ public:
         // Discard edges whose source or target disappeared during this scan.
         std::vector<bool> alive; for(const auto& node:result.nodes) alive.push_back(valid(node));
         result.edges.erase(std::remove_if(result.edges.begin(),result.edges.end(),[&](const GraphEdge& edge) { return !alive[edge.from]||!alive[edge.to]; }),result.edges.end());
-        if(selected.enabled&&selected.updated<=GetTickCount64()&&GetTickCount64()-selected.updated<1500&&selected.level==level) {
+        // Historical graph selection is a copied observation, never a current
+        // aim target. Only fresh current-map nodes can validate the old identity.
+        if(selected.enabled && selected.entity.map==level.map && selected.level==level && selected.updated<=GetTickCount64() &&
+           (retainedSelection || GetTickCount64()-selected.updated<1500)) {
             auto found=byAddress.find(selected.entity.address);
             if(found!=byAddress.end()) {
                 const auto& node=result.nodes[found->second];
-                if(alive[found->second]&&node.ref.id==selected.entity.id&&node.ref.generation==selected.entity.generation) {
+                if(alive[found->second]&&node.ref.id==selected.entity.id&&node.ref.generation==selected.entity.generation&&
+                   node.ref.className==selected.entity.className) {
                     result.selected=true; result.selectedId=node.ref.id; result.selectedGeneration=node.ref.generation;
+                    result.selectionKind=retainedSelection?"last-observed":"crosshair";
                 }
             }
         }
@@ -227,7 +233,7 @@ static bool writeEntityGraph(const EntityGraphSnapshot& snapshot,const std::file
         std::ofstream out(temporary,std::ios::binary|std::ios::trunc); out.imbue(std::locale::classic());
         out<<"#LABPLUS_GRAPH_V1\t"<<snapshot.process<<'\t'<<snapshot.captured<<'\t'<<snapshot.phase<<'\t'<<clean(snapshot.level.name)<<'\t'
            <<snapshot.level.map<<':'<<snapshot.level.world<<'\t'<<snapshot.unavailable<<'\t'<<snapshot.pending<<'\t'<<snapshot.limited<<'\t'
-           <<(snapshot.selected?std::to_string(snapshot.selectedId)+":"+std::to_string(snapshot.selectedGeneration):"")<<'\n';
+           <<(snapshot.selected?std::to_string(snapshot.selectedId)+":"+std::to_string(snapshot.selectedGeneration):"")<<'\t'<<(snapshot.selected?snapshot.selectionKind:"crosshair")<<'\n';
         for(const auto& node:snapshot.nodes) out<<"N\t"<<node.ref.id<<':'<<node.ref.generation<<'\t'<<clean(node.name)<<'\t'<<clean(node.ref.className)<<'\t'<<clean(node.label)<<'\n';
         for(const auto& edge:snapshot.edges) out<<"E\t"<<snapshot.nodes[edge.from].ref.id<<':'<<snapshot.nodes[edge.from].ref.generation<<'\t'
            <<snapshot.nodes[edge.to].ref.id<<':'<<snapshot.nodes[edge.to].ref.generation<<'\t'<<clean(edge.field)<<'\t'<<clean(edge.evidence)<<'\n';
@@ -279,7 +285,8 @@ class EntityGraphBridge {
                         static const GraphType empty; return empty;
                     };
                     auto level=readLevelIdentity(WallMemory{},base,*profile);
-                    snapshot=reader.capture(WallMemory{},base,*profile,level,lookup,inspectorHud().selection());
+                    const auto selection=inspectorHud().graphSelection(level);
+                    snapshot=reader.capture(WallMemory{},base,*profile,level,lookup,selection.packet,selection.retained);
                     snapshot.pending=static_cast<uint32_t>(missing.size());
                     if(snapshot.phase=="metadata_pending"&&!snapshot.pending) snapshot.phase="metadata_unavailable";
                     { std::lock_guard<std::mutex> lock(exchange);

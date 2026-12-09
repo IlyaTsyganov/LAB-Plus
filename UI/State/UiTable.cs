@@ -13,6 +13,7 @@ internal class UiTableColumn
     public string HeaderText { get; set; }="";
     public int Width { get; set; }=100;
     public int MinimumWidth { get; set; }
+    public int? UserWidth { get; internal set; }
     public float FillWeight { get; set; }
     public DataGridViewColumnSortMode SortMode { get; set; }
     public int Index { get; internal set; }
@@ -68,8 +69,8 @@ internal sealed class UiTable : UiNode
     public bool RowHeadersVisible { get; set; } public bool MultiSelect { get; set; }
     public bool ShowSelectionChecks { get; set; }
     internal const int MinResizeHeight = 112, MaxResizeHeight = 1200, DefaultResizeHeight = 146;
-    public bool ResizableHeight { get; set; }
-    public int ResizeHeight { get; set; } = DefaultResizeHeight;
+    public bool ResizableHeight { get; set; } = true;
+    public int ResizeHeight { get; set; } = 280;
     public int SortColumn { get; set; } = -1;
     public SortOrder SortDirection { get; set; }
     public string EmptyText { get; set; } = "No data yet.";
@@ -121,6 +122,11 @@ internal sealed class UiTable : UiNode
     {
         if (column >= 0 && column < ColumnCount && Columns[column] is { Visible: true, SortMode: DataGridViewColumnSortMode.Programmatic })
             SortRequested?.Invoke(this, new(column, -1));
+    }
+    internal void ResizeColumn(int column, int width)
+    {
+        if (column < 0 || column >= ColumnCount || !Columns[column].Visible) return;
+        Columns[column].UserWidth = Math.Clamp(width, Math.Clamp(Columns[column].MinimumWidth, 64, 2000), 2000);
     }
     internal object? CellValue(int row,int column) { var e=new DataGridViewCellValueEventArgs(column,row);CellValueNeeded?.Invoke(this,e);return e.Value; }
     internal string? CellTip(int row,int column) { var e=new UiCellTipEvent(column,row);CellToolTipTextNeeded?.Invoke(this,e);return e.ToolTipText; }

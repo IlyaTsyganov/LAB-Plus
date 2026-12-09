@@ -146,7 +146,7 @@ public:
     void update(const ActiveEncounterSnapshot* snapshot,bool wanted,bool playing,uint64_t now) {
         if(!wanted||!playing||!api||!api->executeCommand||!api->addText||!api->removeText) { clear(); return; }
         if(!snapshot||now>snapshot->captured+2000||snapshot->captured>now+5000) { clear(); return; }
-        if(visible&&now>=formattedAt&&now-formattedAt<200) return;
+        if(visible&&now>=formattedAt&&now-formattedAt<100) return;
         formattedAt=now;
         if(!requested) { api->executeCommand("com_debugHUD 1"); requested=true; }
         std::vector<std::string> lines(2);
@@ -214,7 +214,7 @@ class ActiveEncounterBridge {
         ActiveEncounterReader reader; uintptr_t base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
         const auto directory=researchDirectory();
         for(;;) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
             if(!labAppAvailable()) continue;
             ActiveEncounterSnapshot snapshot; snapshot.captured=encounterEpochMillis();
             try {
@@ -253,7 +253,7 @@ public:
         if(!candidate||!WallMemory{}.get(reinterpret_cast<uintptr_t>(candidate),copy)||!copy.findClass||!copy.registerPreFrame) return;
         if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN|GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,reinterpret_cast<LPCWSTR>(getter),&pinned)) return;
         api=candidate; hud.bind(api); registered=true; phase=Phase::Callback; debugHudStack().connect(api,DebugHudProducer::Observations,callback,this);
-        note("Active encounters: meathook metadata callback registered; background snapshots update every 250ms.");
+        note("Active encounters: meathook metadata callback registered; background snapshots update every 100ms.");
     }
 };
 static ActiveEncounterBridge& activeEncounters() { static auto* bridge=new ActiveEncounterBridge; return *bridge; }

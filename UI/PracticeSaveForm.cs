@@ -67,7 +67,7 @@ internal sealed class PracticeSaveForm : LabPlusForm
         _directory = directory; _gameProcess = gameProcess ?? (() => 0); _vault = vault ?? new(directory); _library = new(directory); _link = link; _context = context;
         _readCloudSettings = cloudSettings ?? (Environment.GetEnvironmentVariable("LABPLUS_PREVIEW") == "1"
             ? _ => SteamCloudPreference.Unknown("not checked yet.") : SteamCloudSettings.Read);
-        Text = "LAB Plus — Checkpoints"; ClientSize = new(900, 780); MinimumSize = new(720, 570); StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false;
+        Text = "LAB Plus — Checkpoints"; ClientSize = new(900, 780); MinimumSize = new(720, 570); StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Font; BackColor = LabPlusTheme.Canvas; ForeColor = LabPlusTheme.Text; Font = LabPlusTheme.Ui(10f); KeyPreview = true;
         var root = new UiStack { Dock = DockStyle.Fill, Padding = new(16), Presentation = "saves-layout" }; Controls.Add(root);
         var introduction = new UiStack { Dock = DockStyle.Fill, Presentation = "saves-requirements" };

@@ -106,6 +106,16 @@ by its one adapter for the complete screen, so projecting a subtree does not
 replace the adapter's lifetime owner. A new screen can supply metadata, custom
 state and actions without changing the transport.
 
+Each nonmodal workspace has an independent native taskbar window and caption.
+`LabPlusForm` tracks its logical owner and children for lifetime cleanup, without
+assigning a native owner that would hide the tool when the main window minimizes.
+Canceled parent closing leaves children alive; accepted closing/disposal releases
+them, including a child still preparing. Activation restores minimized windows.
+Unbound prewarmed hosts never enter the taskbar. Modal dialogs retain native
+ownership and no duplicate taskbar entry; embedded Saves creates no native host.
+Taskbar policy is bound before presenter preparation so a native handle change
+does not invalidate an already published workspace.
+
 Screen descriptions also own the long-text collapse policy, inherited from the
 nearest screen when controls are embedded. `UiPlot` owns its browser layout limits
 and pointer dispatch; concrete plots override those small contracts. The adapter
@@ -113,6 +123,13 @@ projects those values and clamps input without selecting a form or chart type.
 Dialog Enter behavior follows the existing dialog metadata and accept-button
 contract. Common dimensions are captured before plot layout adjustment, preserving
 the existing first-snapshot and image-size behavior.
+
+`UiTable` owns its viewport height and optional user column widths. The browser
+supplies drag/keyboard layout requests; `ScreenStateAdapter` bounds them against
+the attached table and visible column identity. Sizing remains available for
+read-only or disabled content without enabling row actions. Browser drag listeners
+are retired with the table. Ordinary tool dimensions last for that screen's
+lifetime; the existing checkpoint preference additionally persists its height.
 
 [PracticeSaveListProjection](UI/PracticeSaveListProjection.cs) computes the list's
 account/category/search filter, stable column sort and selected row indices from
@@ -288,7 +305,89 @@ checks, Steam ordering, saved formats and existing protocol identity checks duri
 refactors. Keep vendored Vulkan headers, generated font/shader data and historical
 research evidence separate from application code cleanup.
 
+## Executable installations and entity source
+
+`Configuration/GameInstallation.cs` stores installation identities, names and
+the selected profile in the main preferences. `Game/GameInstallationProfiles.cs`
+coordinates selection and uses `GameExecutableInfo` for version detection. The
+legacy `GameExecutablePath` remains a compatibility mirror of the selection.
+Presentation synchronizes the selected path into the existing HUD monitor; game
+launch and process attachment use that same selection. Stored version labels
+never authorize a hook or replace the existing executable/layout guards.
+
+`Game/AltTabDossierPolicy.cs` owns the optional focus-transition policy with an
+explicit clock. `Game/GameDossierInputWorkaround.cs` is its Windows adapter,
+polled by the verified game monitor. The setting defaults off; Windows 11
+gameplay verification remains required.
+
+`ai_freeze_cvar_gate.h` owns captured process-global AI settings and grouped
+acquisition/restoration. `ai_freeze.h` validates the audited retail 1.1 native
+thinking/physics gates, canonical cvar bindings and setter ABI. It changes the
+engine settings only through the normal setter on the game callback; it does not
+write actor state or call script-freeze/physics-wake functions. Acquiring requires
+fresh advancing gameplay observations. Releasing process-global configuration
+also works during pause/loading, without dereferencing old map entities. Native
+console dispatch only queues requests or a fresh read-only query.
+
+Entity Links supplies SVG through the plot's optional vector projection, retaining
+the existing generic pointer contract. `Game/EntityTextDocument.cs` indexes exact
+authored declarations without I/O. `Game/LevelEntitySource.cs` reads bounded
+installation files/archives and uses that installation's Oodle library without
+redistributing it. `EntityGraphForm` owns graph selection and supplies immutable
+`EntityFileContext` values to one separately opened `EntityFileForm`. The file
+window owns asynchronous source reads, cancellation, installation/process/map
+identity, search, manual-source choice and source viewport. Closing it releases
+its document and work; reopening binds the graph's current context to new controls.
+Closing the graph disposes its file window. The browser
+receives bounded line windows and requests scrolling through `UiSourceText`; it
+does not read game files. Missing or ambiguous source data never produces an
+approximate entity highlight.
+
+`Game/EntityTextSearch.cs` searches immutable source text independently of the
+parser and visible window. The screen-owned `EntitySourceSearch` owns query,
+cursor, cancellation and debounced worker lifetime. It keeps an exact whole-file
+count and first/last/current offsets rather than an array of every match. Only
+bounded visible highlights cross `UiSourceText`; document identities reject late
+worker results and retired browser input. Search and source-height controls have
+no global keyboard shortcut.
+
+`EntityFileForm` opts its `UiSourceText` into `FillAvailableHeight`: its viewport
+uses the parent window's remaining area and exposes no independent height grip.
+Browser resize observations request bounded line windows (normally 220, at most
+1,024 lines) without writing a second viewport-height model or settings. Manual
+height remains available to other source controls that do not opt into this mode.
+The file window owns its fixed documentation-link action; the browser supplies
+no destination URL for that action.
+
+The inspector keeps a separate copied last-hit observation for graph consumers;
+its ordinary HUD selection remains fresh. Graph publication revalidates the
+retained address, id, generation, class and map/world against the current graph.
+The optional V1 selection provenance distinguishes `crosshair` from
+`last-observed`, while the parser still accepts older ten-field snapshots.
+Full-chain node navigation preserves the existing layout anchor and transform;
+selection changes do not imply Fit.
+
+Entity Links opts into `UiSplit.BrowserResizableSplitter`. Its bounded pixel
+width belongs to that split's screen lifetime; browser resize/drag messages
+cannot resize an unrelated or retired split. Its entity list fills the workspace,
+and the reference table fills the remaining height below the independently sized
+graph. Other tables retain their manual height policy.
+
+See [the feedback acceptance record](docs/user-feedback-acceptance.md) for the
+change's evidence and outstanding gameplay checks.
+
 ## Acceptance evidence
+
+Existing live LAB windows use the 100 ms `UiRefreshCadence` target and publish
+completed reads directly through their workspace. Their busy guards prevent
+overlapping reads; the generic workspace fallback is not the delivery clock.
+`ProtectedCvarSampler` owns a serial 100 ms start-to-start current-value read,
+including read cost, with 500 ms failure backoff and cancellation before late
+publication. `ProtectedCvarMonitor` retains its independent five-second registry
+cache. Existing active-encounter capture/HUD formatting and the lighting setting
+poll use 100 ms intervals. Collision Viewer discovery and geometry schedules
+retain their existing cadence. These are polling targets, not a game-latency or
+frame-rate guarantee.
 
 Architecture fixtures protect managed dependency direction; behavioral fixtures
 protect settings, lifetime, profiles and protocols. Standalone native fixtures
