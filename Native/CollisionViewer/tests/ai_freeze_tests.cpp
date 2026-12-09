@@ -1,6 +1,58 @@
+#include "../src/ai_freeze_code.h"
 #include "ai_freeze_gate_checks.h"
+#include <cstring>
+
+static void checkCodeScopes() {
+    std::array<unsigned char, 128> image{};
+    std::memcpy(image.data() + 16, "ABC", 3);
+    std::memcpy(image.data() + 32, "DEF", 3);
+    AiFreezeCodeGuard guards[]{
+        {16, 3, 0xcbcc0150705c9addull, true},
+        {32, 3, 0xf711b95088dcc952ull, false}
+    };
+    AiFreezeNativeProfile profile{1, 128, 40, 48, 64, 80, 88, guards, 2};
+    size_t reads = 0;
+    auto read = [&](uintptr_t rva, void* bytes, size_t length) {
+        ++reads;
+        if (rva > image.size() || length > image.size() - rva) return false;
+        std::memcpy(bytes, image.data() + rva, length);
+        return true;
+    };
+    checkAiGateExpect(checkAiFreezeCode(profile, false, read).matched && reads == 2,
+        "acquisition validates both cvar API and AI consumer code");
+    image[32] ^= 1;
+    auto result = checkAiFreezeCode(profile, false, read);
+    checkAiGateExpect(!result.matched && result.failedRva == 32,
+        "modified AI consumer blocks acquisition and identifies its exact RVA");
+    reads = 0;
+    checkAiGateExpect(checkAiFreezeCode(profile, true, read).matched && reads == 1,
+        "release remains possible after unrelated consumer code changes");
+    image[16] ^= 1;
+    result = checkAiFreezeCode(profile, true, read);
+    checkAiGateExpect(!result.matched && result.failedRva == 16,
+        "release never bypasses its own cvar API code guard");
+    image[16] ^= 1;
+    checkAiGateExpect(!checkAiFreezeCode(profile, true, [](uintptr_t, void*, size_t) { return false; }).matched,
+        "unreadable cvar API is unavailable instead of accepted");
+    reads = 0;
+    guards[0].length = 4097;
+    checkAiGateExpect(!checkAiFreezeCode(profile, true, read).matched && reads == 0,
+        "oversized fingerprint is rejected before reading external data");
+    guards[0].length = 3;
+    guards[0].rva = 127;
+    checkAiGateExpect(!checkAiFreezeCode(profile, true, read).matched && reads == 0,
+        "out-of-image fingerprint range is rejected before external reads");
+    guards[0].rva = 16;
+    guards[0].release = false;
+    checkAiGateExpect(!checkAiFreezeCode(profile, true, read).matched,
+        "an empty release scope cannot authorize a setter");
+    profile.guardCount = 0;
+    checkAiGateExpect(!checkAiFreezeCode(profile, false, read).matched,
+        "a missing guard table never becomes a compatible profile");
+}
 
 int main() {
+    checkCodeScopes();
     checkAiFreezeCvarGate();
     {
         AiFreezeGameClockGate clock;

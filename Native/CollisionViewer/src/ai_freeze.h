@@ -1,6 +1,8 @@
 #pragma once
 
 #include "ai_freeze_cvar_gate.h"
+#include "ai_freeze_code.h"
+#include "ai_freeze_switch.h"
 #include "reflection_schema.h"
 #include "game_timers.h"
 #include "game_ui.h"
@@ -8,52 +10,38 @@
 #include <atomic>
 #include <sstream>
 
-struct AiFreezeCodeGuard { uintptr_t rva; size_t length; uint64_t hash; };
-// Exact retail 1.1 SHA/profile in verify_ai_freeze_profile.py. The engine's
-// own AI Think/physics consumers and normal cvar setter are audited separately.
-static constexpr AiFreezeCodeGuard aiFreezeCodeGuards[]{
-    {0x1ea4a0, 73, 0xc5ad5866bd0cfd49ull},
-    {0xbc77a0, 427, 0xc02d4a525f63fc52ull},
-    {0xc72800, 818, 0x111aaf5d7687040bull},
-    {0x1ea220, 73, 0x20ab126f8df6b9dcull},
-    {0xbcc310, 63, 0x2709e8783e97c4b3ull},
-    {0x417e50, 233, 0x7ecb72600f532611ull},
-    {0x4191d0, 48, 0xc447919fd90e5904ull},
-    {0x339d90, 5, 0x854808ed4651ececull},
-    {0x339b10, 340, 0xb135f93e8511c630ull},
-};
-static bool aiFreezeProfile(const GameProfile& profile) {
-    return profile.timestamp == kProfile11.timestamp && profile.imageSize == kProfile11.imageSize &&
-        profile.gameSystemRva == kProfile11.gameSystemRva;
+static const AiFreezeNativeProfile* aiFreezeRuntimeProfile(const GameProfile& profile) {
+    for (const auto* known : kGameProfiles) {
+        if (known->timestamp == profile.timestamp && known->imageSize == profile.imageSize &&
+            known->gameSystemRva == profile.gameSystemRva && known->fingerprintRva == profile.fingerprintRva)
+            return aiFreezeNativeProfile(profile.timestamp, profile.imageSize);
+    }
+    return nullptr;
 }
 static bool aiFreezeCodeMatches(const WallMemory& memory, uintptr_t base, const GameProfile& profile, std::string* failure = nullptr) {
     if (failure) failure->clear();
-    if (!aiFreezeProfile(profile)) {
-        if (failure) *failure = std::string("Unsupported game version: ") + profile.name + "; AI freeze is audited only for retail 1.1.";
+    const auto* native = aiFreezeRuntimeProfile(profile);
+    if (!native) {
+        if (failure) *failure = std::string("Unsupported game version: ") + profile.name + "; no audited AI freeze profile.";
         return false;
     }
-    for (const auto& codeGuard : aiFreezeCodeGuards) {
-        std::array<unsigned char, 1024> bytes{};
-        uint64_t hash = 1469598103934665603ull;
-        if (codeGuard.length <= bytes.size() && memory.read(base + codeGuard.rva, bytes.data(), codeGuard.length)) {
-            for (size_t i = 0; i < codeGuard.length; ++i) hash = (hash ^ bytes[i]) * 1099511628211ull;
-            if (hash == codeGuard.hash) continue;
-        }
-        if (failure) {
-            std::ostringstream text;
-            text << "AI gate code unreadable or modified at RVA 0x" << std::hex << codeGuard.rva << "; acquisition withheld.";
-            *failure = text.str();
-        }
-        return false;
+    const auto checked = checkAiFreezeCode(*native, false, [&](uintptr_t rva, void* bytes, size_t length) {
+        return memory.read(base + rva, bytes, length);
+    });
+    if (!checked.matched && failure) {
+        std::ostringstream text;
+        text << "AI gate code unreadable or modified at RVA 0x" << std::hex << checked.failedRva << "; acquisition withheld.";
+        *failure = text.str();
     }
-    return true;
+    return checked.matched;
 }
 // Snapshot the engine-owned static idCVar objects through the existing public
 // value ABI. Cvar storage is never written directly by this feature.
 static std::optional<AiFreezeCvarValue> readAiFreezeCvarValue(const WallMemory& memory, uintptr_t base,
     const GameProfile& profile, const LabCvarSystem& system, const char* name, uintptr_t variable = 0) {
-    if (!aiFreezeProfile(profile) || !system) return {};
-    uintptr_t rva = !strcmp(name, "ai_enablePhysics") ? 0x612f4d0 : !strcmp(name, "ai_enable") ? 0x612f450 : 0;
+    const auto* native = aiFreezeRuntimeProfile(profile);
+    if (!native || !system) return {};
+    const uintptr_t rva = !strcmp(name, "ai_enablePhysics") ? native->physicsCvar : !strcmp(name, "ai_enable") ? native->thinkCvar : 0;
     if (!rva) return {};
     AiFreezeCvarValue result;
     result.system = system.object;
@@ -64,41 +52,37 @@ static std::optional<AiFreezeCvarValue> readAiFreezeCvarValue(const WallMemory& 
     // exact current data block, not merely a matching name or numeric value.
     if (!memory.get(base + rva, staticData) || !staticData) return {};
     uintptr_t after = 0;
-    int afterNumber = -1;
+    int flags = 0, afterFlags = 0, afterNumber = -1;
     std::string afterText;
     if (!memory.get(result.variable, result.data) || !result.data ||
         !readLabCvarValue(memory, result.variable, name, result.number, result.text) || !result.known() ||
+        !memory.get(result.data + 64, flags) ||
         !memory.get(result.variable, after) || after != result.data ||
         !readLabCvarValue(memory, result.variable, name, afterNumber, afterText) ||
         afterNumber != result.number || afterText != result.text ||
+        !memory.get(result.data + 64, afterFlags) || afterFlags != flags ||
         !memory.get(base + rva, afterStaticData) || afterStaticData != staticData) return {};
-    result.bindingSupported = result.data == staticData;
+    result.bindingSupported = result.data == staticData && (flags & 3) == 1 && (flags & 0x10000) == 0;
     return result;
 }
 static bool aiFreezeCvarCodeMatches(const WallMemory& memory, uintptr_t base, const GameProfile& profile) {
-    if (!aiFreezeProfile(profile)) return false;
-    // Release must not depend on unrelated actor/animation code or a loaded map.
-    for (const auto& codeGuard : aiFreezeCodeGuards) {
-        if (codeGuard.rva != 0x417e50 && codeGuard.rva != 0x4191d0 && codeGuard.rva != 0x339d90 && codeGuard.rva != 0x339b10 &&
-            codeGuard.rva != 0x1ea220 && codeGuard.rva != 0x1ea4a0) continue;
-        std::array<unsigned char, 1024> bytes{};
-        if (codeGuard.length > bytes.size() || !memory.read(base + codeGuard.rva, bytes.data(), codeGuard.length)) return false;
-        uint64_t hash = 1469598103934665603ull;
-        for (size_t i = 0; i < codeGuard.length; ++i) hash = (hash ^ bytes[i]) * 1099511628211ull;
-        if (hash != codeGuard.hash) return false;
-    }
-    return true;
+    const auto* native = aiFreezeRuntimeProfile(profile);
+    return native && checkAiFreezeCode(*native, true, [&](uintptr_t rva, void* bytes, size_t length) {
+        return memory.read(base + rva, bytes, length);
+    }).matched;
 }
 static LabCvarSystem aiFreezeCvarSystem(const MeathookHudApi& api, uintptr_t base, const GameProfile& profile) {
-    if (!api.executeCommand) return {};
+    const auto* native = aiFreezeRuntimeProfile(profile);
+    const auto* abi = labCvarAbiProfile(profile);
+    if (!api.executeCommand || !native || !abi || abi->setString != native->set) return {};
     const WallMemory memory;
     auto command = resolveLabCommandSystem(memory, reinterpret_cast<uintptr_t>(api.executeCommand), base, profile);
     if (!command) return {};
     auto system = resolveLabCvarSystem(memory, command, base, profile);
     uintptr_t vtable = 0, find = 0, set = 0;
-    if (!system || !memory.get(system.object, vtable) || vtable != base + 0x25ffdd0 ||
-        !memory.get(vtable + 0x20, find) || find != base + 0x417e50 ||
-        !memory.get(vtable + 0x38, set) || set != base + 0x4191d0) return {};
+    if (!system || !memory.get(system.object, vtable) || vtable != base + native->cvarVtable ||
+        !memory.get(vtable + 0x20, find) || find != base + native->find ||
+        !memory.get(vtable + 0x38, set) || set != base + native->set) return {};
     return system;
 }
 static bool deliverAiFreezeCvarValue(const WallMemory& memory, uintptr_t base, const GameProfile& profile,
@@ -112,6 +96,12 @@ static bool deliverAiFreezeCvarValue(const WallMemory& memory, uintptr_t base, c
     backend.write(name, text);
     return true; // Void native setter delivery, not proof of the resulting value.
 }
+static std::optional<uint32_t> aiFreezeClockOffset(const GraphType& schema) {
+    const auto* field = enemyTelemetryField(schema, "flameBelchNextUseTime");
+    if (!schema.complete || !schema.size || schema.size > 0x200000 || !timerTimeField(field) ||
+        uint64_t(field->offset) + field->size > schema.size) return {};
+    return field->offset;
+}
 class AiFreezeBridge {
     AiFreezeCvarGate gate{{"ai_enable", "ai_enablePhysics"}};
     AiFreezeGameClockGate clockGate;
@@ -119,8 +109,10 @@ class AiFreezeBridge {
     std::atomic<int> queuedRequest{-1};
     std::atomic<bool> queryRequested{false};
     std::string published;
+    std::string rejection;
     ULONGLONG pollAt = 0;
-    bool metadataValid = false, gameplayAcquisitionAllowed = false;
+    bool gameplayAcquisitionAllowed = false;
+    std::optional<uint32_t> flameClockOffset;
 
     AiFreezeCvarOperations operations(const MeathookHudApi& api, uintptr_t base, const GameProfile& profile) {
         return {
@@ -162,13 +154,21 @@ class AiFreezeBridge {
         api.consolePrint("labplus_ai_freeze: %s\n", published.c_str());
         note(("labplus_ai_freeze: " + published).c_str());
     }
-    bool validateClockField(const MeathookHudApi& api) {
-        if (!api.findClass) return false;
+    std::optional<uint32_t> validateClockField(const MeathookHudApi& api) {
+        if (!api.findClass) return {};
         auto schema = readGraphType(WallMemory{}, reinterpret_cast<uintptr_t>(api.findClass("idPlayer")), "idPlayer");
-        const auto* field = enemyTelemetryField(schema, "flameBelchNextUseTime");
-        return schema.complete && timerTimeField(field) && field->offset == 0x6628;
+        return aiFreezeClockOffset(schema);
     }
 public:
+    void request(int value) {
+        if (value == 0 || value == 1) queuedRequest.store(value);
+    }
+    AiFreezeSwitchFeedback feedback() const {
+        return {gate.requested(), gate.ready(),
+            (gate.requested() && !gate.ready()) || (!gate.requested() && gate.tracking()),
+            !rejection.empty() || gate.aborted(),
+            rejection.empty() ? gate.status() : rejection + " " + gate.status()};
+    }
     // Console callbacks only queue the latest switch or read immutable status.
     // Native cvar access and ownership belong to this game-frame callback.
     void command(const MeathookHudApi& api, const std::vector<std::string>& args) {
@@ -176,7 +176,7 @@ public:
             queryRequested.store(true);
             api.consolePrint("%s", "labplus_ai_freeze: read-only state query queued for the game callback.\n");
         } else {
-            queuedRequest.store(args[1] == "1" ? 1 : 0);
+            request(args[1] == "1" ? 1 : 0);
             api.consolePrint("%s", "labplus_ai_freeze: latest global switch queued; query for observed gates.\n");
         }
     }
@@ -184,15 +184,17 @@ public:
         const int request = queuedRequest.exchange(-1);
         const bool query = queryRequested.exchange(false);
         if (request < 0 && !query && !gate.requested() && !gate.tracking()) return;
+        if (request >= 0) rejection.clear();
         const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
         auto backend = operations(api, base, profile);
         if (query && request < 0 && !gate.requested() && !gate.tracking()) {
-            publish(api, "Global AI freeze OFF; observed=no. " + gate.status() + describeValues(backend), true);
+            publish(api, "Global AI freeze OFF; observed=no. " + feedback().detail + describeValues(backend), true);
             return;
         }
         if (request == 0 || !available) gate.request(false);
         std::string failure;
         if (!aiFreezeCodeMatches(WallMemory{}, base, profile, &failure)) {
+            rejection = failure;
             gate.request(false);
             gate.poll(backend, false); // Release uses only its own cvar API guards.
             publish(api, failure + " " + gate.status());
@@ -200,14 +202,23 @@ public:
         }
         const auto level = readLevelIdentity(WallMemory{}, base, profile);
         if (gate.requested() && level != enabledLevel) gate.request(false);
+        if (request == 1 && !available) rejection = "LAB Plus companion unavailable; AI freeze request refused.";
         if (request == 1 && available && !gate.requested()) {
-            if (!level) {
-                publish(api, "Load a playable map before enabling global AI freeze.");
+            if (gate.tracking()) {
+                gate.poll(backend, false);
+                rejection = "New ON refused while releasing the previous AI override; request ON again after release.";
+                publish(api, rejection + " " + gate.status());
                 return;
             }
-            metadataValid = validateClockField(api);
-            if (!metadataValid) {
-                publish(api, "Scaled gameplay clock metadata unavailable; acquisition withheld.");
+            if (!level) {
+                rejection = "Load a playable map before enabling global AI freeze.";
+                publish(api, rejection);
+                return;
+            }
+            flameClockOffset = validateClockField(api);
+            if (!flameClockOffset) {
+                rejection = "Scaled gameplay clock metadata unavailable; acquisition withheld.";
+                publish(api, rejection);
                 return;
             }
             gate.request(true);
@@ -216,7 +227,7 @@ public:
                 clockGate = AiFreezeGameClockGate{}; // Explicit ON requires two fresh observations after idle.
             }
         }
-        const auto clock = metadataValid && level ? readGameTimerClock(WallMemory{}, base, profile, level, 0x6628) : GameTimerClock{};
+        const auto clock = flameClockOffset && level ? readGameTimerClock(WallMemory{}, base, profile, level, *flameClockOffset) : GameTimerClock{};
         const bool advancing = clockGate.observe(level, clock.valid ? std::optional<int64_t>(clock.ticks) : std::nullopt);
         gameplayAcquisitionAllowed = available && advancing && gameplayVisible(WallMemory{}, base, profile);
         // Restoring normal process-global configuration neither dereferences AI
@@ -226,7 +237,7 @@ public:
         if (GetTickCount64() >= pollAt || request >= 0 || query) {
             pollAt = GetTickCount64() + 50;
             publish(api, std::string("Global AI freeze ") + (gate.requested() ? "ON" : "OFF") +
-                "; observed=" + (gate.ready() ? "yes" : "no") + ". " + gate.status() + describeValues(backend), query);
+                "; observed=" + (gate.ready() ? "yes" : "no") + ". " + feedback().detail + describeValues(backend), query);
         }
     }
 };
@@ -235,4 +246,6 @@ static AiFreezeBridge& aiFreezeBridge() {
     return *bridge;
 }
 static void runAiFreezeCommand(const MeathookHudApi& api, const std::vector<std::string>& args) { aiFreezeBridge().command(api, args); }
+static void queueAiFreezeRequest(int value) { aiFreezeBridge().request(value); }
+static AiFreezeSwitchFeedback aiFreezeSwitchFeedback() { return aiFreezeBridge().feedback(); }
 static void pollAiFreeze(const MeathookHudApi& api, const GameProfile& profile, bool available) { aiFreezeBridge().frame(api, profile, available); }

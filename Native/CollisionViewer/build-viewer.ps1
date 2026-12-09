@@ -26,6 +26,7 @@ $suites = [ordered]@{
  'sync_target_model_tests.cpp'='SyncTargetModelTests';
  'reflection_schema_tests.cpp'='ReflectionSchemaTests';
  'ai_freeze_tests.cpp'='AiFreezeTests';
+ 'ai_freeze_switch_tests.cpp'='AiFreezeSwitchTests';
  'sync_target_reader_tests.cpp'='SyncTargetReaderTests';
  'sync_target_guidance_tests.cpp'='SyncTargetGuidanceTests';
  'sync_target_presentation_tests.cpp'='SyncTargetPresentationTests';

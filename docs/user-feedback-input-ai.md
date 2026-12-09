@@ -10,8 +10,10 @@ Read-only проверка `VulkanViewer.log` отдельно подтверд�
 прочитать консоль была отдельная попытка открыть её клавишей grave/Shift+grave,
 но консоль не открылась. Игровые команды этим вводом не выполнялись.
 
-AI-адаптер ограничен retail 1.1. Windows 11 Alt-Tab workaround в реальной игре
-на Windows 11 пока **не проверен**.
+Поддержка AI-адаптера расширена на 22 распознаваемые retail-сборки с отдельными
+проверками EXE и привязок. Это не означает игровую проверку всех 22 версий:
+прежнее подтверждение пользователя относится только к 1.1. Windows 11 Alt-Tab
+workaround в реальной игре на Windows 11 пока **не проверен**.
 
 ## Windows 11 Alt-Tab / dossier
 
@@ -60,12 +62,19 @@ HWND/PID/клавиш на последнем чтении, выключение
 ```text
 labplus_ai_freeze 1
 labplus_ai_freeze
+labplus_ai_freeze_status
 labplus_ai_freeze 0
+toggle labplus_ai_freeze
+bind x "toggle labplus_ai_freeze"
 ```
 
 `1` временно устанавливает штатные `ai_enable=0` и `ai_enablePhysics=0`.
-`0` запрашивает восстановление захваченных исходных значений. Команда без
-аргументов показывает состояние и причину ожидания/отказа. Требуются оба
+`0` запрашивает восстановление захваченных исходных значений. `labplus_ai_freeze`
+теперь зарегистрирован как native BOOL, поэтому штатные `toggle` и бинды
+работают через обычный setter движка. Вызов без аргументов показывает native
+current/default запрошенного режима и описание действия `0/1`; отдельная команда
+`labplus_ai_freeze_status` показывает полные значения и причину ожидания/отказа.
+Она не включает режим. Требуются оба
 параметра; совпадение только одного не выдаётся за полную активацию.
 
 Это глобальная граница **всех AI**, включая friendly и boss physics. Фильтра
@@ -98,8 +107,18 @@ pointer. Адаптер связывает именно canonical data с тем
 callbacks не предоставляет отдельного проверяемого ownership token и не
 выдаётся за обнаруживаемое событие: verified revision counter не установлен.
 
-Console callback ставит последнее `0/1` в атомарную очередь. Запрос без аргументов
-отдельно ставит read-only refresh в очередь игрового callback: ответ показывает
+Native BOOL — отдельный непостоянный input, не элемент общего каталога saved
+settings. Он стартует с нуля, не имеет archive flag, не сохраняется в INI или
+preferences и не отправляется через companion pipe. Он отражает **requested**:
+ожидание unpaused gameplay сохраняет `1`, а отказ или автоматическое выключение
+возвращают `0`. Observed/pending/failed показываются отдельно. Feedback повторно
+проверяет binding и последнее значение, чтобы не затереть новый ввод движка.
+Чужой одноимённый cvar не принимается во владение и не изменяется. Если native
+construction недоступен, явный command fallback `0/1` не объявляется toggleable.
+
+Frame callback ставит последнее native `0/1` в атомарную очередь владельца.
+`labplus_ai_freeze_status` отдельно ставит read-only refresh в очередь игрового
+callback: ответ показывает
 актуальные `ai_enable` / `ai_enablePhysics`, захваченные исходные значения и
 owned/borrowed состояние, не включая режим. Acquisition выполняется в gameplay при
 наблюдении растущих игровых часов. Запрос из консоли ждёт её закрытия/выхода
@@ -109,15 +128,29 @@ callback также на паузе/загрузке. Смена/загрузк�
 выключают режим и запрашивают восстановление. Это не гарантия cleanup, если
 callbacks прекратились или процесс завершился. Worker, destructor и поток
 завершения вызовами движка не владеют. Режим не сохраняется между запусками;
-у этих проверенных retail 1.1 cvars нет native archive flag.
+native input и underlying AI gates не приобретают archive flag.
 
 ### Проверенные native gates и ABI
 
-Адаптер включён только для retail **1.1**:
+Каждая из 22 известных retail-сборок имеет отдельную таблицу в
+`ai_freeze_profiles.h`: оба static cvars, RTTI/vtable/Find/SetString и
+fingerprints реальных consumers. Изменённый или неизвестный layout не получает
+угаданных адресов. Acquisition проверяет оба constructor bindings, AI Think,
+physics и cvar API. Release использует собственные API/constructor guards и
+остаётся независимым от изменённого consumer code, игрового таймера и карты.
+Fingerprint reader проверяет границы image и длину до чтения; большие physics
+functions поздних версий не обрезаются до прежних 1,024 байт.
+
+Clock metadata также не переносится из 1.1: exact reflected
+`flameBelchNextUseTime` должен быть inline eight-byte game time с частотой 999960,
+в границах `idPlayer`. Перед использованием существующий `readGameTimerClock`
+подтверждает совпадение displacement в audited caller, scaled domain 1, getter
+и текущую карту. Новый ON по-прежнему требует двух свежих растущих observations.
+
+Ниже сохранён конкретный пример аудита retail **1.1**:
 SHA-256 `0fa3177e7f74a5fe7571e1f2954db649dc99a1c8c6f6050a2a39ef799d37ea7f`,
-timestamp `5ec7deca`, image size `1d551000`. Для остальных поддерживаемых LAB
-builds новые mutating offsets не подставляются; результат — `unavailable`.
-Полный SHA проверяет офлайн-аудит. Runtime использует профиль, девять конкретных
+timestamp `5ec7deca`, image size `1d551000`.
+Полный SHA проверяет офлайн-аудит. Runtime использует соответствующий профиль,
 code fingerprints, `idCVarSystemLocal` RTTI/vtable и повторную проверку binding.
 Изменения других частей EXE/модов этим не обнаруживаются.
 
@@ -145,15 +178,17 @@ code fingerprints, `idCVarSystemLocal` RTTI/vtable и повторную про�
 python Tools/PatchAudit/verify_ai_freeze_profile.py <retail-1.1-exe> --self-test
 ```
 
-Финальный минимальный набор девяти fingerprints прошёл офлайн-проверку вместе
-с constructor name/default bindings, переходами обоих cvars, фактическими
-physics callers, setter ABI и RTTI. Каждая область отдельно повреждается в
-частной копии и должна быть отвергнута. Дополнительно проверяется отказ при
-12 повреждениях global operands, integer offsets и branch opcodes/destinations.
-Исходный EXE не меняется. Полная native-сборка v4 и 38 native fixture suites
-успешно пройдены; они проверяют сборку, ABI и синтетические сценарии владения,
-а не заменяют пользовательский игровой roundtrip v3. AI-реализация в v4
-не менялась при исправлении Entity Links.
+Текущая [матрица аудита](validation/ai-freeze-patch-matrix.json) содержит 22
+отдельных профиля по 11 fingerprints, включая полные проверенные регионы
+consumers и constructor forwarding. Офлайн-проверка сверяет конкретные
+name/default/flags bindings, ветвления обоих cvars, physics callers, setter ABI,
+RTTI и отсутствие ASLR relocation внутри fingerprints. `--self-test` повреждает
+частные копии guarded regions и ключевых operands и требует отказа, не меняя
+исходный EXE. Фактические результаты текущего запуска и сборок записываются в PR.
+
+Историческая полная native-сборка v4 и 38 native fixture suites успешно прошли
+для прежней реализации 1.1 с девятью fingerprints. Они не заменяют новые
+22-profile checks и не расширяют пользовательский игровой roundtrip v3.
 
 ### История: почему удалены кандидаты v1 и v2
 
@@ -180,7 +215,7 @@ physics gate; внутренние mode `1/2` нельзя трактовать 
 Восстановление исходных `1/1` подтверждено этой игровой проверкой. Borrowed `0`,
 внешние изменения и close/loading lifecycle покрыты синтетическими owner tests;
 они не выдаются за отдельно выполненные пользователем игровые сценарии.
-Особые encounters и другие версии игры не объявляются проверенными.
+Особые encounters и gameplay на других версиях игры не объявляются проверенными.
 Автоматического gameplay-теста, игровых консольных команд, native engine calls
 или записи игровой памяти агентами не было. Попытка открыть консоль клавишей
 отдельно описана во вступлении. Windows 11 input workaround по-прежнему

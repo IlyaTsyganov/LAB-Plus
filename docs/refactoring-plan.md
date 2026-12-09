@@ -250,3 +250,24 @@ work and must not be used to integrate this selected cut. The integration PR
 records its own exact head, local verification and GitHub checks; earlier v7/v8
 suite counts and packages do not establish acceptance of this different cut.
 This authorization does not include `main`, Wiki edits or a release.
+
+## AI freeze across supported profiles — 2026-12-09
+
+`codex/ai-freeze-all-supported-versions` starts from the selected feedback merge
+`2ec41174973a218b44448077172378a9f6a750dd` and targets
+`codex/refactored-experimental` in a separate draft PR. It extends the existing
+two-cvar owner to separately audited native gates for all 22 recognized retail
+images, replaces the retail-1.1 acquisition-clock displacement with exact
+validated reflection, and adds a transient native BOOL for standard engine
+`toggle`/bind input. `labplus_ai_freeze_status` keeps detailed diagnostics separate
+from native current/default queries. Bare queries include a useful description.
+
+The project-local [console-cvar skill](../.agents/skills/labplus-console-cvars/SKILL.md),
+linked from AGENTS.md, records the query/help, toggle, persistence, registration
+and verification contracts for future agents. The
+[per-image audit](validation/ai-freeze-patch-matrix.json) records the source-image
+evidence; the PR records its exact checked head and completed builds/fixtures.
+Read-only executable audits and synthetic native tests do not establish the
+physical toggle/bind round trip or gameplay behavior on all 22 versions. The
+earlier user-confirmed explicit retail 1.1 ON/OFF result remains its stated scope.
+The deferred encounter work remains outside this branch.

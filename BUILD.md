@@ -110,7 +110,8 @@ The normal native build and fixture runner include these focused checks:
 | `VolumeOutlineGeometryTests.exe` | Exact dash endpoints, precedence, subdivisions and payloads |
 | `ViewGeometryTests.exe` | Camera visibility, picking and candidate ordering |
 | `VolumeHistoryTests.exe` | Retained geometry generations and release |
-| `AiFreezeTests.exe` | Grouped AI cvar capture, owned/borrowed restoration, partial delivery, foreign binding/value changes and pause/loading lifecycle with synthetic callbacks |
+| `AiFreezeTests.exe` | Acquisition/release code-guard scopes, grouped AI cvar capture, owned/borrowed restoration, partial delivery, foreign binding/value changes and pause/loading lifecycle with synthetic callbacks |
+| `AiFreezeSwitchTests.exe` | Transient native requested state, pending/observed/failed feedback, automatic OFF and suppression of mirror echoes without saved-setting transport |
 
 Each includes its production owner first. Value/computation fixtures compile
 without Windows or Vulkan; the reader fixture uses Win32 without the Vulkan
@@ -189,6 +190,18 @@ adjustments, snapshot retention and disposal in an isolated real WebView window.
 The [source adapter record](docs/entity-source.md) explains active archive
 selection; the [input and AI record](docs/user-feedback-input-ai.md) documents
 the experimental workaround, global command and offline image-audit command.
+
+Audit one or more local retail EXEs without starting the game:
+
+```powershell
+python Tools/PatchAudit/verify_ai_freeze_profile.py '<retail-game-exe>' --self-test --out build/ai-freeze-audit.json
+```
+
+The audit checks the exact per-image AI profile, constructor/consumer/setter
+evidence, scaled clock and private mutation rejection. It uses Python's standard
+library and the adjacent PE reader; it exports no local EXE paths or game bytes.
+It does not establish in-game toggle/bind behavior. New console work follows the
+[project console-cvar skill](.agents/skills/labplus-console-cvars/SKILL.md).
 
 ## Full local build and output
 
