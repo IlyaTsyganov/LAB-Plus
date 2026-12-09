@@ -30,12 +30,18 @@ extern "C" {
 #include <vector>
 #include <share.h>
 #include "game_camera.h"
+#include "game_timer_model.h"
+#include "view_geometry.h"
+#include "volume_outline_geometry.h"
 #include "shaders_spirv.h"
 #include "eternal_ui2_font.h"
 #include "depth_state.h"
 #include "lighting_fix.h"
+#include "scene_model.h"
 #include "entity_metadata.h"
 #include "labplus_paths.h"
+#include "viewer_settings_parser.h"
+#include "spatial_index.h"
 
 #define EXPORT extern "C" __declspec(dllexport)
 static constexpr char kLayerName[]="VK_LAYER_LABPLUS_collision";
@@ -55,50 +61,14 @@ static void note(const char* message) {
 static void require(VkResult result,const char* operation) { if(result!=VK_SUCCESS) { note(operation); throw std::runtime_error(operation); } }
 template<class T> static void* key(T object) { return *reinterpret_cast<void**>(object); }
 
-struct Vec3 { float x,y,z; };
-struct Vertex { Vec3 position; float color[4]; float texcoord[2]{-1,-1}; };
-struct Geometry { uint32_t kind; std::vector<Vec3> lines,triangles; bool convexSolid=false,sharedProjectile=false; uint8_t sourceType=255; std::vector<std::array<float,4>> solidPlanes; };
-struct Mesh {
-    uint32_t kind; float bounds[6]; std::shared_ptr<const Geometry> geometry;
-    EntityReference entity;
-    EntityStatus volumeState=EntityStatus::Enabled;
-    bool historical=false;
-    ULONGLONG geometryAt=0,changedAt=0;
-    float matrix[12]{1,0,0,0,0,1,0,0,0,0,1,0};
-    std::string triggerPath;
-    std::string triggerDefinitionPath;
-    bool triggerNameKnown=false;
-    Vec3 world(Vec3 p) const {
-        return {matrix[0]*p.x+matrix[1]*p.y+matrix[2]*p.z+matrix[3],
-                matrix[4]*p.x+matrix[5]*p.y+matrix[6]*p.z+matrix[7],
-                matrix[8]*p.x+matrix[9]*p.y+matrix[10]*p.z+matrix[11]};
-    }
-};
 static std::vector<Mesh> meshes;
-struct SpatialNode { float bounds[6]; uint32_t begin{},count{},left=~0u,right=~0u; };
-static std::vector<SpatialNode> spatialNodes;
-static std::vector<uint32_t> spatialOrder;
-static uint32_t buildSpatialNodeFor(const std::vector<Mesh>& source,std::vector<SpatialNode>& nodes,std::vector<uint32_t>& order,uint32_t begin,uint32_t end) {
-    SpatialNode node{}; node.begin=begin; node.count=end-begin;
-    for(int axis=0;axis<3;++axis) { node.bounds[axis]=FLT_MAX; node.bounds[axis+3]=-FLT_MAX; }
-    for(uint32_t i=begin;i<end;++i) for(int axis=0;axis<3;++axis) {
-        const float* box=source[order[i]].bounds;
-        node.bounds[axis]=std::min(node.bounds[axis],box[axis]); node.bounds[axis+3]=std::max(node.bounds[axis+3],box[axis+3]);
-    }
-    uint32_t index=static_cast<uint32_t>(nodes.size()); nodes.push_back(node);
-    if(node.count>12) {
-        int axis=0; for(int k=1;k<3;++k) if(node.bounds[k+3]-node.bounds[k]>node.bounds[axis+3]-node.bounds[axis]) axis=k;
-        uint32_t middle=begin+node.count/2;
-        std::nth_element(order.begin()+begin,order.begin()+middle,order.begin()+end,[axis,&source](uint32_t a,uint32_t b) {
-            const float* x=source[a].bounds; const float* y=source[b].bounds;
-            return x[axis]+x[axis+3]<y[axis]+y[axis+3];
-        });
-        uint32_t left=buildSpatialNodeFor(source,nodes,order,begin,middle),right=buildSpatialNodeFor(source,nodes,order,middle,end);
-        nodes[index].left=left; nodes[index].right=right;
-    }
-    return index;
+using labplus::SpatialIndex;
+using labplus::SpatialNode;
+static SpatialIndex spatialIndex;
+static SpatialIndex buildMeshSpatialIndex(const std::vector<Mesh>& source) {
+    return labplus::buildSpatialIndex(static_cast<uint32_t>(source.size()),
+        [&source](uint32_t index) { return source[index].bounds; });
 }
-static uint32_t buildSpatialNode(uint32_t begin,uint32_t end) { return buildSpatialNodeFor(meshes,spatialNodes,spatialOrder,begin,end); }
 #include "volume_appearance.h"
 #include "debug_hud_stack.h"
 static bool debugHudEngineVisible(const MeathookHudApi* api);
@@ -165,10 +135,9 @@ static void loadScene() {
                 meshes.push_back(std::move(mesh));
             }
         }
-        spatialNodes.clear(); spatialOrder.resize(meshes.size()); std::iota(spatialOrder.begin(),spatialOrder.end(),0u);
-        if(!meshes.empty()) { spatialNodes.reserve(meshes.size()/4); buildSpatialNode(0,static_cast<uint32_t>(meshes.size())); }
+        spatialIndex = buildMeshSpatialIndex(meshes);
         char message[160]; sprintf_s(message,"Scene loaded: %s, %zu instances, %zu shared geometries.",sceneMap,meshes.size(),instanced?geometries.size():meshes.size()); note(message);
-    } catch(const std::exception& error) { meshes.clear(); spatialNodes.clear(); spatialOrder.clear(); note(error.what()); }
+    } catch(const std::exception& error) { meshes.clear(); spatialIndex = {}; note(error.what()); }
 }
 
 struct Instance {
@@ -514,8 +483,8 @@ static void updateViewerSettings(bool force=false) {
         std::array<std::string,2> names;unsigned index=0;
         for(const auto* key:{L"SyncGloryKillAnimation",L"SyncChainsawAnimation"}) {
             wchar_t buffer[182]{};const DWORD length=GetPrivateProfileStringW(L"Viewer",key,L"",buffer,182,settingsPath.c_str());
-            bool valid=length<=180;for(DWORD i=0;i<length;++i){const auto c=buffer[i];if(!((c>=L'a'&&c<=L'z')||(c>=L'A'&&c<=L'Z')||(c>=L'0'&&c<=L'9')||c==L'_'||c==L'.'||c==L'/'||c==L'-'))valid=false;}
-            if(valid)for(DWORD i=0;i<length;++i)names[index].push_back(static_cast<char>(buffer[i]));++index;
+            names[index] = parseSyncAnimationKey(std::wstring_view(buffer, length));
+            ++index;
         }
         std::atomic_store(&syncAnimationSelection,std::make_shared<const std::array<std::string,2>>(std::move(names)));
     }
@@ -547,62 +516,6 @@ static void updateViewerSettings(bool force=false) {
     }
 }
 
-struct ViewFilter {
-    float planes[5][4]; const GameCamera& camera;
-    explicit ViewFilter(const GameCamera& view):camera(view) {
-        for(int plane=0;plane<5;++plane) for(int k=0;k<4;++k)
-            planes[plane][k]=view.matrix[12+k]+(plane==4?0.0f:((plane&1)?-1.0f:1.0f)*view.matrix[(plane/2)*4+k]);
-    }
-    float distanceSquared(const float* bounds) const {
-        float result=0;
-        for(int axis=0;axis<3;++axis) { float d=std::max(bounds[axis]-camera.position[axis],std::max(0.0f,camera.position[axis]-bounds[axis+3])); result+=d*d; }
-        return result;
-    }
-    float screenDistanceSquared(const float* bounds) const {
-        float minimumX=FLT_MAX,minimumY=FLT_MAX,maximumX=-FLT_MAX,maximumY=-FLT_MAX;
-        for(uint32_t corner=0;corner<8;++corner) {
-            float point[4]{};
-            for(int axis=0;axis<3;++axis) point[axis]=(corner&(1u<<axis))?bounds[axis+3]:bounds[axis];
-            point[3]=1.0f;
-            float x=0,y=0,w=0;
-            for(int axis=0;axis<4;++axis) {
-                x+=camera.matrix[axis]*point[axis];
-                y+=camera.matrix[4+axis]*point[axis];
-                w+=camera.matrix[12+axis]*point[axis];
-            }
-            // A bounds box crossing the camera plane can cover the center, so
-            // conservatively give it center priority.
-            if(w<=.001f) return 0.0f;
-            float screenX=x/w,screenY=-y/w;
-            if(!std::isfinite(screenX)||!std::isfinite(screenY)) return 0.0f;
-            minimumX=std::min(minimumX,screenX); maximumX=std::max(maximumX,screenX);
-            minimumY=std::min(minimumY,screenY); maximumY=std::max(maximumY,screenY);
-        }
-        float dx=minimumX>0?minimumX:(maximumX<0?-maximumX:0.0f);
-        float dy=minimumY>0?minimumY:(maximumY<0?-maximumY:0.0f);
-        return dx*dx+dy*dy;
-    }
-    bool inView(const float* bounds) const {
-        for(const auto& p:planes) {
-            float maximum=p[3];
-            for(int axis=0;axis<3;++axis) maximum+=p[axis]*(p[axis]>=0?bounds[axis+3]:bounds[axis]);
-            if(maximum<0) return false;
-        }
-        return true;
-    }
-};
-
-struct Candidate { const Mesh* mesh; float distance; float screenDistance=0; };
-static uint32_t candidatePriority(uint32_t kind) { return kind==1?0u:(kind==0?1u:2u); }
-static void sortVisibleCandidates(std::vector<Candidate>& visible) {
-    std::sort(visible.begin(),visible.end(),[](const Candidate& a,const Candidate& b) {
-        uint32_t priorityA=candidatePriority(a.mesh->kind),priorityB=candidatePriority(b.mesh->kind);
-        if(priorityA!=priorityB) return priorityA<priorityB;
-        if(a.screenDistance!=b.screenDistance) return a.screenDistance<b.screenDistance;
-        if(a.distance!=b.distance) return a.distance<b.distance;
-        return std::less<const Mesh*>{}(a.mesh,b.mesh);
-    });
-}
 #include "live_walls.h"
 #include "game_ui.h"
 #include "research_session.h"
@@ -646,6 +559,8 @@ static bool debugHudEngineVisible(const MeathookHudApi* api) {
 #include "game_timers.h"
 #include "speedrun_techs.h"
 #include "sync_target_preview.h"
+#include "ai_freeze.h"
+#include "sync_target_presentation.h"
 #include "invisible_numbers.h"
 #include "invisible_numbers_capture.h"
 #include "enemy_health_bars.h"
@@ -682,11 +597,11 @@ static uint32_t gatherVisible(const GameCamera& camera,std::vector<Candidate>& v
     ViewFilter filter(camera);
     uint32_t examined=0;
     static const std::vector<Mesh> emptyMeshes;
-    static const std::vector<SpatialNode> emptyNodes;
-    static const std::vector<uint32_t> emptyOrder;
+    static const SpatialIndex emptyIndex;
     const auto& source=runtimeRendering?(runtimeWorld?runtimeWorld->meshes:emptyMeshes):meshes;
-    const auto& nodes=runtimeRendering?(runtimeWorld?runtimeWorld->nodes:emptyNodes):spatialNodes;
-    const auto& order=runtimeRendering?(runtimeWorld?runtimeWorld->order:emptyOrder):spatialOrder;
+    const auto& spatial=runtimeRendering?(runtimeWorld?runtimeWorld->spatial:emptyIndex):spatialIndex;
+    const auto& nodes=spatial.nodes;
+    const auto& order=spatial.order;
     const float selectionRadius=cullingRadius();
     const ULONGLONG now=GetTickCount64();
     auto visit=[&](auto&& self,uint32_t index)->void {
@@ -769,7 +684,7 @@ static uint32_t collectVertices(const GameCamera& camera,std::vector<Vertex>& ou
     InspectorHit selected;
     const ULONGLONG now=GetTickCount64();
     if(enabled&&inspectVolumes&&!smokeTest()&&!sceneTest()&&!occlusionCase()) {
-        selected=pickInspectorVolume(camera,visible,radius);
+        selected=pickInspectorVolume(camera,visible,radius,showDisabledVolumes);
         InspectorPacket packet;
         packet.level=runtimeLevel; packet.profile=currentGameProfile();
         packet.base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
@@ -836,20 +751,7 @@ static uint32_t collectVertices(const GameCamera& camera,std::vector<Vertex>& ou
         for(size_t i=0;i+1<lines.size();i+=2) {
             Vec3 a=positions?(*positions)[firstLine+i]:mesh->world(lines[i]);
             Vec3 b=positions?(*positions)[firstLine+i+1]:mesh->world(lines[i+1]);
-            if(sharedOutline||style.dashed) {
-                const float dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z;
-                auto point=[&](float t) { return Vec3{a.x+dx*t,a.y+dy*t,a.z+dz*t}; };
-                if(sharedOutline) {
-                    const float length=sqrtf(dx*dx+dy*dy+dz*dz);
-                    const auto count=static_cast<unsigned>(std::clamp(std::ceil(length/.3f),1.f,48.f));
-                    for(unsigned segment=0;segment<count;++segment) {
-                        append(point(float(segment)/count),style.line);
-                        append(point((float(segment)+.55f)/count),style.line);
-                    }
-                } else for(unsigned segment=0;segment<3;++segment) {
-                    append(point(float(segment)*.4f),style.line); append(point(float(segment)*.4f+.2f),style.line);
-                }
-            } else { append(a,style.line); append(b,style.line); }
+            appendVolumeOutline(output, a, b, style.line, sharedOutline, style.dashed);
         }
         ++drawn[mesh->kind]; segments[mesh->kind]+=static_cast<uint32_t>(mesh->geometry->lines.size()/2);
     }

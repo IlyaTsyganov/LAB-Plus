@@ -1,0 +1,71 @@
+{
+  "recordedDate": "2026-12-02",
+  "productRevision": "e8068770e6b8d090926bd202616edd2c8518cb8f",
+  "testRevision": "20b8109af732f50058ba3c298d129981c223c143",
+  "scope": "Actual Exultia sessions for 6.66 Rev 3.2. One unexplained exit followed by two successful observations; no production fix or complete patch acceptance claimed.",
+  "version": "6.66 Rev 3.2",
+  "executableMd5": "382A4D5BB648B56F9CD9194B5E0BE348",
+  "packageSha256": {
+    "LABPlus.dll": "F4E58D6B77ACAC518054E0964B6C283AA21336BFF052BCDA736C7B5921394180",
+    "labplus-layer.dll": "48AB7423571F121A08FFF28B4CA43B14BDA8225D9C97A167896BD0ACE2D7D984"
+  },
+  "map": "game/sp/e1m2_battle/e1m2_battle",
+  "settings": {
+    "viewerEnabled": true,
+    "style": "Filled",
+    "distanceMetres": 80,
+    "worldCollision": true,
+    "triggers": true,
+    "invisibleWalls": true,
+    "speedometersConfigured": true
+  },
+  "environment": {
+    "gpu": "AMD Radeon RX 9070 XT",
+    "lightingFix": "Off under the existing AMD/version policy",
+    "existingMod": "M347h00k (XINPUT1_3.dll)",
+    "modStartupWarning": "locate_resourcelist_add_entry pattern not found; causal relationship to exit unproven"
+  },
+  "runs": [
+    {
+      "mode": "Initial launch without CDB",
+      "result": "Unexplained exit reported by user after level appeared",
+      "lastNativeEvent": "Level changed; preparing current physics scene",
+      "confirmedFirstDraw": false,
+      "completedSceneLogged": false,
+      "crashDumpAvailable": false
+    },
+    {
+      "mode": "Repeat with Microsoft CDB",
+      "observationSeconds": 180.446,
+      "processExitedDuringObservation": false,
+      "capturedAccessViolations": 0,
+      "cameraChecksAtObservationBoundaries": "Passed; ready and gameplay visible",
+      "hudAdapterChecksAtObservationBoundaries": "Passed",
+      "finalExit": "Deliberate Alt+F4 after observation; exit code 0"
+    },
+    {
+      "mode": "Repeat without CDB; read-only external camera sampling",
+      "observationSeconds": 180.015,
+      "samples": 181,
+      "readyStableGameplaySamples": 181,
+      "readErrors": 0,
+      "gameRunningAtEnd": true,
+      "cdbPresentAtStartOrEnd": false,
+      "hudAdapterCheckAfterObservation": "Passed"
+    }
+  ],
+  "repeatedScene": {
+    "collisionInstances": 170770,
+    "uniqueGeometries": 34033,
+    "triangles": 11027058,
+    "unsupportedGeometries": 0
+  },
+  "limits": [
+    "First exit remains unexplained and prevents claiming complete acceptance.",
+    "CDB automatic capture covered access violations, not every possible failure.",
+    "The existing mod was unchanged; no causal attribution to that mod was established.",
+    "HUD helper validates existing adapters, commands and leases, not every displayed speed or feature.",
+    "No comparative performance, long-duration stability or other-patch live claim follows from these runs.",
+    "Raw user paths, saves, game binaries and logs remain private in ignored build output."
+  ]
+}

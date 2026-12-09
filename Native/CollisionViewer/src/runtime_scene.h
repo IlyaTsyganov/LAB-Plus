@@ -1,11 +1,7 @@
 #pragma once
-struct LevelIdentity {
-    uintptr_t map=0,world=0;
-    std::string name;
-    bool operator==(const LevelIdentity& other) const { return map==other.map&&world==other.world&&name==other.name; }
-    bool operator!=(const LevelIdentity& other) const { return !(*this==other); }
-    explicit operator bool() const { return map&&world&&!name.empty(); }
-};
+#include "level_identity.h"
+#include "scene_model.h"
+#include "spatial_index.h"
 static LevelIdentity readLevelIdentity(const WallMemory& memory,uintptr_t base,const GameProfile& profile) {
     LevelIdentity result;
     uintptr_t system=0,player=0,physics=0,havok=0,wrapper=0,text=0; uint32_t length=0,state=0;
@@ -22,8 +18,7 @@ static LevelIdentity readLevelIdentity(const WallMemory& memory,uintptr_t base,c
 struct RuntimeScene {
     LevelIdentity level;
     std::vector<Mesh> meshes;
-    std::vector<SpatialNode> nodes;
-    std::vector<uint32_t> order;
+    labplus::SpatialIndex spatial;
     uint32_t unique=0,unsupported=0,nonBlocking=0;
     uint64_t triangles=0;
     double milliseconds=0;
@@ -146,8 +141,7 @@ struct RuntimeSceneBuilder {
             if(!walk(level.world,WallTransform{},*scene)||failed||cancelled()) return {};
             scene->unique+=static_cast<uint32_t>(cache.size()); cache.clear();
         }
-        scene->order.resize(scene->meshes.size()); std::iota(scene->order.begin(),scene->order.end(),0u);
-        if(!scene->meshes.empty()) buildSpatialNodeFor(scene->meshes,scene->nodes,scene->order,0,static_cast<uint32_t>(scene->meshes.size()));
+        scene->spatial = buildMeshSpatialIndex(scene->meshes);
         if(cancelled()) return {};
         scene->milliseconds=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
         return scene;

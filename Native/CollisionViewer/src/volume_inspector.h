@@ -1,9 +1,13 @@
 #pragma once
+#include "vector_math.h"
+#include "view_geometry.h"
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <utility>
+#include <vector>
 
 struct InspectorHit { const Mesh* mesh=nullptr; float distance=FLT_MAX; };
-static Vec3 subtract(Vec3 a,Vec3 b) { return {a.x-b.x,a.y-b.y,a.z-b.z}; }
-static Vec3 cross(Vec3 a,Vec3 b) { return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x}; }
-static float dot(Vec3 a,Vec3 b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
 static bool inspectorRay(const GameCamera& camera,Vec3& origin,Vec3& direction) {
     origin={camera.position[0],camera.position[1],camera.position[2]};
     // Intersection of the centre-screen clip X/Y planes also handles an
@@ -40,11 +44,13 @@ static bool rayBounds(Vec3 origin,Vec3 direction,const float* bounds,float limit
     }
     return true;
 }
-static InspectorHit pickInspectorVolume(const GameCamera& camera,const std::vector<Candidate>& visible,float limit) {
+static InspectorHit pickInspectorVolume(const GameCamera& camera,const std::vector<Candidate>& visible,float limit,bool includeInactive=false) {
     InspectorHit result; result.distance=limit; Vec3 origin{},direction{};
     if(!inspectorRay(camera,origin,direction)) return result;
     for(const Candidate& candidate:visible) {
         const Mesh& mesh=*candidate.mesh;
+        // History can remain visible without becoming a crosshair target.
+        if(!includeInactive&&(mesh.historical||mesh.volumeState!=EntityStatus::Enabled)) continue;
         if(!mesh.entity||!mesh.geometry||!rayBounds(origin,direction,mesh.bounds,result.distance)) continue;
         const auto& points=mesh.geometry->triangles;
         for(size_t i=0;i+2<points.size();i+=3)

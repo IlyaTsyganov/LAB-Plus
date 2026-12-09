@@ -109,6 +109,16 @@ internal class UiSplit : UiNode
     public int Panel1MinSize { get; set; }
     public int Panel2MinSize { get; set; }
     public FixedPanel FixedPanel { get; set; }
+    public bool BrowserResizableSplitter { get; init; }
+    internal const int BrowserSplitterWidth = 10;
+    internal int BrowserFirstMinimum => Math.Clamp(Panel1MinSize, 100, 4000);
+    internal int BrowserSecondMinimum => Math.Clamp(Panel2MinSize, 160, 4000);
+    internal void ResizeBrowserSplitter(int distance, int extent)
+    {
+        if (!BrowserResizableSplitter || Orientation != Orientation.Vertical || extent is < 320 or > 16000) return;
+        SplitterDistance = Math.Clamp(distance, BrowserFirstMinimum,
+            Math.Max(BrowserFirstMinimum, extent - BrowserSplitterWidth - BrowserSecondMinimum));
+    }
 }
 internal class UiGroup : UiStack;
 internal class UiTabs : UiNode
@@ -220,9 +230,35 @@ internal sealed class UiToolTip : IDisposable
     public void SetToolTip(UiNode node,string? text)=>node.ToolTipText=text;
     public void Dispose() { }
 }
+// A zero fixed width preserves the plot's current width.
+internal readonly record struct UiPlotLayout(int FixedWidth, int MaximumHeight);
+internal readonly record struct UiPlotViewport(int MinimumHeight, int MaximumHeight);
+
 internal abstract class UiPlot : UiNode
 {
+    internal virtual UiPlotLayout BrowserLayout => new(0, 300);
+    internal virtual string? BrowserSvg => null;
+    internal virtual UiPlotViewport? BrowserViewport => null;
+    internal void ResizeBrowserViewport(int width, int height)
+    {
+        if (BrowserViewport is not { } limits) return;
+        Size = new(Math.Clamp(width, 160, 8192), Math.Clamp(height, limits.MinimumHeight, limits.MaximumHeight));
+    }
+
     protected UiPlot() { Size=new(800,280); }
+
+    internal virtual void BrowserMouse(string phase, MouseEventArgs e)
+    {
+        switch (phase)
+        {
+            case "down": OnMouseDown(e); break;
+            case "move": OnMouseMove(e); break;
+            case "up": OnMouseUp(e); break;
+            case "click": OnMouseClick(e); break;
+            case "wheel": OnMouseWheel(e); break;
+        }
+    }
+
     protected virtual void OnPaintBackground(PaintEventArgs e)=>e.Graphics.Clear(BackColor);
     protected virtual void OnPaint(PaintEventArgs e) { }
     public void DrawToBitmap(Bitmap bitmap,Rectangle rectangle) { using var g=Graphics.FromImage(bitmap);var e=new PaintEventArgs(g,rectangle);OnPaintBackground(e);OnPaint(e); }

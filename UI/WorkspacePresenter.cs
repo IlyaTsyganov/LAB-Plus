@@ -11,6 +11,7 @@ internal sealed class WorkspacePresenter : IDisposable
     private readonly WorkspaceHost _host;
     private readonly WebView2 _browser;
     private readonly ScreenStateAdapter _projection;
+    private readonly Func<IEnumerable<UiNode>, object[]> _project;
     private readonly System.Windows.Forms.Timer _refresh = new() { Interval = 250 };
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _rendered = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -26,20 +27,36 @@ internal sealed class WorkspacePresenter : IDisposable
     internal long PrepareMilliseconds;
     internal WorkspacePresenter(LabPlusForm form, WorkspaceHost host)
     {
-        _form=form;_host=host;_browser=host.Browser;_projection=new(form);host.Presenter=this;
+        _form = form;
+        _host = host;
+        _browser = host.Browser;
+        _projection = new(form);
+        _project = _projection.Snapshot;
+        host.Presenter = this;
         _refresh.Tick+=(_,_)=>Publish();
     }
-    internal async Task Prepare()
+    internal async Task Prepare(Func<Task>? captureFirstFrame = null)
     {
-        var clock=System.Diagnostics.Stopwatch.StartNew();
-        WorkspaceWindows.Trace("bind "+_form.GetType().Name);Publish(true);await _rendered.Task.WaitAsync(TimeSpan.FromSeconds(20));
-        WorkspaceWindows.Trace("layout ready "+_form.GetType().Name);
+        if (_disposed) return;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        WorkspaceWindows.Trace("bind " + _form.GetType().Name);
+        Publish(true);
+        await _rendered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        if (_disposed) return;
+        WorkspaceWindows.Trace("layout ready " + _form.GetType().Name);
         // Force the first composited frame while the host is still hidden. It
         // becomes visible only after the actual UI, fonts and state are ready.
-        await _browser.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.captureScreenshot","{\"format\":\"png\",\"fromSurface\":true,\"optimizeForSpeed\":true,\"captureBeyondViewport\":false}").WaitAsync(TimeSpan.FromSeconds(5));
-        PrepareMilliseconds=clock.ElapsedMilliseconds;StartupStage="first frame ready";
-        WorkspaceWindows.Trace("frame ready "+_form.GetType().Name+" "+PrepareMilliseconds+"ms");
-        _refresh.Start();_ready.TrySetResult();
+        Task capture = captureFirstFrame is null
+            ? _browser.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", "{\"format\":\"png\",\"fromSurface\":true,\"optimizeForSpeed\":true,\"captureBeyondViewport\":false}")
+            : captureFirstFrame();
+        await capture.WaitAsync(TimeSpan.FromSeconds(5));
+        // Successful in-flight I/O must not restart resources after disposal.
+        if (_disposed) return;
+        PrepareMilliseconds = clock.ElapsedMilliseconds;
+        StartupStage = "first frame ready";
+        WorkspaceWindows.Trace("frame ready " + _form.GetType().Name + " " + PrepareMilliseconds + "ms");
+        _refresh.Start();
+        _ready.TrySetResult();
     }
     internal void Message(CoreWebView2WebMessageReceivedEventArgs e)
     {
@@ -74,7 +91,7 @@ internal sealed class WorkspacePresenter : IDisposable
             if (kind == "resize") { Resize(message); return; }
             if (kind == "key") _projection.Key(message);
             else if (kind == "control") _projection.Dispatch(message);
-            else if (_form is MainForm main) main.DispatchWorkspace(message);
+            else _form.DispatchWorkspace(message);
             Publish(true);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
@@ -104,27 +121,14 @@ internal sealed class WorkspacePresenter : IDisposable
     internal void Publish(bool force = false)
     {
         if (_disposed || _browser.CoreWebView2 is null) return;
-        object state = _form is MainForm main ? main.WorkspaceSnapshot(_projection) : new { appVersion = Updates.AppVersion.Display, title = ToolTitle(_form), subtitle = ToolSubtitle(_form), tool = _form.GetType().Name, dialog = _form is WorkspaceMessageForm, compactDialog = _form is WorkspaceMessageForm { Compact: true }, tree = _projection.Snapshot(_projection.Roots) };
-        string text = JsonSerializer.Serialize(new { kind = "state", state }, Json);
+        object state = _form.WorkspaceSnapshot(_project);
+        string text = JsonSerializer.Serialize(new
+        {
+            kind = "state", state, retainedIds = _projection.RetainedIds()
+        }, Json);
         if (!force && text == _lastState) return;
         _lastState = text; _browser.CoreWebView2.PostWebMessageAsJson(text);
     }
-    internal static string ToolTitle(LabPlusForm form) => form switch
-    {
-        MovementLabForm => "MOVEMENT LAB", ResearchForm => "RESEARCH TIMELINE", EntityGraphForm => "ENTITY LINKS",
-        LevelStateForm => "LEVEL COMPARISON", ActiveEncountersForm => "ACTIVE ENCOUNTERS", InvisibleNumbersForm => "INVISIBLE NUMBERS", FinisherVisualizerForm => "FINISHER VISUALIZER", ResearchPointsForm => "RESEARCH POINTS",
-        SupportPlaneForm => "SURFACE PROJECTIONS", TriggerTypesForm => "TRIGGER TYPES", PracticeSaveAdvancedForm => "ARCHIVES AND RECOVERY",
-        PracticeSaveForm => "CHECKPOINT LIBRARY", _ => form.Text.Replace("LAB Plus — ", "", StringComparison.Ordinal)
-    };
-    internal static string ToolSubtitle(LabPlusForm form) => form switch
-    {
-        MovementLabForm => "Record attempts, inspect movement and compare paths.", ResearchForm => "Record paths, mark observations and review the journal.",
-        EntityGraphForm => "Explore entity references and their exact fields.", LevelStateForm => "Capture and compare observations before and after an action.",
-        FinisherVisualizerForm => "Explore Glory Kill and Chainsaw choices, aim areas and position zones.",
-        InvisibleNumbersForm => "Living enemies, health and engine countdowns.", ActiveEncountersForm => "Inspect live encounter managers and their observed state.", ResearchPointsForm => "Keep named observations, notes and archive links.",
-        SupportPlaneForm => "Inspect tangent-plane cuts and support angles.", TriggerTypesForm => "Choose classes and folders to display.",
-        PracticeSaveAdvancedForm => "Validated checkpoint archives, diagnostics and recovery.", _ => ""
-    };
     public void Dispose()
     {
         if (_disposed) return; _disposed = true; _refresh.Stop(); _refresh.Dispose();

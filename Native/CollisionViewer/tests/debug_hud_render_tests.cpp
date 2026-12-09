@@ -7,8 +7,6 @@
 #include <chrono>
 #include <limits>
 #include <unordered_set>
-struct Vec3 { float x,y,z; };
-struct Vertex { Vec3 position;float color[4];float texcoord[2]{-1,-1}; };
 #include "../src/debug_hud_render.h"
 static void expectHudRender(bool valid,const char* message) {
     if(!valid) { std::fprintf(stderr,"FAIL: %s\n",message);std::exit(1); }

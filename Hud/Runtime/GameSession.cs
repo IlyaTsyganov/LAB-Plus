@@ -1,3 +1,5 @@
+using LabPlus.Hud.Diagnostics;
+using LabPlus.Hud.Models;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using LabPlus.Game;
@@ -17,7 +19,7 @@ internal sealed class GameSession:IDisposable
     internal GameSession(Process game,GameProfile? profile=null)
     {
         _game=game;var p=profile??GameProfile.Resolve(game.MainModule!.FileName);Version=p.Name;_reader=new(game,p);_hud=NativeSpeedometer.Attach(game);_sampler=new(game);
-        try{if(p.Metrics==0)throw new NotSupportedException("Missing metrics profile");_metrics=PerformanceMetrics.Attach(game,_hud.Layout,p.Metrics);}catch(Exception e){Log.Warning(e,"Performance metrics unavailable");}
+        try{if(p.Metrics==0)throw new NotSupportedException("Missing metrics profile");_metrics=PerformanceMetrics.Attach(game,_hud.Layout,p.Metrics,() => HardwareNames.Current);}catch(Exception e){Log.Warning(e,"Performance metrics unavailable");}
         if(_metrics is not null) {
             if(_hud.Layout.PlayerCheats is {} playerCheats) _playerCheats = new(game, playerCheats);
             else Log.Warning("Player cheat state unavailable", _hud.Layout.PlayerCheatsFailure ?? "Missing player cheat metadata");
@@ -131,6 +133,7 @@ internal sealed class GameMonitor:IDisposable
     {
         Process? game=null;GameSession? session=null;PerformanceMetrics? notice=null;GameProfile? profile=null;
         NativeCheckpointDelay? checkpointDelay=null;
+        var dossierInput = new GameDossierInputWorkaround(message => Log.Information(message));
         GameExecutableInfo? executable=null;
         string observedPath="",version="unknown",lastStatus="";
         bool launchedByLab=false,preexisting=false,lastConnected=false,lastPending=false;
@@ -144,6 +147,7 @@ internal sealed class GameMonitor:IDisposable
                     long now=Environment.TickCount64;var settings=_store.Snapshot();string selectedPath=settings.GamePath;
                     ExpireLaunch(now);
                     if(game is not null&&(!Alive(game)||!selectedPath.Equals(observedPath,StringComparison.OrdinalIgnoreCase))){
+                        dossierInput.Update(false, 0);
                         CloseAdapter(ref checkpointDelay);CloseAdapter(ref session);CloseAdapter(ref notice);game.Dispose();game=null;profile=null;detectAt=0;attachAt=0;
                     }
                     if(!_preview&&game is null&&now>=detectAt){
@@ -193,10 +197,12 @@ internal sealed class GameMonitor:IDisposable
                         Status=GameStatus.Format(Connected,version,preexisting,launchedByLab);
                         if(!Connected){RequiresRestart=false;Features=null;}
                     }else{RequiresRestart=false;Features=null;Status=GameStatus.NotRunning;}
+                    dossierInput.Update(settings.AltTabDossierWorkaroundEnabled, !_preview && CanApplyFeatures ? game!.Id : 0);
                     if(lastGate!=CanApplyFeatures){
                         GameLauncher.WriteLightingControl(_store,CanApplyFeatures);lastGate=CanApplyFeatures;
                     }
                 }catch(Exception e){
+                    dossierInput.Update(false, 0);
                     Log.Warning(e,"Game monitoring");
                     CloseAdapter(ref checkpointDelay);CloseAdapter(ref session);CloseAdapter(ref notice);game?.Dispose();game=null;profile=null;
                     Connected=false;RequiresRestart=false;Features=null;Status=GameStatus.NotRunning;detectAt=Environment.TickCount64+1000;

@@ -1,12 +1,9 @@
 #pragma once
+#include "reflection_schema.h"
 
-// Identity belongs to a map and a generation, never to a reusable pointer alone.
-struct EntityReference {
-    uintptr_t address=0, map=0, slot=0;
-    uint32_t id=0, generation=0;
-    std::string className;
-    explicit operator bool() const { return address!=0; }
-};
+#include "entity_identity.h"
+#include "native_profile.h"
+#include <unordered_set>
 
 static std::string readEntityText(const WallMemory& memory,uintptr_t address,size_t limit=160) {
     std::string text;
@@ -30,7 +27,6 @@ static std::string readEntityClass(const WallMemory& memory,uintptr_t vtable,uin
     return memory.get(info,name)?readEntityText(memory,name,96):std::string{};
 }
 
-enum class EntityStatus { Unavailable, Removed, Disabled, Enabled };
 static EntityStatus volumeCollisionStatus(uint32_t type,uint32_t contents,bool disabled,uint32_t body,bool inWorld,bool trigger,bool shots=false) {
     if(type!=2&&type!=7) return EntityStatus::Unavailable;
     if(disabled||(contents&0x40000000)||!(contents&(trigger?0x4000u:(shots?0x80u:9u)))||body==~0u||!inWorld) return EntityStatus::Disabled;
@@ -66,4 +62,42 @@ static EntityStatus readEntityStatus(const WallMemory& memory,const EntityRefere
         present=inWorld!=0;
     }
     return volumeCollisionStatus(type,contents,disabled!=0,body,present,trigger&&!((contents&0x80u)&&!(contents&9u)),(contents&0x80u)&&!(contents&9u));
+}
+
+static bool enemyTelemetryIdentity(const WallMemory &memory, uintptr_t base, const GameProfile &profile,
+                                   const EntityReference &ref) {
+    struct Entry {
+        uint32_t id, generation;
+        uintptr_t entity, previous, next;
+    } current{};
+
+    uintptr_t system = 0, map = 0, list = 0;
+    uint32_t count = 0;
+    unsigned char removed = 1;
+    return ref && memory.get(base + profile.gameSystemRva, system) && memory.get(system + 0x50, map) &&
+           map == ref.map && memory.get(map + profile.mapEntitiesOffset, list) &&
+           memory.get(map + profile.mapEntitiesOffset + 8, count) && count <= 32768 && ref.slot >= list &&
+           (ref.slot - list) % sizeof(Entry) == 0 && (ref.slot - list) / sizeof(Entry) < count &&
+           memory.get(ref.slot, current) && current.id == ref.id && current.generation == ref.generation &&
+           current.entity == ref.address && memory.get(ref.address + 0xa4, removed) && !removed;
+}
+
+static bool comboChainWeaponClass(std::string type, const GraphLookup &lookup) {
+    std::unordered_set<std::string> seen;
+    uint32_t childSize = 0x200000;
+    for (unsigned depth = 0; depth < 32 && !type.empty(); ++depth) {
+        if (!seen.insert(type).second) {
+            return false;
+        }
+        const auto &schema = lookup(type);
+        if (!schema.complete || !schema.size || schema.size > childSize) {
+            return false;
+        }
+        if (type == "idWeapon") {
+            return true;
+        }
+        childSize = schema.size;
+        type = schema.parent;
+    }
+    return false;
 }

@@ -61,11 +61,27 @@ cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\vulkan_smoke.
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\appearance_tests.cpp /Fo:build\appearance_tests.obj /Fe:bin\AppearanceTests.exe user32.lib /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\viewer_settings_parser_tests.cpp /Fo:build\viewer_settings_parser_tests.obj /Fe:bin\ViewerSettingsParserTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\performance_tests.cpp /Fo:build\performance_tests.obj /Fe:bin\PerformanceTests.exe user32.lib /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\spatial_index_tests.cpp /Fo:build\spatial_index_tests.obj /Fe:bin\SpatialIndexTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\view_geometry_tests.cpp /Fo:build\view_geometry_tests.obj /Fe:bin\ViewGeometryTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\volume_outline_geometry_tests.cpp /Fo:build\volume_outline_geometry_tests.obj /Fe:bin\VolumeOutlineGeometryTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\volume_history_tests.cpp /Fo:build\volume_history_tests.obj /Fe:bin\VolumeHistoryTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\game_timer_math_tests.cpp /Fo:build\game_timer_math_tests.obj /Fe:bin\GameTimerMathTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\projectile_trim_tests.cpp /Fo:build\projectile_trim_tests.obj /Fe:bin\ProjectileTrimTests.exe user32.lib /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\debug_hud_stack_tests.cpp /Fo:build\debug_hud_stack_tests.obj /Fe:bin\DebugHudStackTests.exe user32.lib /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\enemy_telemetry_tests.cpp /Fo:build\enemy_telemetry_tests.obj /Fe:bin\EnemyTelemetryTests.exe user32.lib /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\enemy_bar_math_tests.cpp /Fo:build\enemy_bar_math_tests.obj /Fe:bin\EnemyBarMathTests.exe /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\game_timer_tests.cpp /Fo:build\game_timer_tests.obj /Fe:bin\GameTimerTests.exe user32.lib /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%
@@ -78,6 +94,20 @@ if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\debug_hud_render_tests.cpp /Fo:build\debug_hud_render_tests.obj /Fe:bin\DebugHudRenderTests.exe user32.lib /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\sync_interaction_tests.cpp /Fo:build\sync_interaction_tests.obj /Fe:bin\SyncInteractionTests.exe user32.lib /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\ai_freeze_switch_tests.cpp /Fo:build\ai_freeze_switch_tests.obj /Fe:bin\AiFreezeSwitchTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\ai_freeze_tests.cpp /Fo:build\ai_freeze_tests.obj /Fe:bin\AiFreezeTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\reflection_schema_tests.cpp /Fo:build\reflection_schema_tests.obj /Fe:bin\ReflectionSchemaTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\sync_target_presentation_tests.cpp /Fo:build\sync_target_presentation_tests.obj /Fe:bin\SyncTargetPresentationTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\sync_target_guidance_tests.cpp /Fo:build\sync_target_guidance_tests.obj /Fe:bin\SyncTargetGuidanceTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\sync_target_reader_tests.cpp /Fo:build\sync_target_reader_tests.obj /Fe:bin\SyncTargetReaderTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\sync_target_model_tests.cpp /Fo:build\sync_target_model_tests.obj /Fe:bin\SyncTargetModelTests.exe /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\sync_target_tests.cpp /Fo:build\sync_target_tests.obj /Fe:bin\SyncTargetTests.exe user32.lib /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%

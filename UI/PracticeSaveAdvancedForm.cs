@@ -4,6 +4,9 @@ namespace LabPlus;
 
 internal sealed class PracticeSaveAdvancedForm : LabPlusForm
 {
+    internal override WorkspaceScreenDescription WorkspaceDescription =>
+        new("ARCHIVES AND RECOVERY", "Validated checkpoint archives, diagnostics and recovery.");
+
     private readonly PracticeSaveVault _vault;
     private readonly string _directory;
     private readonly Func<int> _gameProcess;

@@ -1,4 +1,5 @@
 #pragma once
+#include "../src/sync_target_guidance.h"
 
 static void checkBodyPaletteByOccupiedSector() {
     const auto enemies=loadCapturedLimbEnemies();size_t actors=0,cases=0,halves=0,anatomical=0,visibleParts=0;

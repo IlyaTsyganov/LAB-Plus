@@ -6,6 +6,9 @@ namespace LabPlus;
 
 internal sealed class LevelStateForm : LabPlusForm
 {
+    internal override WorkspaceScreenDescription WorkspaceDescription =>
+        new("LEVEL COMPARISON", "Capture and compare observations before and after an action.");
+
     private readonly string _directory;
     private readonly Func<int> _gameProcess;
     private readonly UiAction _captureBefore = UiAction("Capture BEFORE", 145), _captureAfter = UiAction("Capture AFTER", 145);
@@ -33,7 +36,7 @@ internal sealed class LevelStateForm : LabPlusForm
     {
         _directory = directory; _gameProcess = gameProcess;
         Text = "LAB Plus — Level state: before / after"; ClientSize = new Size(1240, 790); MinimumSize = new Size(1100, 700);
-        StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false; AutoScaleMode = AutoScaleMode.Font;
+        StartPosition = FormStartPosition.CenterParent;  AutoScaleMode = AutoScaleMode.Font;
         BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro; Font = LabPlusTheme.Ui(10f);
         var layout = new UiGrid { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 9 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));

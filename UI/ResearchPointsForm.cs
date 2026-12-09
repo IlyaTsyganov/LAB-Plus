@@ -4,6 +4,9 @@ namespace LabPlus;
 
 internal sealed class ResearchPointsForm : LabPlusForm
 {
+    internal override WorkspaceScreenDescription WorkspaceDescription =>
+        new("RESEARCH POINTS", "Keep named observations, notes and archive links.");
+
     private readonly string _directory;
     private readonly Func<int> _gameProcess;
     private readonly BookmarkStore _store;
@@ -30,7 +33,7 @@ internal sealed class ResearchPointsForm : LabPlusForm
     {
         _directory = directory; _gameProcess = gameProcess; _store = new(directory);
         Text = "LAB Plus — Research points & practice presets"; ClientSize = new(1240, 800); MinimumSize = new(1120, 740);
-        StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false; AutoScaleMode = AutoScaleMode.Font;
+        StartPosition = FormStartPosition.CenterParent;  AutoScaleMode = AutoScaleMode.Font;
         BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro; Font = LabPlusTheme.Ui(10f);
         var layout = new UiGrid { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 6 };
         foreach (float height in new[] { 40f, 38f }) layout.RowStyles.Add(new(SizeType.Absolute, height));

@@ -19,6 +19,44 @@ internal static class BrowserChecks
     private static async Task Input(LabPlusForm form, string placeholder, string value)
     { await Script(form, $"(()=>{{const e=[...document.querySelectorAll('input')].find(e=>e.placeholder.startsWith({JsonSerializer.Serialize(placeholder)}));e.value={JsonSerializer.Serialize(value)};e.dispatchEvent(new Event('change',{{bubbles:true}}));}})()"); await Sync(form); }
 
+    private static async Task<WorkspaceMessageForm> WaitForOwnedModal(LabPlusForm owner)
+    {
+        WorkspaceHost[] AllMessages() => Application.OpenForms.OfType<WorkspaceHost>()
+            .Where(host => host.Screen is WorkspaceMessageForm).ToArray();
+        string Describe(WorkspaceHost[] hosts) => JsonSerializer.Serialize(hosts.Select(host => new
+        {
+            host = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(host),
+            screen = host.Screen is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(host.Screen),
+            title = host.Text, message = ((WorkspaceMessageForm)host.Screen!).MessageText.Text,
+            host.Visible, host.Modal, host.IsDisposed,
+            screenDisposed = host.Screen!.IsDisposed,
+            owner = host.Owner is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(host.Owner),
+            expectedOwner = owner.Host is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(owner.Host),
+            ready = host.Presenter?.Ready.IsCompletedSuccessfully == true
+        }));
+
+        for (int attempt = 0; attempt < 400; attempt++)
+        {
+            var raw = AllMessages();
+            // Prewarmed hosts are shown before ShowDialog. WinForms OnLoad can
+            // register that same host again when it enters the modal loop.
+            // Count physical hosts, but still reject two distinct owned dialogs.
+            var candidates = raw.Distinct<WorkspaceHost>(ReferenceEqualityComparer.Instance)
+                .Where(host => !host.IsDisposed && host.Visible && host.Modal &&
+                    ReferenceEquals(host.Owner, owner.Host) && host.Screen is { IsDisposed: false } &&
+                    host.Presenter?.Ready.IsCompletedSuccessfully == true).ToArray();
+            if (candidates.Length > 1)
+                throw new InvalidOperationException("More than one ready modal belongs to the tested screen: " + Describe(raw));
+            if (candidates.Length == 1)
+            {
+                if (raw.Length > 1) Console.WriteLine("Modal candidates (raw registrations): " + Describe(raw));
+                return (WorkspaceMessageForm)candidates.Single().Screen!;
+            }
+            await Task.Delay(50);
+        }
+        throw new TimeoutException("The tested screen did not show a ready owned modal: " + Describe(AllMessages()));
+    }
+
     internal static void Seed(string directory)
     {
         Directory.CreateDirectory(Path.Combine(directory, "research"));
@@ -47,8 +85,7 @@ internal static class BrowserChecks
             await Script(form, "[...document.querySelectorAll('.control-check')].find(e=>e.textContent==='Include position samples').querySelector('input').click()"); await Sync(form);
             Check(Field<UiTable>(research, "_grid").RowCount == 251, "Include samples did not update native data.");
             await Script(form, "[...document.querySelectorAll('button')].find(b=>b.textContent==='Start recording').click()");
-            await Wait(() => Application.OpenForms.OfType<WorkspaceHost>().Select(h=>h.Screen).OfType<WorkspaceMessageForm>().Any());
-            using var dialog = Application.OpenForms.OfType<WorkspaceHost>().Select(h=>h.Screen).OfType<WorkspaceMessageForm>().Single();
+            using var dialog = await WaitForOwnedModal(research);
             await dialog.Workspace!.Ready.WaitAsync(TimeSpan.FromSeconds(20)); await Sync(dialog);
             Check(JsonSerializer.Deserialize<bool>(await Script(dialog, "document.body.innerText.includes('Launch the selected game through LAB Plus first.')")), "Themed modal lost its backend validation message.");
             await Script(dialog, "document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");

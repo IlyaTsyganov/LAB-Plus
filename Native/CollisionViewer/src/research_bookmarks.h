@@ -1,4 +1,5 @@
 #pragma once
+#include "level_identity.h"
 
 struct BookmarkCapture {
     DWORD process=GetCurrentProcessId();

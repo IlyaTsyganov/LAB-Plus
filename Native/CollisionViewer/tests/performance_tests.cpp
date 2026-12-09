@@ -1,4 +1,5 @@
 #include "../src/vulkan_layer.cpp"
+#include "../src/view_geometry.h"
 #include <future>
 
 static void expect(bool value,const char* message) {
@@ -77,14 +78,14 @@ static void geometryBenchmark() {
         float offset=float(i)/1000.f;
         geometry->lines.push_back({-.2f+offset,-.2f,.2f}); geometry->lines.push_back({.2f+offset,-.2f,.2f});
     }
-    world->meshes.resize(meshCount); world->order.resize(meshCount); std::iota(world->order.begin(),world->order.end(),0u);
+    world->meshes.resize(meshCount);
     for(unsigned i=0;i<meshCount;++i) {
         auto& mesh=world->meshes[i]; mesh.kind=1; mesh.geometry=geometry;
         const float bounds[]{-.5f,-.5f,0,.5f,.5f,.8f}; memcpy(mesh.bounds,bounds,sizeof(bounds));
         mesh.matrix[0]=.83f; mesh.matrix[1]=-.23f; mesh.matrix[4]=.23f; mesh.matrix[5]=.83f;
         mesh.matrix[3]=float(i%17)/1000.f; mesh.matrix[7]=float(i%19)/1000.f;
     }
-    buildSpatialNodeFor(world->meshes,world->nodes,world->order,0,meshCount);
+    world->spatial=buildMeshSpatialIndex(world->meshes);
     runtimeRendering=true; runtimeWorld=world; runtimeEntities.reset();
     showCollision=true; showTriggers=showWalls=inspectVolumes=showResearchPath=showVolumeHistory=false; collisionMode=1; radius=40;
     volumeAppearances[0].opacity=.5f;

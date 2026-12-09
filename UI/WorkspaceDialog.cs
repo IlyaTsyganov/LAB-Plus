@@ -12,6 +12,8 @@ internal static class WorkspaceDialog
 internal class WorkspaceMessageForm : LabPlusForm
 {
     internal bool Compact { get; set; }
+    internal override WorkspaceScreenDescription WorkspaceDescription =>
+        base.WorkspaceDescription with { Dialog = true, CompactDialog = Compact };
     internal UiText MessageText { get; private set; } = null!;
     internal WorkspaceMessageForm(string text, string caption, MessageBoxButtons buttons)
         : this(text, caption, buttons switch

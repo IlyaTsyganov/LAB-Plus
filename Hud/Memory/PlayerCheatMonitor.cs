@@ -1,4 +1,3 @@
-using LabPlus.Hud.Overlay;
 using System.Diagnostics;
 
 namespace LabPlus.Hud.Memory {

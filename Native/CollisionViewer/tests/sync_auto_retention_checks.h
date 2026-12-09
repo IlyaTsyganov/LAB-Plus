@@ -1,4 +1,7 @@
 #pragma once
+#include "../src/sync_target_guidance.h"
+#include "../src/sync_geometry_model.h"
+#include "../src/sync_target_model.h"
 
 static SyncTargetFrame automaticPositionFixture() {
     SyncTargetFrame frame;frame.level={0x10000,0x20000,"fixture/auto-position"};frame.entity={0x30000,0x10000,0x40000,1,1,"idAI2"};

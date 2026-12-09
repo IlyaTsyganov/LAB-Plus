@@ -1,31 +1,8 @@
+using LabPlus.Hud.Diagnostics;
+using LabPlus.Hud.Models;
 using System.Text.Json;
 using System.Globalization;
 namespace LabPlus.Hud.Runtime;
-internal sealed class MeterSettings
-{
-    public bool Enabled {get;set;}=true;
-    public int X {get;set;}
-    public int Y {get;set;}=860;
-    public double Size {get;set;}=3;
-    public string Color {get;set;}="#ffffff";
-}
-internal sealed class LabSettings
-{
-    public string GamePath {get;set;}="";
-    public bool LightingFix {get;set;}=true;
-    public bool ModbotFix {get;set;}=true;
-    public bool RemoveCheckpointDelay {get;set;}
-    public bool HideDriverName {get;set;}=true;
-    public bool SpeedometersEnabled {get;set;}=false;
-    public double TintOpacity {get;set;}=100;
-    public bool VerticalShowSign {get;set;}=true;
-    public MeterSettings Current {get;set;}=new(){X=160,Color="#f1f1f1"};
-    public MeterSettings Landing {get;set;}=new(){X=720,Color="#e4ba73"};
-    public MeterSettings Vertical {get;set;}=new(){X=1280,Color="#8ad5e9"};
-    internal const string DefaultGamePath=@"C:\Program Files (x86)\Steam\steamapps\common\DOOMEternal\DOOMEternalx64vk.exe";
-    internal static LabSettings CreateDefaults(Func<string,bool>? fileExists=null)=>new(){GamePath=(fileExists??File.Exists)(DefaultGamePath)?DefaultGamePath:""};
-    internal MeterSettings Meter(string key)=>key switch{"current"=>Current,"landing"=>Landing,"vertical"=>Vertical,_=>throw new ArgumentException("Unknown speedometer")};
-}
 internal sealed class SettingsStore
 {
     internal static readonly JsonSerializerOptions Json=new(){PropertyNamingPolicy=JsonNamingPolicy.CamelCase,WriteIndented=true,PropertyNameCaseInsensitive=true};
@@ -34,13 +11,16 @@ internal sealed class SettingsStore
     internal string DirectoryPath {get;}
     internal string FilePath=>Path.Combine(DirectoryPath,"settings.json");
     internal string ConsoleSettingsPath=>Path.Combine(DirectoryPath,"console.ini");
+    internal static LabSettings CreateDefaults(Func<string,bool>? fileExists = null) =>
+        new() { GamePath = (fileExists ?? File.Exists)(LabSettings.DefaultGamePath) ? LabSettings.DefaultGamePath : "" };
+
     internal SettingsStore(string? directory=null)
     {
         directory??=Environment.GetEnvironmentVariable("LABPLUS_HUD_DATA_DIRECTORY");
         if(directory is not null&&!Path.IsPathFullyQualified(directory))throw new ArgumentException("LABPLUS_HUD_DATA_DIRECTORY must be an absolute path.");
         DirectoryPath=directory??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"labplus/hud");
         Directory.CreateDirectory(DirectoryPath);
-        if(!File.Exists(FilePath)){_value=LabSettings.CreateDefaults();WriteConsoleSettings(_value);return;}
+        if(!File.Exists(FilePath)){_value=CreateDefaults();WriteConsoleSettings(_value);return;}
         if(File.Exists(FilePath))try{var loaded=JsonSerializer.Deserialize<LabSettings>(File.ReadAllText(FilePath),Json)??new();Normalize(loaded);_value=loaded;}catch(Exception ex)when(ex is JsonException or IOException or ArgumentException){Log.Warning(ex,"Could not read saved preferences; original file retained");}
         WriteConsoleSettings(_value);
     }
@@ -51,11 +31,35 @@ internal sealed class SettingsStore
         File.Move(temporary,ConsoleSettingsPath,true);
     }
     internal LabSettings Snapshot(){lock(_gate)return Clone(_value);}
-    internal bool Update(Func<LabSettings,bool> change)
+    internal bool Update(Func<LabSettings,bool> change) => Change(change, persist: true);
+
+    private bool Change(Func<LabSettings,bool> change, bool persist)
     {
-        lock(_gate){var next=Clone(_value);if(!change(next))return false;Normalize(next);var temp=FilePath+".tmp";File.WriteAllText(temp,JsonSerializer.Serialize(next,Json));File.Move(temp,FilePath,true);WriteConsoleSettings(next);_value=next;return true;}
+        lock (_gate)
+        {
+            var next = Clone(_value);
+            if (!change(next)) return false;
+            Normalize(next);
+            if (persist) WriteSettings(next);
+            _value = next;
+            return true;
+        }
     }
-    internal bool Apply(string key,JsonElement value)=>Update(s=>
+
+    // Preview is visible to the live HUD immediately; Save writes the latest state.
+    internal bool Preview(string key, JsonElement value) => Apply(key, value, persist: false);
+    internal void Save() { lock (_gate) WriteSettings(_value); }
+
+    private void WriteSettings(LabSettings value)
+    {
+        string temporary = FilePath + ".tmp";
+        File.WriteAllText(temporary, JsonSerializer.Serialize(value, Json));
+        File.Move(temporary, FilePath, true);
+        WriteConsoleSettings(value);
+    }
+
+    internal bool Apply(string key, JsonElement value) => Apply(key, value, persist: true);
+    private bool Apply(string key, JsonElement value, bool persist) => Change(s =>
     {
         if(key=="gamePath"&&value.ValueKind==JsonValueKind.String){s.GamePath=value.GetString()??"";return true;}
         if(value.ValueKind is JsonValueKind.True or JsonValueKind.False){bool v=value.GetBoolean();switch(key){case "lightingFix":s.LightingFix=v;return true;case "modbotFix":s.ModbotFix=v;return true;case "removeCheckpointDelay":s.RemoveCheckpointDelay=v;return true;case "hideDriverName":s.HideDriverName=v;return true;case "speedometersEnabled":s.SpeedometersEnabled=v;return true;case "verticalShowSign":s.VerticalShowSign=v;return true;}}
@@ -69,7 +73,7 @@ internal sealed class SettingsStore
             case "color" when value.ValueKind==JsonValueKind.String&&ValidColor(value.GetString()):m.Color=value.GetString()!.ToLowerInvariant();return true;
             default:return false;
         }
-    });
+    }, persist);
     internal static bool ValidColor(string? s)=>s?.Length==7&&s[0]=='#'&&s.Skip(1).All(Uri.IsHexDigit);
     private static bool Number(JsonElement e,double min,double max,out double n){n=0;return e.ValueKind==JsonValueKind.Number&&e.TryGetDouble(out n)&&double.IsFinite(n)&&n>=min&&n<=max;}
     private static LabSettings Clone(LabSettings s)=>JsonSerializer.Deserialize<LabSettings>(JsonSerializer.Serialize(s,Json),Json)!;

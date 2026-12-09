@@ -1,23 +1,18 @@
+using LabPlus.Hud.Models;
 namespace LabPlus.Hud.Overlay {
     // Windows x64 ABI adapter. Calls the original HUD renderer, then the game's text renderer.
     // No instructions in a game function are overwritten; only its aligned virtual slot is redirected.
     internal static class NativeSpeedometerCode {
-        internal static readonly string[] Commands = {
-            "labplus_speedometer_show", "labplus_speedometer_x_pos", "labplus_speedometer_y_pos", "labplus_speedometer_size", "labplus_lowhptintopacity",
-            "labplus_speedometer_landing_show", "labplus_speedometer_color", "labplus_speedometer_vertical_show", "labplus_speedometer_sign_vertical"
-        };
         internal const int MailboxOffset = 1536, MailboxStride = 160, NamesOffset = 3072;
         internal static readonly int[] ReadingOffsets = {64, 128, 512};
-        internal const int StateSize = 8192, CallbackStart = 0x800, CallbackStride = 0x200;
-        // Persistent session snapshot, beyond the existing command/name regions.
-        internal const int CvarSessionPointerOffset = StateSize - 8;
+        internal const int CallbackStart = 0x800, CallbackStride = 0x200;
         internal const string Magic = "LPHUD002", LegacyMagic = "LPHUD001";
         internal const int ConsoleReadyOffset = 768, ConsoleFormatOffset = 772, ConsoleTextOffset = 784, ConsoleTextCapacity = 576;
 
         internal static bool CommandNamesMatch(ReadOnlySpan<byte> state, int registeredCount) {
-            if (registeredCount < 0 || registeredCount > Commands.Length || state.Length < StateSize) return false;
+            if (registeredCount < 0 || registeredCount > NativeHudCommands.Names.Count || state.Length < NativeHudState.Size) return false;
             for (int i = 0; i < registeredCount; i++) {
-                byte[] expected = System.Text.Encoding.ASCII.GetBytes(Commands[i] + "\0");
+                byte[] expected = System.Text.Encoding.ASCII.GetBytes(NativeHudCommands.Names[i] + "\0");
                 if (!state.Slice(NamesOffset + i * 0x100, expected.Length).SequenceEqual(expected)) return false;
             }
             return true;
@@ -48,8 +43,8 @@ namespace LabPlus.Hud.Overlay {
             c.Call(original);
             c.Emit("83BBC000000000"); c.Jump("0F8E", "tintHeartbeatDone");
             c.Emit("F0FF8BC0000000"); c.Label("tintHeartbeatDone");
-            c.Emit("48FF4308 837B04"); c.Emit(Commands.Length.ToString("X2")); c.Jump("0F84", "registered");
-            for(int i = 0; i < Commands.Length; i++) {
+            c.Emit("48FF4308 837B04"); c.Emit(NativeHudCommands.Names.Count.ToString("X2")); c.Jump("0F84", "registered");
+            for(int i = 0; i < NativeHudCommands.Names.Count; i++) {
                 // Legacy HUDs already registered the first eight callbacks against
                 // the retained shared state. Only register the added command.
                 if(i < 8) { c.Emit("837B0403"); c.Jump("0F84", $"command{i}Done"); }
@@ -60,7 +55,7 @@ namespace LabPlus.Hud.Overlay {
                 c.Emit("48C744242000000000 C744242802000000"); c.Call(addCommand);
                 if(i < 8) c.Label($"command{i}Done");
             }
-            c.Emit("C74304"); c.Bytes.AddRange(BitConverter.GetBytes(Commands.Length));
+            c.Emit("C74304"); c.Bytes.AddRange(BitConverter.GetBytes(NativeHudCommands.Names.Count));
             c.Label("registered");
             if(print != 0) {
                 // Print on the game's own HUD thread even while the meters are hidden.

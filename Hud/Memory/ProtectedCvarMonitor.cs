@@ -1,4 +1,3 @@
-using LabPlus.Hud.Overlay;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;

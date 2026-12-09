@@ -1,4 +1,5 @@
 #pragma once
+#include "level_identity.h"
 #include "practice_scope.h"
 #include "practice_profile.h"
 static uint64_t encounterEpochMillis();

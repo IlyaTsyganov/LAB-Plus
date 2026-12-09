@@ -30,7 +30,7 @@ internal sealed partial class MainForm
         LabPlusForm screen=name switch
         {
             "Movement lab…"=>_movementLab is {IsDisposed:false}?_movementLab:_movementLab=new MovementLabForm(_settings,_settingsStore.SettingsDirectory,SaveSettings,SelectedGameProcess),
-            "Entity links…"=>_entityGraph is {IsDisposed:false}?_entityGraph:_entityGraph=new EntityGraphForm(_settingsStore.SettingsDirectory,SelectedGameProcess),
+            "Entity links…"=>_entityGraph is {IsDisposed:false}?_entityGraph:_entityGraph=new EntityGraphForm(_settingsStore.SettingsDirectory,SelectedGameProcess,() => _settings.SelectedGamePath),
             "Level state: before / after…"=>_levelStates is {IsDisposed:false}?_levelStates:_levelStates=new LevelStateForm(_settingsStore.SettingsDirectory,SelectedGameProcess),
             "Active encounters…"=>_activeEncounters is {IsDisposed:false}?_activeEncounters:_activeEncounters=new ActiveEncountersForm(_settings,_settingsStore.SettingsDirectory,SaveSettings,SelectedGameProcess),
             "Finisher Visualizer…"=>_finisherVisualizer is {IsDisposed:false}?_finisherVisualizer:_finisherVisualizer=new FinisherVisualizerForm(_settings,_settingsStore.SettingsDirectory,SaveSettings,SelectedGameProcess),

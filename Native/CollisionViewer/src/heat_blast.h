@@ -1,4 +1,5 @@
 #pragma once
+#include "level_identity.h"
 
 struct HeatBlastSample {
     uintptr_t weapon=0;

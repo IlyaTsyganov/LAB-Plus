@@ -1,4 +1,10 @@
 #pragma once
+#include "sync_range_geometry.h"
+#include "sync_aim_geometry.h"
+#include "sync_enemy_display.h"
+#include "sync_aim_parts.h"
+#include "sync_geometry_model.h"
+#include "sync_target_model.h"
 
 // Ordinary player input uses the same priority/nearest selector for GK and
 // QUICK_CHAINSAW. Geometry, aim scopes and sites remain per declaration.

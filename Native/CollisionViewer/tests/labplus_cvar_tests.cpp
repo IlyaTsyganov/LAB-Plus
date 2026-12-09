@@ -79,6 +79,116 @@ struct EngineFixture {
         };
     }
 };
+static LabCvarBackend transientFreezeBackend(EngineFixture& engine) {
+    auto backend=engine.backend();
+    const auto create=backend.create;
+    backend.create=[create](OwnedLabCvar& storage,const LabCvarDefinition& definition) {
+        create(storage,definition);
+        put(storage.object,8+64,int(1|0x10));
+        put(storage.object,8+48,reinterpret_cast<uintptr_t>(storage.initial));
+        put(storage.object,8+56,uintptr_t(0));
+        put(storage.object,8+80,uintptr_t(0));
+    };
+    return backend;
+}
+static void checkAiFreezeSwitchCvar(const MeathookHudApi& api) {
+    expect(!findLabCvarDefinition("labplus_ai_freeze"),"freeze stays outside persisted setting definitions and aliases");
+    LabCvarSystem system{0x1234,1};
+    LabCvarFactory factory{reinterpret_cast<uintptr_t>(&captureCvarConstructor),reinterpret_cast<uintptr_t>(&captureCvarRegistration),1};
+    OwnedLabCvar constructorStorage;
+    std::memcpy(constructorStorage.initial,"0",2);
+    nativeLabCvarBackend(system,factory).create(constructorStorage,aiFreezeSwitchDefinition);
+    expect(constructorCall.flags==(1|0x10)&&!(constructorCall.flags&0x10000)&&constructorCall.minimum==0&&constructorCall.maximum==1&&
+        constructorCall.completions&&!strcmp(constructorCall.completions[0],"0")&&!strcmp(constructorCall.completions[1],"1")&&!constructorCall.callback,
+        "transient freeze uses verified native BOOL/NOCHEAT, non-archive flags, 0/1 completion and no unverified engine callback");
+    EngineFixture engine;
+    TransientAiFreezeCvar control;
+    std::vector<int> queued;
+    expect(control.initializeBackend(api,transientFreezeBackend(engine),[&](int value) { queued.push_back(value); })&&control.ready()&&
+        engine.creates==1&&engine.number("labplus_ai_freeze")==0&&engine.defaults.at("labplus_ai_freeze")==0,
+        "separate process-local boolean registers with default OFF and no settings/pipe transport");
+    const auto variable=engine.names.at("labplus_ai_freeze");
+    uintptr_t description=0,reset=0,completions=0;
+    const WallMemory memory;
+    expect(memory.get(variable+8+56,description)&&description==reinterpret_cast<uintptr_t>(aiFreezeSwitchDefinition.description)&&
+        readEntityText(memory,description,512)==aiFreezeSwitchDefinition.description&&
+        memory.get(variable+8+48,reset)&&readEntityText(memory,reset,16)=="0"&&
+        memory.get(variable+8+80,completions)&&completions==reinterpret_cast<uintptr_t>(labCvarValueCompletions(aiFreezeSwitchDefinition)),
+        "late-created stripped native query metadata retains the full description, default OFF and 0/1 completion in owned storage");
+    expect(std::strstr(aiFreezeSwitchDefinition.description,"1 pauses AI Think and movement")&&
+        std::strstr(aiFreezeSwitchDefinition.description,"0 restores captured original values")&&
+        std::strstr(aiFreezeSwitchDefinition.description,"not observed success")&&
+        std::strstr(aiFreezeSwitchDefinition.description,"labplus_ai_freeze_status"),
+        "bare native query explains ON/OFF semantics and directs observed-state queries to the separate status command");
+    control.poll(api,true);
+    expect(queued.empty(),"default native freeze does not enqueue a request");
+    engine.change("labplus_ai_freeze",1);
+    control.poll(api,true);
+    control.feedback(api,{true,false,true,false,"waiting for gameplay"},true);
+    expect(queued==std::vector<int>{1}&&engine.number("labplus_ai_freeze")==1&&control.status().find("observed=no")!=std::string::npos&&
+        control.status().find("pending=yes")!=std::string::npos,"native toggle feeds the request queue and preserves pending ON separately from observed state");
+    control.feedback(api,{true,true,false,false,"both gates observed"},true);
+    expect(control.status().find("observed=yes")!=std::string::npos,"native status reports the feature owner's observed feedback");
+    engine.change("labplus_ai_freeze",0);
+    control.poll(api,true);
+    control.feedback(api,{false,false,true,false,"restoration pending"},true);
+    expect(queued.back()==0&&engine.number("labplus_ai_freeze")==0&&control.status().find("pending=yes")!=std::string::npos,
+        "native toggle OFF requests grouped release without claiming restoration complete");
+    engine.change("labplus_ai_freeze",1);
+    control.poll(api,true);
+    control.feedback(api,{false,false,false,true,"request refused"},true);
+    const auto afterRejection=queued.size();
+    control.poll(api,true);
+    expect(engine.number("labplus_ai_freeze")==0&&queued.size()==afterRejection&&control.status().find("failed=yes")!=std::string::npos,
+        "refused ON mirrors OFF without sending a persistence request or echoing another AI request");
+    engine.change("labplus_ai_freeze",1);
+    control.poll(api,true);
+    engine.change("labplus_ai_freeze",0);
+    const auto writes=engine.writes;
+    control.feedback(api,{true,false,true,false,"older ON feedback"},true);
+    expect(engine.number("labplus_ai_freeze")==0&&engine.writes==writes,"newer native input is not overwritten by older feature feedback");
+    control.poll(api,true);
+    expect(queued.back()==0,"newer OFF is delivered on the following game callback");
+    engine.change("labplus_ai_freeze",1);
+    control.poll(api,false);
+    control.feedback(api,{false,false,true,false,"companion closed"},false);
+    expect(queued.back()==0&&engine.number("labplus_ai_freeze")==0,"companion loss resets only transient input and requests safe release");
+    engine.change("labplus_ai_freeze",1);
+    control.poll(api,true);
+    const auto beforeForeign=engine.writes;
+    engine.names["labplus_ai_freeze"]=engine.names.at("com_debugHUD");
+    control.feedback(api,{false,false,true,false,"release"},true);
+    expect(control.blocked()&&!control.ready()&&engine.writes==beforeForeign&&queued.back()==0,
+        "foreign cvar rebinding is preserved and cannot strand the feature owner's release request");
+    EngineFixture conflict;
+    conflict.names["labplus_ai_freeze"]=conflict.names.at("com_debugHUD");
+    TransientAiFreezeCvar foreign;
+    expect(!foreign.initializeBackend(api,transientFreezeBackend(conflict),[](int) {})&&foreign.blocked()&&conflict.creates==0&&conflict.writes==0,
+        "preexisting freeze cvar is never adopted, recreated or overwritten");
+    EngineFixture rejected;
+    TransientAiFreezeCvar failed;
+    std::vector<int> refused;
+    expect(failed.initializeBackend(api,transientFreezeBackend(rejected),[&](int value) { refused.push_back(value); }),"rejected setter fixture initialization");
+    rejected.change("labplus_ai_freeze",1);
+    failed.poll(api,true);
+    rejected.writeWorks=false;
+    failed.feedback(api,{false,false,false,true,"refused ON"},true);
+    expect(failed.blocked()&&refused.back()==0,"failed native mirror delivery requests release rather than silently keeping AI frozen");
+    EngineFixture torn;
+    TransientAiFreezeCvar mismatched;
+    std::vector<int> invalid;
+    expect(mismatched.initializeBackend(api,transientFreezeBackend(torn),[&](int value) { invalid.push_back(value); }),"torn boolean fixture initialization");
+    torn.change("labplus_ai_freeze",1,"0");
+    mismatched.poll(api,true);
+    expect(mismatched.blocked()&&invalid==std::vector<int>{0},"integer/string mismatch never requests ON and queues guarded restoration");
+    EngineFixture changedFlags;
+    TransientAiFreezeCvar unprotected;
+    std::vector<int> restored;
+    expect(unprotected.initializeBackend(api,transientFreezeBackend(changedFlags),[&](int value) { restored.push_back(value); }),"changed flags fixture initialization");
+    put(reinterpret_cast<void*>(changedFlags.names.at("labplus_ai_freeze")),8+64,int(1));
+    unprotected.poll(api,true);
+    expect(unprotected.blocked()&&restored==std::vector<int>{0},"removed NOCHEAT flag invalidates the process-only boolean contract");
+}
 static void checkSettingsCommands(const MeathookHudApi& api,const std::wstring& ini) {
     std::unordered_set<std::string> registered;
     auto exists=[&](const char* name) { return registered.count(name)!=0; };
@@ -115,6 +225,9 @@ static void checkSettingsCommands(const MeathookHudApi& api,const std::wstring& 
     expect(!printLabSettingQuery(api,{"labplus_viewer_show","1"},ini)&&commands==0,"set requests are not swallowed by the query handler");
     registered.clear();
     expect(registerLabConsoleCommands(false,exists,add),"audited cvar backend keeps action commands separate");
+    expect(!registered.count("labplus_ai_freeze")&&registered.count("labplus_ai_freeze_status")&&
+        validLabArguments({"labplus_ai_freeze_status"})&&!validLabArguments({"labplus_ai_freeze_status","1"}),
+        "native freeze boolean never receives a shadowing action command; rich status is a separate zero-argument command");
     for(const auto& definition:nativeLabCvarDefinitions()) expect(!registered.count(definition.name),"canonical and short native cvars never get duplicate command registrations");
     expect(findLabCvarDefinition("labplus_viewer")&&registered.count("labplus_encounters"),"viewer supports engine toggle while the encounter-list command retains its meaning");
     for(const char* name:{"labplus_enemies","labplus_enemy_hp_bars","labplus_position","labplus_angles","labplus_timers","labplus_techs"}) {
@@ -227,9 +340,170 @@ static void checkTriggerValueQueries(const MeathookHudApi& api,const std::wstrin
     expect(!printLabTriggerQuery(api,{"labplus_trigger_set","idTrigger","0"},ini)&&!printLabTriggerQuery(api,{"labplus_trigger_set","idTrigger;quit"},ini),
         "value writes and invalid classes are not swallowed by the query handler");
 }
+static uintptr_t aiGateBinding = 0;
+static unsigned aiGateWrites = 0;
+static void* captureAiGateFind(void*, const char*) { return reinterpret_cast<void*>(aiGateBinding); }
+static void captureAiGateSet(void*, const char* name, const char* text, int) {
+    ++aiGateWrites;
+    auto* variable = reinterpret_cast<void*>(aiGateBinding);
+    uintptr_t data = 0; memcpy(&data, variable, sizeof(data));
+    put(reinterpret_cast<void*>(data), 0, reinterpret_cast<uintptr_t>(text));
+    put(reinterpret_cast<void*>(data), 8, atoi(text));
+    expect(!strcmp(name, "ai_enablePhysics"), "AI gate setter addresses only the verified configuration name");
+}
+// Exercises the actual process-global cvar adapter against synthetic owned
+// memory and captured setter callbacks. No game code/process is executed.
+static void checkAiFreezeCvarAdapter() {
+    auto address=[](auto& bytes) { return reinterpret_cast<uintptr_t>(bytes.data()); };
+    size_t profilesChecked = 0;
+    for (const auto* selected : kGameProfiles) {
+        const auto& profile = *selected;
+        const auto* native = aiFreezeNativeProfile(profile.timestamp, profile.imageSize);
+        expect(native && native->guards && native->guardCount && native->thinkCvar && native->physicsCvar &&
+            native->thinkCvar != native->physicsCvar && native->cvarVtable && native->find && native->set,
+            "every supported patch has distinct audited AI consumer globals and cvar API guards");
+        // Keep only this patch's addressable static globals, not a loaded retail
+        // image. Each allocation is released before moving to the next profile.
+        const auto imageBytes = std::max(native->thinkCvar, native->physicsCvar) + sizeof(uintptr_t);
+        std::vector<unsigned char> image(imageBytes), system(64);
+        auto base = address(image);
+        std::vector<unsigned char> cvarData(112), thinkData(112), foreignCvar(8), foreignData(112);
+        const auto variable = base + native->physicsCvar;
+        put(image.data(), native->physicsCvar, address(cvarData));
+        put(image.data(), native->thinkCvar, address(thinkData));
+        put(cvarData.data(), 0, reinterpret_cast<uintptr_t>("1")); put(cvarData.data(), 8, 1);
+        put(cvarData.data(), 40, reinterpret_cast<uintptr_t>("ai_enablePhysics"));
+        put(cvarData.data(), 64, 1);
+        put(thinkData.data(), 0, reinterpret_cast<uintptr_t>("1")); put(thinkData.data(), 8, 1);
+        put(thinkData.data(), 40, reinterpret_cast<uintptr_t>("ai_enable"));
+        put(thinkData.data(), 64, 1);
+        LabCvarSystem cvarSystem{address(system), reinterpret_cast<uintptr_t>(&captureAiGateFind)};
+        LabCvarFactory cvarFactory{1, 1, reinterpret_cast<uintptr_t>(&captureAiGateSet)};
+        auto cvar = readAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, "ai_enablePhysics");
+        auto think = readAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, "ai_enable");
+        expect(cvar && cvar->number == 1 && cvar->variable == variable && cvar->data == address(cvarData),
+            "AI gate adapter captures exact static object/data/name/value ABI");
+        expect(think && think->number == 1 && think->variable == base + native->thinkCvar &&
+            think->data == address(thinkData) && think->variable != cvar->variable && think->data != cvar->data,
+            "Think and physics snapshots bind their own named consumer objects and data, independently on every patch");
+        expect(!readAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, "ai_enablePhysics ") &&
+            !readAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, "timescale"),
+            "only the two exact audited AI names may resolve static consumer globals");
+        put(thinkData.data(), 40, reinterpret_cast<uintptr_t>("ai_enablePhysics"));
+        expect(!readAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, "ai_enable"),
+            "a consumer address alone cannot substitute for its exact reflected cvar name");
+        put(thinkData.data(), 40, reinterpret_cast<uintptr_t>("ai_enable"));
+        aiGateBinding = variable; aiGateWrites = 0;
+        expect(deliverAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, cvarFactory, "ai_enablePhysics", *cvar, "0") && aiGateWrites == 1,
+            "AI gate uses the existing native SetString ABI instead of writing engine storage");
+        auto disabled = readAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, "ai_enablePhysics");
+        expect(disabled && disabled->number == 0 && disabled->sameIdentity(*cvar), "AI gate setter delivery requires observed zero before readiness");
+        auto untouchedThink = readAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, "ai_enable");
+        expect(untouchedThink && untouchedThink->number == 1 && untouchedThink->sameIdentity(*think),
+            "physics delivery cannot alias the separate Think consumer");
+        put(foreignCvar.data(), 0, address(foreignData)); put(foreignData.data(), 0, reinterpret_cast<uintptr_t>("0"));
+        put(foreignData.data(), 8, 0); put(foreignData.data(), 40, reinterpret_cast<uintptr_t>("ai_enablePhysics"));
+        put(foreignData.data(), 64, 1);
+        // Normal duplicate registration can return a distinct canonical object
+        // whose data is shared by the static consumers (verified RegisterStaticVar).
+        put(foreignCvar.data(), 0, address(cvarData));
+        aiGateBinding = address(foreignCvar);
+        auto alias = readAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, "ai_enablePhysics", aiGateBinding);
+        expect(alias && alias->bindingSupported && alias->data == cvar->data && alias->variable != cvar->variable,
+            "canonical aliases are supported only through the exact shared consumer data block");
+        expect(deliverAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, cvarFactory, "ai_enablePhysics", *alias, "1") && aiGateWrites == 2,
+            "native canonical alias setter updates the same static consumer data");
+        put(cvarData.data(), 8, 0); put(cvarData.data(), 0, reinterpret_cast<uintptr_t>("0"));
+        put(foreignCvar.data(), 0, address(foreignData));
+        aiGateBinding = address(foreignCvar);
+        expect(!deliverAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, cvarFactory, "ai_enablePhysics", *disabled, "1") && aiGateWrites == 2,
+            "changed engine Find binding with same name cannot mutate a foreign object");
+        auto foreign = readAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, "ai_enablePhysics", aiGateBinding);
+        expect(foreign && !foreign->bindingSupported && !foreign->sameIdentity(*disabled), "foreign binding is observable for release, never eligible as an original baseline");
+        aiGateBinding = variable;
+        put(cvarData.data(), 8, 1); put(cvarData.data(), 0, reinterpret_cast<uintptr_t>("1"));
+        expect(!deliverAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, cvarFactory, "ai_enablePhysics", *disabled, "1") && aiGateWrites == 2,
+            "externally changed AI gate value is preserved at the final setter boundary");
+        put(cvarData.data(), 8, 0); put(cvarData.data(), 0, reinterpret_cast<uintptr_t>("0"));
+        put(cvarData.data(), 64, 0x10001);
+        auto archived = readAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, "ai_enablePhysics");
+        expect(archived && archived->known() && !archived->bindingSupported &&
+            !deliverAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, cvarFactory, "ai_enablePhysics", *disabled, "1") && aiGateWrites == 2,
+            "archive-enabled AI data remains observable but cannot receive a setter call");
+        put(cvarData.data(), 64, 2);
+        auto wrongType = readAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, "ai_enablePhysics");
+        expect(wrongType && wrongType->known() && !wrongType->bindingSupported &&
+            !deliverAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, cvarFactory, "ai_enablePhysics", *disabled, "1") && aiGateWrites == 2,
+            "a renamed integer/nonboolean cvar cannot borrow the audited AI boolean setter path");
+        put(cvarData.data(), 64, 1);
+        auto flagRecovery = readAiFreezeCvarValue(WallMemory{}, base, profile, cvarSystem, "ai_enablePhysics");
+        expect(flagRecovery && flagRecovery->bindingSupported,
+            "native AI boolean flags need no NOCHEAT bit and recover only when nonarchive boolean binding is proven");
+        auto unknown = profile;
+        ++unknown.timestamp;
+        std::string failure;
+        expect(!aiFreezeCodeMatches(WallMemory{},base,unknown,&failure)&&failure.find("Unsupported game version")!=std::string::npos &&
+            !readAiFreezeCvarValue(WallMemory{}, base, unknown, cvarSystem, "ai_enable") &&
+            !readAiFreezeCvarValue(WallMemory{}, base, unknown, cvarSystem, "ai_enablePhysics") &&
+            !aiFreezeCvarCodeMatches(WallMemory{}, base, unknown),
+            "unsupported patch diagnostics name version before reading/calling native code");
+        unknown = profile;
+        ++unknown.imageSize;
+        expect(!aiFreezeCodeMatches(WallMemory{},base,unknown,&failure)&&failure.find("Unsupported game version")!=std::string::npos &&
+            !readAiFreezeCvarValue(WallMemory{}, base, unknown, cvarSystem, "ai_enable") &&
+            !readAiFreezeCvarValue(WallMemory{}, base, unknown, cvarSystem, "ai_enablePhysics") &&
+            !aiFreezeCvarCodeMatches(WallMemory{}, base, unknown),
+            "a changed image size cannot borrow any supported patch's cvar globals or acquisition/release guards");
+        unknown = profile;
+        ++unknown.gameSystemRva;
+        expect(!aiFreezeRuntimeProfile(unknown), "AI mutating adapter preserves the exact native game-system layout guard");
+        unknown = profile;
+        ++unknown.fingerprintRva;
+        expect(!aiFreezeRuntimeProfile(unknown), "AI adapter cannot substitute another native executable fingerprint");
+        std::ostringstream expectedGuard;
+        expectedGuard << "RVA 0x" << std::hex << native->guards[0].rva;
+        expect(!aiFreezeCodeMatches(WallMemory{},base,profile,&failure)&&failure.find(expectedGuard.str())!=std::string::npos,
+            "modified native consumer diagnostics identify exact failed guard");
+        printf("PASS: actual AI cvar adapter static/Think/physics/alias/foreign/diagnostic boundaries: %s\n", profile.name);
+        ++profilesChecked;
+    }
+    expect(profilesChecked == std::size(kGameProfiles), "AI adapter fixture covers every configured native profile");
+    GraphType schema;
+    schema.complete = true; schema.size = 0x10000;
+    schema.fields.push_back({"flameBelchNextUseTime", "idTypesafeTime < long long , gameTimeUnique_t , 999960 >", "", 0x6628, 8});
+    for (uint32_t offset : {0x6628u, 0x6c28u, 0x6f58u, 0x71d0u, 0x71e8u, 0x72a8u, 0x72c0u, 0x7300u}) {
+        schema.fields[0].offset = offset;
+        expect(aiFreezeClockOffset(schema) == offset, "acquisition clock accepts the exact reflected field instead of a retail-1.1 offset");
+    }
+    schema.fields[0].offset = UINT32_MAX;
+    expect(!aiFreezeClockOffset(schema), "clock field arithmetic is widened before bounds validation");
+    schema.fields[0].offset = schema.size - 7;
+    expect(!aiFreezeClockOffset(schema), "clock field cannot cross the reflected player size");
+    schema.fields[0].offset = 0x6628;
+    schema.fields[0].type = "idTypesafeTime < long long , realTimeUnique_t , 999960 >";
+    expect(!aiFreezeClockOffset(schema), "real-time fields cannot authorize gameplay acquisition");
+    schema.fields[0].type = "idTypesafeTime < long long , gameTimeUnique_t , 1000000 >";
+    expect(!aiFreezeClockOffset(schema), "another tick frequency cannot borrow the audited game-clock domain");
+    schema.fields[0].type = "idTypesafeTime < long long , gameTimeUnique_t , 999960 >";
+    schema.fields[0].ops = "*";
+    expect(!aiFreezeClockOffset(schema), "pointer timer fields are not inline gameplay clock evidence");
+    schema.fields[0].ops.clear(); schema.fields[0].size = 4;
+    expect(!aiFreezeClockOffset(schema), "truncated timer fields cannot authorize acquisition");
+    schema.fields[0].size = 8; schema.complete = false;
+    expect(!aiFreezeClockOffset(schema), "incomplete reflection remains unavailable");
+    schema.complete = true; schema.size = 0x200001;
+    expect(!aiFreezeClockOffset(schema), "oversized player reflection is not trusted");
+    schema.size = 0;
+    expect(!aiFreezeClockOffset(schema), "empty player reflection is not trusted");
+    schema.size = 0x10000; schema.fields.clear();
+    expect(!aiFreezeClockOffset(schema), "missing clock field cannot be replaced with a guessed offset");
+    puts("PASS: native AI adapter on all supported profiles and bounded reflected acquisition-clock selection (synthetic memory only)");
+}
 int main() {
+    checkAiFreezeCvarAdapter();
     MeathookHudApi api{}; api.consolePrint=print; api.executeCommand=execute;
     checkNativeCvarDescriptionsAndCompletion();
+    checkAiFreezeSwitchCvar(api);
     auto temporary=std::filesystem::temp_directory_path()/(L"labplus-Cvar-Test-"+std::to_wstring(GetCurrentProcessId()));
     std::filesystem::create_directories(temporary); auto ini=(temporary/L"viewer.ini").wstring();
     auto setSaved=[&](const wchar_t* key,const wchar_t* value) { expect(WritePrivateProfileStringW(L"Viewer",key,value,ini.c_str())!=0,"isolated saved setting"); };

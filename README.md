@@ -68,6 +68,32 @@ Visit the [Wiki](https://github.com/IlyaTsyganov/LAB-Plus/wiki) for detailed ins
 
 Found a bug or have a suggestion? Open an [issue on GitHub](https://github.com/IlyaTsyganov/LAB-Plus/issues).
 
+## Development
+
+Start with [BUILD.md](BUILD.md) for an isolated preview, prerequisites and checks.
+[AGENTS.md](AGENTS.md) gives coding rules and practical examples for contributors
+and AI agents, based on the refactored code.
+[ARCHITECTURE.md](ARCHITECTURE.md) maps components and ownership;
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to make and review a change.
+The [refactoring plan](docs/refactoring-plan.md) tracks the current branch stack
+and acceptance work. [Performance reports](docs/performance.md) state their
+workloads and measurement limits.
+
+Stable releases are built from `main`. Ongoing development uses
+`codex/refactored-experimental`, including the component boundaries and
+development guidance described above.
+
+The [user feedback acceptance record](docs/user-feedback-acceptance.md) describes
+executable installation profiles, the optional Windows 11 dossier workaround,
+AI-freeze investigation and vector Entity Links with current-level source text.
+It distinguishes automated checks from subsequent gameplay acceptance.
+
+Every pull request, including a draft or a PR into a refactoring branch, runs
+**Pull request checks / Windows build and fixtures**. It builds the native code,
+runs architecture and behavioral fixtures and validates the runtime package.
+Its token has read-only access. Browser/GPU and real-game acceptance are separate
+checks; a PR check does not publish a release.
+
 ## Purpose & Disclaimer
 
 LAB Plus is developed exclusively for educational, research and practice purposes, with a particular focus on understanding DOOM Eternal's game mechanics and improving speedrunning knowledge and techniques.

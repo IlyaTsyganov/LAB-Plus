@@ -1,14 +1,15 @@
+using LabPlus.Hud.Diagnostics;
+using LabPlus.Hud.Models;
 using LabPlus.Hud.Memory;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
-using LabPlus.Hud.Runtime;
 
 namespace LabPlus.Hud.Overlay {
     internal sealed class NativeSpeedometer : IDisposable {
         private readonly Process _game;
         private readonly IntPtr _state;
-        private readonly int[] _sequences = new int[NativeSpeedometerCode.Commands.Length];
+        private readonly int[] _sequences = new int[NativeHudCommands.Names.Count];
         private readonly Queue<string> _consoleMessages = new();
         private bool _tintAttached, _tintAttachFailed;
         private readonly LowHealthTintTarget _tintTarget;
@@ -17,7 +18,7 @@ namespace LabPlus.Hud.Overlay {
         internal bool TintAttached => _tintAttached;
         private readonly float _glyphWidth, _glyphHeight;
         internal const int ModuleSize11 = 492113920;
-        internal bool CommandsRegistered => _game.ReadValue<int>(_state + 4) == NativeSpeedometerCode.Commands.Length;
+        internal bool CommandsRegistered => _game.ReadValue<int>(_state + 4) == NativeHudCommands.Names.Count;
         internal long RenderCount => _game.ReadValue<long>(_state + 8);
         internal IntPtr State => _state;
         internal NativeGameLayout Layout => _layout;
@@ -61,12 +62,12 @@ namespace LabPlus.Hud.Overlay {
                         // The engine retains pointers to registered names and
                         // hashes them at registration. Renaming those buffers
                         // in place would leave the command registry inconsistent.
-                        var retained = game.ReadBytes(state, NativeSpeedometerCode.StateSize);
+                        var retained = game.ReadBytes(state, NativeHudState.Size);
                         if(retained == null || !NativeSpeedometerCode.CommandNamesMatch(retained,
-                            magic == NativeSpeedometerCode.LegacyMagic ? 8 : NativeSpeedometerCode.Commands.Length))
+                            magic == NativeSpeedometerCode.LegacyMagic ? 8 : NativeHudCommands.Names.Count))
                             throw new NotSupportedException("Restart the game once through this LAB Plus build to load the renamed console commands.");
                         byte[] descriptions = CreateState();
-                        for(int i = 0; i < NativeSpeedometerCode.Commands.Length; i++) game.WriteBytes(state + NativeSpeedometerCode.NamesOffset + i * 0x100, descriptions.AsSpan(NativeSpeedometerCode.NamesOffset + i * 0x100, 256).ToArray());
+                        for(int i = 0; i < NativeHudCommands.Names.Count; i++) game.WriteBytes(state + NativeSpeedometerCode.NamesOffset + i * 0x100, descriptions.AsSpan(NativeSpeedometerCode.NamesOffset + i * 0x100, 256).ToArray());
                         if(magic == NativeSpeedometerCode.Magic) return new NativeSpeedometer(game, state, layout);
                         // Install new code in a separate allocation; keep the old
                         // callbacks/state alive for registered commands and readers.
@@ -87,7 +88,7 @@ namespace LabPlus.Hud.Overlay {
                 byte[] code = NativeSpeedometerCode.Render(allocation.ToInt64(), state.ToInt64(), (image + layout.Render).ToInt64(),
                     (image + layout.Draw).ToInt64(), (image + layout.Width).ToInt64(), (image + layout.Height).ToInt64(), commandSystem.ToInt64(), addCommand.ToInt64(), (image + layout.Print).ToInt64());
                 if(!game.WriteBytes(allocation, code)) throw new InvalidOperationException("Cannot write the HUD adapter");
-                for(int i = 0; i < NativeSpeedometerCode.Commands.Length; i++)
+                for(int i = 0; i < NativeHudCommands.Names.Count; i++)
                     if(!game.WriteBytes(allocation + NativeSpeedometerCode.CallbackStart + i * NativeSpeedometerCode.CallbackStride,
                         NativeSpeedometerCode.Command((state + NativeSpeedometerCode.MailboxOffset + i * NativeSpeedometerCode.MailboxStride).ToInt64(), i == 6 ? 4 : 2))) throw new InvalidOperationException("Cannot initialize console commands");
                 if(!game.VirtualProtect(allocation, 8192, MemPageProtect.PAGE_EXECUTE_READ) ||
@@ -126,7 +127,7 @@ namespace LabPlus.Hud.Overlay {
         }
 
         internal static byte[] CreateState() {
-            var data = new byte[NativeSpeedometerCode.StateSize];
+            var data = new byte[NativeHudState.Size];
             BitConverter.GetBytes(384f).CopyTo(data, 16);
             BitConverter.GetBytes(48f).CopyTo(data, 20);
             BitConverter.GetBytes(1920f).CopyTo(data, 56);
@@ -136,8 +137,8 @@ namespace LabPlus.Hud.Overlay {
             for(int i = 0; i < 8; i++) BitConverter.GetBytes(1f).CopyTo(data, 384 + i * 4);
             Encoding.ASCII.GetBytes(NativeSpeedometerCode.Magic).CopyTo(data, 48);
             Encoding.ASCII.GetBytes("%s\0").CopyTo(data, NativeSpeedometerCode.ConsoleFormatOffset);
-            for(int i = 0; i < NativeSpeedometerCode.Commands.Length; i++) {
-                Encoding.ASCII.GetBytes(NativeSpeedometerCode.Commands[i]).CopyTo(data, NativeSpeedometerCode.NamesOffset + i * 0x100);
+            for(int i = 0; i < NativeHudCommands.Names.Count; i++) {
+                Encoding.ASCII.GetBytes(NativeHudCommands.Names[i]).CopyTo(data, NativeSpeedometerCode.NamesOffset + i * 0x100);
                 string help = i == 4 ? "<0..100>: low-health red tint opacity; 100 restores original opacity" :
                     i == 8 ? "<0|1>: vertical direction sign; 1=+up/-down, 0=magnitude" :
                     i == 7 ? "<0|1>: include vertical speed" :

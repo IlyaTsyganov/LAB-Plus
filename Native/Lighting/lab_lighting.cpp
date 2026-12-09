@@ -29,7 +29,7 @@ bool supportedImage(){
     for(auto i:audited)if(nt->FileHeader.TimeDateStamp==i.timestamp&&nt->OptionalHeader.SizeOfImage==i.size&&std::memcmp(base+i.rva,prefix,sizeof(prefix))==0)return true;return false;
 }
 bool enabled(){
-    ULONGLONG now=GetTickCount64(),next=nextRead.load();if(now>=next&&nextRead.compare_exchange_strong(next,now+200)){
+    ULONGLONG now=GetTickCount64(),next=nextRead.load();if(now>=next&&nextRead.compare_exchange_strong(next,now+100)){
         wchar_t opt[4]{};bool value=GetEnvironmentVariableW(L"LABPLUS_HUD_LIGHTING_FIX",opt,4)==1&&opt[0]==L'1';
         wchar_t path[32768]{};DWORD n=GetEnvironmentVariableW(L"LABPLUS_HUD_DATA_DIRECTORY",path,32768);bool live=false;
         if(n>0&&n<32768){

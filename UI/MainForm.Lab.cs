@@ -8,6 +8,7 @@ internal sealed partial class MainForm
     private Hud.Runtime.SettingsStore _hudStore = null!;
     private Hud.Runtime.GameMonitor _hudMonitor = null!;
     private bool _labClosing;
+    private bool _labGamePathDirty;
 
     private void InitializeLabFeatures()
     {
@@ -21,7 +22,7 @@ internal sealed partial class MainForm
             try { BeginInvoke(() => { if (!_labClosing && !IsDisposed) Workspace?.Publish(); }); }
             catch (InvalidOperationException) { /* The native host has finished closing. */ }
         };
-        FormClosing += (_, _) => { _labClosing = true; _launchCancellation.Cancel(); };
+        FormClosing += (_, e) => { if (!e.Cancel) { _labClosing = true; _launchCancellation.Cancel(); } };
         FormClosed += (_, _) =>
         {
             _labClosing = true;
@@ -39,30 +40,33 @@ internal sealed partial class MainForm
         if (Host is not null) Host.Location = new Point(Math.Clamp(Host.Left,area.Left,Math.Max(area.Left,area.Right-Host.Width)),Math.Clamp(Host.Top,area.Top,Math.Max(area.Top,area.Bottom-Host.Height)));
     }
 
-    private void SyncLabGamePath()
+    private void SuspendMismatchedLabGamePath()
     {
-        if (_hudStore.Snapshot().GamePath == _settings.GameExecutablePath) return;
-        _hudStore.Update(s => { s.GamePath = _settings.GameExecutablePath; return true; });
+        var current = _hudStore.Snapshot();
+        if (current.GamePath == _settings.SelectedGamePath &&
+            current.AltTabDossierWorkaroundEnabled == _settings.AltTabDossierWorkaroundEnabled) return;
+        // A failed settings export must not leave the monitor attached to the
+        // previous installation. The existing deferred-save operation retries it.
+        _labGamePathDirty = true;
+        _hudStore.Preview("gamePath", JsonSerializer.SerializeToElement(""));
     }
 
-    private void ConfigureLabLaunch(ProcessStartInfo start)
+    private void SyncLabGamePath()
     {
-        // Keep lighting in one layer: the controllable LAB implementation.
-        start.Environment[Game.LightingFixPolicy.EnvironmentVariable] = "0";
-        var settings = _hudStore.Snapshot();
-        start.Environment.TryGetValue("VK_INSTANCE_LAYERS", out string? inheritedLayers);
-        start.Environment["VK_INSTANCE_LAYERS"] = string.Join(';',(inheritedLayers??"").Split(';',StringSplitOptions.RemoveEmptyEntries).Where(layer=>layer!="VK_LAYER_LABPLUS_lighting"));
-        start.Environment["LABPLUS_HUD_LIGHTING_FIX"] = "0";
-        if (Game.LightingFixPolicy.CanUse(settings.GamePath))
+        var current = _hudStore.Snapshot();
+        if (!_labGamePathDirty && current.GamePath == _settings.SelectedGamePath &&
+            current.AltTabDossierWorkaroundEnabled == _settings.AltTabDossierWorkaroundEnabled) return;
+        _hudStore.Update(s =>
         {
-            // Eligible NVIDIA builds can toggle the preloaded correction live.
-            settings.LightingFix = true;
-            string folder = Hud.Runtime.GameLauncher.PrepareLighting(_hudStore);
-            var hudStart = Hud.Runtime.GameLauncher.CreateStartInfo(settings, _hudStore.DirectoryPath, folder);
-            foreach (var key in new[] { "VK_INSTANCE_LAYERS", "VK_LAYER_PATH", "LABPLUS_HUD_DATA_DIRECTORY", "LABPLUS_HUD_LIGHTING_FIX", "SteamAppId" })
-                if (hudStart.Environment.TryGetValue(key, out string? value)) start.Environment[key] = value;
-        }
+            s.GamePath = _settings.SelectedGamePath;
+            s.AltTabDossierWorkaroundEnabled = _settings.AltTabDossierWorkaroundEnabled;
+            return true;
+        });
+        _labGamePathDirty = false;
     }
+
+    private void ConfigureLabLaunch(ProcessStartInfo start) =>
+        Hud.Runtime.CombinedLaunchConfiguration.Configure(start, _hudStore);
 
     private void ApplyAppearance(JsonElement message)
     {

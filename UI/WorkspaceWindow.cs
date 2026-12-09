@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -13,6 +14,25 @@ internal class LabPlusForm : UiNode, IWin32Window
     private bool _opening, _closed;
     private bool _modelVisible;
     private Rectangle _bounds;
+    private LabPlusForm? _windowOwner;
+    private readonly HashSet<LabPlusForm> _windowChildren = [];
+    internal LabPlusForm? WindowOwner => _windowOwner;
+    private bool AttachWindowOwner(LabPlusForm? owner)
+    {
+        for (var ancestor = owner; ancestor is not null; ancestor = ancestor._windowOwner)
+            if (ReferenceEquals(ancestor, this)) throw new ArgumentException("A window cannot own its ancestor.", nameof(owner));
+        if (owner is { IsDisposed: true } || owner?._closed == true) { Dispose(); return false; }
+        if (ReferenceEquals(owner, _windowOwner)) return true;
+        _windowOwner?._windowChildren.Remove(this);
+        _windowOwner = owner;
+        owner?._windowChildren.Add(this);
+        return true;
+    }
+    private void DisposeWindowChildren()
+    {
+        foreach (var child in _windowChildren.ToArray()) child.Dispose();
+        _windowChildren.Clear();
+    }
     public LabPlusForm() { _modelVisible=false; }
     public bool TopLevel { get; set; }=true;
     public bool ShowInTaskbar { get; set; }=true;
@@ -43,18 +63,37 @@ internal class LabPlusForm : UiNode, IWin32Window
     public event EventHandler? Shown;
     public event FormClosingEventHandler? FormClosing;
     public event FormClosedEventHandler? FormClosed;
+
+    internal virtual WorkspaceScreenDescription WorkspaceDescription =>
+        new(Text.Replace("LAB Plus — ", "", StringComparison.Ordinal));
+
+    internal virtual object WorkspaceSnapshot(Func<IEnumerable<UiNode>, object[]> project)
+    {
+        var description = WorkspaceDescription;
+        return new
+        {
+            appVersion = Updates.AppVersion.Display,
+            title = description.Title, subtitle = description.Subtitle, tool = GetType().Name,
+            dialog = description.Dialog, compactDialog = description.CompactDialog,
+            tree = project(Controls)
+        };
+    }
+
+    internal virtual void DispatchWorkspace(JsonElement message) { }
+
     public void Show(LabPlusForm? owner=null)
     {
         if(IsDisposed||_opening||_modelVisible)return;
         if(!TopLevel||Environment.GetEnvironmentVariable("LABPLUS_STATE_TESTS")=="1") { _modelVisible=true;Load?.Invoke(this,EventArgs.Empty);Shown?.Invoke(this,EventArgs.Empty);return; }
+        if (!AttachWindowOwner(owner)) return;
         _opening=true;_ = OpenAsync(owner);
     }
     private async Task OpenAsync(LabPlusForm? owner)
     {
-        try { await Prepare(owner);if(IsDisposed)return;Host!.Reveal(owner?.Host);_opening=false; }
+        try { await Prepare(owner);if(IsDisposed)return;Host!.Reveal();_opening=false; }
         catch(Exception ex) { if(IsDisposed||WorkspaceWindows.Closing)NotifyClosed();else Fail(ex); }
     }
-    private async Task Prepare(LabPlusForm? owner)
+    private async Task Prepare(LabPlusForm? owner, bool modal = false, bool hasModalOwner = false)
     {
         WorkspaceWindows.Trace("prepare "+GetType().Name);
         LabPlusTheme.Apply(this);
@@ -62,7 +101,7 @@ internal class LabPlusForm : UiNode, IWin32Window
         if(this is not MainForm and not WorkspaceMessageForm && requested.Height<740)requested.Height=740;
         Host=await WorkspaceWindows.Acquire(this is MainForm);
         if(IsDisposed) { Host.Dispose();return; }
-        Host.Bind(this,requested,owner?.Host);
+        Host.Bind(this,requested,owner?.Host,modal,hasModalOwner);
         Workspace=new WorkspacePresenter(this,Host);
         Load?.Invoke(this,EventArgs.Empty);
         await Workspace.Prepare();
@@ -71,9 +110,10 @@ internal class LabPlusForm : UiNode, IWin32Window
     {
         if(Environment.GetEnvironmentVariable("LABPLUS_STATE_TESTS")=="1")throw new InvalidOperationException("Modal interaction belongs in browser scenario checks.");
         if(IsDisposed) return DialogResult.Cancel;
-        _opening=true;
         var parent=owner as LabPlusForm;
-        var task=Prepare(parent);
+        if (!AttachWindowOwner(parent)) return DialogResult.Cancel;
+        _opening=true;
+        var task=Prepare(parent, modal: true, hasModalOwner: owner is not null);
         // This is the normal modal message pump; browser callbacks dispatch
         // actions before entering here, so WebView2 callbacks are never nested.
         bool enabled=parent?.Host?.Enabled??true;
@@ -86,12 +126,12 @@ internal class LabPlusForm : UiNode, IWin32Window
             if(parent?.Host is { } host)host.Enabled=enabled;
             Host!.Hide();Host.Opacity=1;
             var result=Host.ShowDialog(parent?.Host??owner);
-            return DialogResult==DialogResult.None?result:DialogResult;
+            return DialogResult==DialogResult.None?(result==DialogResult.None?DialogResult.Cancel:result):DialogResult;
         }
         catch(Exception ex) { if(IsDisposed||WorkspaceWindows.Closing)NotifyClosed();else Fail(ex);return DialogResult.Cancel; }
         finally { _opening=false;if(parent?.Host is {IsDisposed:false} host)host.Enabled=enabled; }
     }
-    public void Activate() { if(Host?.Visible==true)Host.Activate(); }
+    public void Activate() { if(Host?.Visible==true)Host.RestoreAndActivate(); }
     public void Hide() { Host?.Hide();_modelVisible=false; }
     public void Close() { if(Host is {IsDisposed:false})Host.Close();else NotifyClosed(); }
     internal void CloseWithResult(DialogResult result) { DialogResult=result;if(Host is not null)Host.DialogResult=result;Close(); }
@@ -100,6 +140,12 @@ internal class LabPlusForm : UiNode, IWin32Window
     internal void NotifyClosed()
     {
         if(_closed)return;_closed=true;_modelVisible=false;_opening=false;
+        // Independent taskbar windows have a logical lifetime parent, not a
+        // native owner. An accepted close/disposal retires every child; a
+        // canceled FormClosing never reaches here and leaves them intact.
+        _windowOwner?._windowChildren.Remove(this);
+        _windowOwner = null;
+        DisposeWindowChildren();
         FormClosed?.Invoke(this,new FormClosedEventArgs(CloseReason.UserClosing));Dispose();
     }
     private void Fail(Exception ex)
@@ -110,7 +156,7 @@ internal class LabPlusForm : UiNode, IWin32Window
     }
     protected override void Dispose(bool disposing)
     {
-        if(disposing) { Workspace?.Dispose();if(Host is {IsDisposed:false})Host.Dispose();NotifyClosed(); }
+        if(disposing) { DisposeWindowChildren();Workspace?.Dispose();if(Host is {IsDisposed:false})Host.Dispose();NotifyClosed(); }
         base.Dispose(disposing);
     }
 }
@@ -129,16 +175,31 @@ internal sealed class WorkspaceHost : Form
     {
         FormBorderStyle=FormBorderStyle.None;BackColor=LabPlusTheme.Canvas;Controls.Add(Browser);
         string icon=Path.Combine(AppContext.BaseDirectory,"Assets","labplus.ico");if(File.Exists(icon))Icon=LabPlusTheme.ApplicationIcon();
-        Text="LAB Plus";ShowInTaskbar=main;Opacity=0;Show();
+        Text="LAB Plus";ShowInTaskbar=false;Opacity=0;Show();
     }
-    internal void Bind(LabPlusForm screen,Size size,Form? owner)
+    internal void Bind(LabPlusForm screen,Size size,Form? owner,bool modal=false,bool hasModalOwner=false)
     {
         Screen=screen;Text=screen.Text;ClientSize=size;MinimumSize=screen.MinimumSize;
+        // Apply before presenter preparation: WinForms may recreate the native
+        // handle when this property changes. Pool hosts are never taskbar items.
+        ShowInTaskbar=screen.ShowInTaskbar&&(!modal||!(hasModalOwner||owner is not null));
+        Owner=null;
+        MinimizeBox=screen.MinimizeBox;MaximizeBox=screen.MaximizeBox;
+        if(screen.Icon is not null)Icon=screen.Icon;
+        screen.TextChanged+=ScreenTextChanged;
         StartPosition=owner is null?FormStartPosition.CenterScreen:FormStartPosition.Manual;
         if(owner is not null)Location=new(owner.Left+(owner.Width-Width)/2,owner.Top+(owner.Height-Height)/2);
     }
     protected override bool ShowWithoutActivation=>Opacity==0;
-    internal void Reveal(Form? owner) { if(owner is not null)Owner=owner;Opacity=1;Presented();Activate(); }
+    private void ScreenTextChanged(object? sender,EventArgs e) { if(Screen is not null&&!IsDisposed)Text=Screen.Text; }
+    internal void Reveal() { Opacity=1;Presented();RestoreAndActivate(); }
+    internal void RestoreAndActivate()
+    {
+        if(WindowState==FormWindowState.Minimized)ShowWindow(Handle,9); // SW_RESTORE preserves the previous maximized state.
+        Activate();
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr window,int command);
     protected override void OnActivated(EventArgs e)
     {
         base.OnActivated(e);
@@ -163,7 +224,12 @@ internal sealed class WorkspaceHost : Form
     protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e);if(Visible&&Opacity==1)Presented(); }
     protected override void OnFormClosing(FormClosingEventArgs e) { Screen?.NotifyClosing(e);base.OnFormClosing(e); }
     protected override void OnFormClosed(FormClosedEventArgs e) { base.OnFormClosed(e);Screen?.NotifyClosed(); }
-    protected override void Dispose(bool disposing) { if(disposing)Presenter=null;base.Dispose(disposing);if(disposing)Screen?.NotifyClosed(); }
+    protected override void Dispose(bool disposing)
+    {
+        if(disposing) { Presenter=null;if(Screen is not null)Screen.TextChanged-=ScreenTextChanged; }
+        base.Dispose(disposing);
+        if(disposing)Screen?.NotifyClosed();
+    }
 }
 
 internal static class WorkspaceWindows

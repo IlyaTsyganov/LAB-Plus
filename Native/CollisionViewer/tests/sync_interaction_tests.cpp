@@ -1,4 +1,6 @@
 #include "../src/vulkan_layer.cpp"
+#include "../src/game_timer_model.h"
+#include "../src/game_timer_math.h"
 static void expectSync(bool valid,const char* message) { if(!valid) { std::fprintf(stderr,"FAIL: %s\n",message);std::exit(1); } }
 template<class T> static void syncPut(uintptr_t at,size_t offset,T value) { std::memcpy(reinterpret_cast<void*>(at+offset),&value,sizeof(value)); }
 static const GameTimerRow& syncRow(const std::vector<GameTimerRow>& rows,const std::string& key) {

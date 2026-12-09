@@ -1,4 +1,4 @@
-namespace LabPlus.Hud.Overlay {
+namespace LabPlus.Hud.Memory {
     internal sealed record NativeModbotInputLayout(int MenuVtable, int Show, int Hide, int Think,
         int TabsVtable, int Receive, int TabsOffset, int RootOffset, int ParentOffset, int EventTypeOffset,
         int AsyncKeyImport, int ClockImport) {

@@ -1,4 +1,6 @@
 #pragma once
+#include "sync_range_geometry.h"
+#include "sync_geometry_model.h"
 
 struct SyncExclusivePoint { double x=0,y=0; };
 using SyncExclusivePolygon=std::vector<SyncExclusivePoint>;
@@ -94,7 +96,6 @@ struct SyncExclusiveGuide {
     std::vector<Vec3> selectionCompetitors;
     double selectionTolerance=0;
 };
-static double syncSelectionDistance(Vec3 point,Vec3 site){const auto delta=subtract(point,site);return sqrt(double(dot(delta,delta)));}
 static bool syncExclusiveNativeContains(const SyncExclusiveGuide& guide,Vec3 point) {
     if(!guide.branches.empty()){for(const auto& branch:guide.branches)if(syncExclusiveNativeContains(branch,point))return true;return false;}
     if(!syncRangeContains(guide.selected,point))return false;

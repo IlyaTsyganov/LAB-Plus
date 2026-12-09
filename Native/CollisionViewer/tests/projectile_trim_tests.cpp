@@ -1,4 +1,5 @@
 #include "../src/vulkan_layer.cpp"
+#include "../src/view_geometry.h"
 static void expect(bool value,const char* message) { if(!value) { fprintf(stderr,"FAIL: %s\n",message); exit(1); } }
 static std::shared_ptr<Geometry> cube() {
     auto g=std::make_shared<Geometry>(); g->kind=1; g->convexSolid=true;
@@ -15,8 +16,7 @@ static Mesh instance(std::shared_ptr<const Geometry> geometry,unsigned kind) {
     return m;
 }
 static void index(RuntimeScene& scene) {
-    scene.nodes.clear(); scene.order.resize(scene.meshes.size()); std::iota(scene.order.begin(),scene.order.end(),0u);
-    buildSpatialNodeFor(scene.meshes,scene.nodes,scene.order,0,uint32_t(scene.meshes.size()));
+    scene.spatial=buildMeshSpatialIndex(scene.meshes);
 }
 static double area(const Geometry& g) {
     using namespace projectile_trim; double total=0;

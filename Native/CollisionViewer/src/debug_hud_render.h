@@ -1,4 +1,6 @@
 #pragma once
+#include "scene_model.h"
+#include "debug_hud_stack.h"
 #include "eternal_ui2_font.h"
 #include <algorithm>
 #include <array>
@@ -10,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-// DebugHudFrame and Vertex are supplied by the shared HUD/Vulkan owner.
+// Layout consumes the shared scene vertices and immutable HUD frame snapshots.
 // Layout owns only screen positions; it never imports engine text coordinates.
 struct DebugHudPlacedLine {
     std::string text;

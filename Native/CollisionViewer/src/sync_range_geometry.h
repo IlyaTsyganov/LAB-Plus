@@ -1,26 +1,12 @@
 #pragma once
+#include <cstring>
+#include <cmath>
+#include <algorithm>
+#include "vector_math.h"
+#include "sync_geometry_model.h"
 
 static bool syncRangeFinite(Vec3 p) {return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&fabsf(p.x)<1e6f&&fabsf(p.y)<1e6f&&fabsf(p.z)<1e6f;}
 
-struct SyncRangeLimits {
-    bool known=false,ignoreQuickLunge=false;
-    float gloryKillTarget=0,chainsawTarget=0,lunge=0,modifier=0;
-    Vec3 eyeOffset{},viewTargetOffset{},playerOrigin{},aimOrigin{};
-    float modelViewOffset=0;
-    std::string detail="Range data unavailable";
-};
-struct SyncRangePlane {Vec3 n{};double d=0;};
-struct SyncRangeBall {Vec3 center{};float radius=0;bool horizontal=false;};
-struct SyncRangeVolume {
-    std::string name;
-    Vec3 interior{};
-    std::vector<SyncRangePlane> planes;
-    std::vector<SyncRangeBall> balls;
-    bool current=false;
-    unsigned facingPlanes=0;
-    bool wideFacing=false;Vec3 facingOrigin{};float facingCenter=0,facingHalf=0;
-};
-struct SyncPlayerFootprint {bool known=false;Vec3 minimum{},maximum{};};
 static float syncFootprintRadius(const SyncPlayerFootprint& body){return .5f*hypotf(body.maximum.x-body.minimum.x,body.maximum.y-body.minimum.y);}
 // A conservative horizontal clearance, not a change to the engine's
 // origin-based activation rule. Bounds come from the live physics collider.
@@ -142,4 +128,21 @@ static void appendSyncRangeVolume(const GameCamera& camera,const SyncRangeVolume
     const bool inside=syncRangeContains(volume,eye);
     auto triangle=[&](Vec3 a,Vec3 b,Vec3 c){const auto normal=cross(subtract(b,a),subtract(c,a));const float facing=dot(normal,subtract(eye,a));if(inside?facing>0:facing<0)return;append(a);append(b);append(c);};
     for(unsigned y=0;y<latitude;++y)for(unsigned x=0;x<longitude;++x){const auto a=points[y*(longitude+1)+x],b=points[y*(longitude+1)+x+1],c=points[(y+1)*(longitude+1)+x+1],d=points[(y+1)*(longitude+1)+x];if(y)triangle(a,c,b);if(y+1<latitude)triangle(a,d,c);}
+}
+
+static double syncSelectionDistance(Vec3 point, Vec3 site) {
+    const auto delta = subtract(point, site);
+    return sqrt(double(dot(delta, delta)));
+}
+
+static bool syncPreviewFinite(Vec3 p) {
+    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && fabsf(p.x) < 1e6f &&
+           fabsf(p.y) < 1e6f && fabsf(p.z) < 1e6f;
+}
+
+static float syncNearestDistanceSquared(Vec3 origin, Vec3 site) {
+    const auto delta = subtract(origin, site);
+    // Keep the native single-precision subtraction and addition order.
+    const float xy = delta.y * delta.y + delta.x * delta.x;
+    return xy + delta.z * delta.z;
 }

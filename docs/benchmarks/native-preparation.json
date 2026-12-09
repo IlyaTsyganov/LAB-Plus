@@ -1,0 +1,12 @@
+{
+  "baseline": "b71947a",
+  "scope": "Synthetic native CPU vertex preparation, not GPU or game FPS",
+  "compiler": "MSVC C++17 /W4 /O2 /EHsc /MD; user32.lib; /link /INCREMENTAL:NO",
+  "meshes": 1137,
+  "vertices": 379758,
+  "iterations": 100,
+  "baselineMilliseconds": 2.268,
+  "spatialExtractionMilliseconds": 2.257,
+  "finalArchitectureMilliseconds": 2.276,
+  "assertions": "Direct-transform output equivalence and recording/submission while driver present is blocked passed."
+}

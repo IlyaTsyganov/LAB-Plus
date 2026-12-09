@@ -1,45 +1,9 @@
 #pragma once
+#include "sync_geometry_model.h"
 
 // A diagram of the native facing test, not a collision shape or a promise
 // that an interaction can execute. Its box is fitted to the aimed actor.
 static constexpr float syncFacingPi=3.14159265358979323846f;
-struct SyncAimRequirement {
-    uint32_t quadrants=0;
-    bool known=true;
-    std::vector<std::string> damageGroups;
-};
-struct SyncRuleAudit {bool checked=false,matched=false;std::string declaration,family,enemy;};
-struct SyncAnimationRule {std::string name;int action=0;SyncAimRequirement aim;SyncRuleAudit audit;};
-struct SyncChainsawRule {
-    std::string name;SyncAimRequirement aim;bool quick=true;
-    // Runtime selector data, never retained in the authoring cache.
-    bool selectionKnown=false;float priority=0;Vec3 selectionPosition{};
-    SyncRuleAudit audit;
-};
-struct SyncAimFrame {bool known=false;float bounds[6]{};uint32_t quadrant=0;};
-struct SyncJointFocus {bool known=false;std::string group;};
-// Material labels describe shot shapes. Focus labels come from the native
-// MD6 type-0 first-match joint lookup; the two must not be interchanged.
-struct SyncHitSphere {
-    Vec3 center{};float radius=0;std::string group;
-    short jointIndex=-1;bool focusKnown=false;std::string focusGroup;
-};
-struct SyncNativeChoice {
-    std::string name;int action=0;float priority=0;Vec3 position{};bool known=false;
-    // Animation names can be shared by distinct native declarations.
-    std::string declaration;size_t order=SIZE_MAX;
-};
-struct SyncFacingRegion {
-    std::string name;
-    Vec3 incoming{}; // Enemy-local direction opposite the authored player forward.
-    Vec3 start{};
-    float halfYaw=0,minXY=0,maxXY=0,minZ=0,maxZ=0;
-    bool checkLunge=false,flatLunge=false;
-    SyncAimRequirement aim;
-    SyncRuleAudit audit;
-    bool priorityKnown=false;float priority=0;
-};
-struct SyncFacingPose { float axis[9]{};Vec3 origin{}; };
 static float syncFacingYaw(const SyncFacingPose& pose,Vec3 local) {
     return atan2f(pose.axis[1]*local.x+pose.axis[4]*local.y+pose.axis[7]*local.z,
                   pose.axis[0]*local.x+pose.axis[3]*local.y+pose.axis[6]*local.z);

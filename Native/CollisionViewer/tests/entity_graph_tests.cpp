@@ -41,12 +41,55 @@ int main() {
         put(entities[0].data(),0x128,entries[2].entity); put(entities[1].data(),0x110,entries[2].entity);
         auto level=readLevelIdentity(WallMemory{},b,profile); expect(bool(level),"level fixture uses production map/world reader");
         EntityGraphReader reader; InspectorPacket aim; aim.enabled=true; aim.updated=GetTickCount64(); aim.level=level;
+        aim.base=b; aim.profile=selected;
         aim.entity={entries[0].entity,level.map,reinterpret_cast<uintptr_t>(entries.data()),100,3,types[0]};
         auto graph=reader.capture(WallMemory{},b,profile,level,lookup,aim);
         expect(graph.phase=="live"&&graph.nodes.size()==3&&graph.edges.size()==2,"managed owners and direct entity links form a two-hop graph");
         expect(graph.edges[0].from==0&&graph.edges[0].to==1&&graph.edges[0].field=="owners[0]"&&graph.edges[0].evidence=="Managed pointer / map slot checked","owner edge retains its exact path with different reference-token and object-number domains");
         expect(graph.edges[1].from==1&&graph.edges[1].to==2&&graph.edges[1].field=="target","manager points to the declared entity target");
         expect(graph.selected&&graph.selectedId==100&&graph.nodes[1].label.find("Landing Pad")!=std::string::npos,"crosshair identity and scoped encounter labels are retained");
+        // The real producer mailbox must outlive a render/aim gap without
+        // converting historical selection into the current HUD/bookmark hit.
+        MeathookHud producer;
+        producer.publish(aim);
+        auto freshSelection=producer.graphSelection(level,aim.updated);
+        expect(freshSelection.packet.entity && !freshSelection.retained,"fresh producer hit retains current-crosshair provenance");
+        InspectorPacket noHit=aim; noHit.entity={}; noHit.updated=aim.updated+1;
+        producer.publish(noHit);
+        expect(!producer.selection().entity,"empty current aim remains empty for HUD and bookmarks");
+        auto retained=producer.graphSelection(level,aim.updated+5000);
+        expect(retained.retained&&retained.packet.updated==aim.updated,"graph mailbox preserves original hit timestamp beyond selection age limit");
+        graph=reader.capture(WallMemory{},b,profile,level,lookup,retained.packet,retained.retained);
+        expect(graph.selected&&graph.selectedId==100&&graph.selectionKind=="last-observed","producer hit -> no hit -> stale render -> fresh graph keeps exact observed entity");
+        auto oldPacket=aim; oldPacket.updated=GetTickCount64()>5000?GetTickCount64()-5000:0;
+        expect(!reader.capture(WallMemory{},b,profile,level,lookup,oldPacket).selected,"the ordinary current selection path still rejects stale timestamps");
+        auto futurePacket=retained.packet; futurePacket.updated=GetTickCount64()+60000;
+        expect(!reader.capture(WallMemory{},b,profile,level,lookup,futurePacket,true).selected,"retained selection rejects impossible future timestamps");
+        auto wrongClass=retained.packet; wrongClass.entity.className="idOtherTrigger";
+        expect(!reader.capture(WallMemory{},b,profile,level,lookup,wrongClass,true).selected,"retained graph identity includes the exact current class");
+        auto relocated=entries;
+        put(map.data(),profile.mapEntitiesOffset,reinterpret_cast<uintptr_t>(relocated.data()));
+        graph=reader.capture(WallMemory{},b,profile,level,lookup,retained.packet,true);
+        expect(graph.selected&&graph.nodes[0].ref.slot==reinterpret_cast<uintptr_t>(relocated.data()),"fresh coherent map slots refresh retained identity after entity list relocation");
+        relocated[0].generation=4;
+        expect(!reader.capture(WallMemory{},b,profile,level,lookup,retained.packet,true).selected,"retained hit never follows slot reuse or a new generation");
+        relocated[0].generation=3; entities[0][0xa4]=1;
+        expect(!reader.capture(WallMemory{},b,profile,level,lookup,retained.packet,true).selected,"removed entities cannot remain retained graph selections");
+        entities[0][0xa4]=0;
+        put(map.data(),profile.mapEntitiesOffset,reinterpret_cast<uintptr_t>(entries.data()));
+        auto ghost=aim; ghost.entity={entries[1].entity,level.map,reinterpret_cast<uintptr_t>(entries.data()+1),101,3,types[1]};
+        ghost.historicalGeometry=true; ghost.geometryState=EntityStatus::Removed;
+        producer.publish(ghost);
+        expect(producer.graphSelection(level,aim.updated+5000).packet.entity.id==100,"historical/disabled geometry snapshots never replace the last valid current hit");
+        auto missingContext=noHit; missingContext.level={}; producer.publish(missingContext);
+        expect(!producer.graphSelection({}).packet.entity&&producer.graphSelection(level).packet.entity.id==100,
+            "unavailable context publishes no old selection but does not erase the last positive world observation");
+        auto foreignLevel=level; ++foreignLevel.world;
+        expect(!producer.graphSelection(foreignLevel).packet.entity,"world changes invalidate graph retention before old references are used");
+        producer.publish(aim); producer.publish({});
+        expect(!producer.graphSelection(level).packet.entity,"disabling the inspector clears its graph-only retained hit");
+        producer.publish(aim); auto invalidHit=aim; ++invalidHit.entity.generation; producer.publish(invalidHit);
+        expect(producer.graphSelection(level).packet.entity.generation==3,"an invalid live hit cannot overwrite the last validated generation");
         put(owner.data(),8,uintptr_t(0x12345)); graph=reader.capture(WallMemory{},b,profile,level,lookup);
         expect(graph.edges.size()==1&&graph.unavailable>0,"managed pointers outside the current map entity table are rejected");
         put(owner.data(),8,entries[1].entity); entities[1][0xa4]=1; graph=reader.capture(WallMemory{},b,profile,level,lookup);
@@ -87,7 +130,12 @@ int main() {
             graph=reader.capture(WallMemory{},b,profile,level,lookup,aim);
             expect(writeEntityGraph(graph,graphFolder),"atomic graph publication succeeds");
             std::ifstream input(graphFolder/(L"entity-graph-"+std::to_wstring(GetCurrentProcessId())+L".tsv")); std::string text((std::istreambuf_iterator<char>(input)),{}); input.close();
-            expect(text.find("#LABPLUS_GRAPH_V1\t")==0&&text.find("E\t100:3\t101:3\towners[0]")!=std::string::npos,"published edges use map-scoped generation identities");
+            expect(text.find("#LABPLUS_GRAPH_V1\t")==0&&text.find("\tcrosshair\n")!=std::string::npos&&text.find("E\t100:3\t101:3\towners[0]")!=std::string::npos,"published edges use map-scoped generation identities");
+            graph.selectionKind="last-observed";
+            expect(writeEntityGraph(graph,graphFolder),"retained graph selection publication succeeds");
+            { std::ifstream retainedInput(graphFolder/(L"entity-graph-"+std::to_wstring(GetCurrentProcessId())+L".tsv"));
+                std::string header; std::getline(retainedInput,header);
+                expect(header.size()>=14&&header.substr(header.size()-14)=="\tlast-observed","publication preserves explicit graph-only historical provenance"); }
             auto request=graphFolder/(L"entity-graph-"+std::to_wstring(GetCurrentProcessId())+L".request");
             { std::ofstream file(request); file<<10000; }
             expect(graphRequestFresh(graphFolder,11000)&&!graphRequestFresh(graphFolder,15000)&&!graphRequestFresh(graphFolder,1000),"requests expire and future timestamps are rejected");

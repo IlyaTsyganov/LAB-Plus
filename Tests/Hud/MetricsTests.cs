@@ -1,3 +1,4 @@
+using LabPlus.Hud.Models;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;

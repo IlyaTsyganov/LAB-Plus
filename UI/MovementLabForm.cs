@@ -6,6 +6,9 @@ namespace LabPlus;
 
 internal sealed class MovementLabForm : LabPlusForm
 {
+    internal override WorkspaceScreenDescription WorkspaceDescription =>
+        new("MOVEMENT LAB", "Record attempts, inspect movement and compare paths.");
+
     private readonly LabPlusSettings _settings;
     private readonly string _directory;
     private readonly Action _save;
@@ -29,7 +32,7 @@ internal sealed class MovementLabForm : LabPlusForm
     private readonly UiRange _time = new() { Dock = DockStyle.Fill, Minimum = 0, Maximum = 1, TickStyle = TickStyle.None, SmallChange = 50, LargeChange = 500 };
     private readonly MotionPlot _plot = new() { Dock = DockStyle.Fill };
     private readonly UiTable _comparison = new();
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 250 };
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = UiRefreshCadence.LiveMilliseconds };
     private readonly List<MotionAttempt> _saved;
     private MotionSnapshot? _snapshot;
     private MotionAttempt? _active;
@@ -44,7 +47,7 @@ internal sealed class MovementLabForm : LabPlusForm
     {
         _settings = settings; _directory = directory; _save = save; _gameProcess = gameProcess; _store = new(directory); _saved = _store.Load().ToList();
         Text = "LAB Plus — Player collider & attempt comparison"; ClientSize = new Size(1220, 790); MinimumSize = new Size(1100, 720);
-        StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false; AutoScaleMode = AutoScaleMode.Font;
+        StartPosition = FormStartPosition.CenterParent;  AutoScaleMode = AutoScaleMode.Font;
         BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro; Font = LabPlusTheme.Ui(10f);
         var layout = new UiGrid { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 8 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -189,7 +192,11 @@ internal sealed class MovementLabForm : LabPlusForm
             UpdateComparison(); PublishOverlay(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { if (!IsDisposed) _status.Text = "Waiting for readable movement data: " + ex.Message; }
-        finally { _busy = false; }
+        finally
+        {
+            _busy = false;
+            if (!IsDisposed) Workspace?.Publish();
+        }
     }
     private void UpdateComparison()
     {

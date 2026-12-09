@@ -1,4 +1,5 @@
 #include "../src/vulkan_layer.cpp"
+#include "../src/game_timer_model.h"
 
 // Bounded read-only observer for user-performed interactions. No injection,
 // engine calls, input generation or writes to the game process.

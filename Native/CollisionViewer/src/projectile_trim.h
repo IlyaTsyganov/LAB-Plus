@@ -1,4 +1,5 @@
 #pragma once
+#include "view_geometry.h"
 
 // Local rendering experiment. Physics contents and the original snapshot are
 // untouched. Subtraction uses validated native convex planes, or a closed
@@ -264,10 +265,10 @@ static std::shared_ptr<ProjectileTrim> buildProjectileTrim(const RuntimeScene& s
         bool tooMany=false;
         auto visit=[&](auto&& self,uint32_t nodeIndex)->void {
             if(tooMany||!budget.spend()) return;
-            const auto& node=scene.nodes[nodeIndex]; if(!overlap(mesh.bounds,node.bounds)) return;
+            const auto& node=scene.spatial.nodes[nodeIndex]; if(!overlap(mesh.bounds,node.bounds)) return;
             if(node.left!=~0u) { self(self,node.left); self(self,node.right); return; }
             for(uint32_t i=node.begin;i<node.begin+node.count;++i) {
-                const auto& solid=scene.meshes[scene.order[i]];
+                const auto& solid=scene.meshes[scene.spatial.order[i]];
                 if(solid.kind!=1||!solid.geometry->convexSolid||!overlap(mesh.bounds,solid.bounds)) continue;
                 auto found=hulls.find(solid.geometry.get());
                 if(found==hulls.end()) {
@@ -279,7 +280,7 @@ static std::shared_ptr<ProjectileTrim> buildProjectileTrim(const RuntimeScene& s
                 if(candidates.size()>64) { tooMany=true; break; }
             }
         };
-        if(!scene.nodes.empty()) visit(visit,0);
+        if(!scene.spatial.nodes.empty()) visit(visit,0);
         if(budget.exhausted) continue;
         if(tooMany) { result->reasons[index]=ProjectileTrim::CandidateLimit; continue; }
         if(candidates.empty()) { result->reasons[index]=ProjectileTrim::NoSolid; continue; }
@@ -338,14 +339,14 @@ static bool pendingProjectileTrimInView(const RuntimeScene& scene,const Projecti
     if(trim.source!=&scene||trim.reasons.size()!=scene.meshes.size()) return false;
     ViewFilter view(camera);
     auto visit=[&](auto&& self,uint32_t index)->bool {
-        const auto& node=scene.nodes[index];
+        const auto& node=scene.spatial.nodes[index];
         if(view.distanceSquared(node.bounds)>distance*distance||!view.inView(node.bounds)) return false;
         if(node.left!=~0u) return self(self,node.left)||self(self,node.right);
         for(uint32_t i=node.begin;i<node.begin+node.count;++i) {
-            auto target=scene.order[i]; const auto& mesh=scene.meshes[target];
+            auto target=scene.spatial.order[i]; const auto& mesh=scene.meshes[target];
             if(mesh.kind==3&&trim.reasons[target]==ProjectileTrim::Pending&&view.distanceSquared(mesh.bounds)<=distance*distance&&view.inView(mesh.bounds)) return true;
         }
         return false;
     };
-    return !scene.nodes.empty()&&visit(visit,0);
+    return !scene.spatial.nodes.empty()&&visit(visit,0);
 }

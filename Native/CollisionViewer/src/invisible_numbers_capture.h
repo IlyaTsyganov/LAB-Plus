@@ -1,4 +1,7 @@
 #pragma once
+#include "game_timer_model.h"
+#include "enemy_telemetry_model.h"
+#include "level_identity.h"
 static InvisibleNumbersSnapshot captureInvisibleNumbers(const WallMemory& memory,uintptr_t base,const GameProfile& profile,
     const LevelIdentity& level,const GraphLookup& lookup,unsigned features) {
     InvisibleNumbersSnapshot result; result.captured=encounterEpochMillis(); result.level=level; result.phase="live";

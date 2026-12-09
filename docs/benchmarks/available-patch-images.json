@@ -1,0 +1,119 @@
+{
+  "testedRevision": "43ed5a5 (architecture code; before catalog-only boundary tightening)",
+  "recordedDate": "2026-12-01",
+  "scope": "Read-only inspection of installed executable images and existing in-process fixtures. No game session was launched. Repeated common tests are not unique per-image scenarios.",
+  "images": [
+    {
+      "version": "6.66 Rev 3.2",
+      "modifiedImage": false,
+      "identityRecognized": true,
+      "layoutResolved": true,
+      "verifiedCapabilities": {
+        "Metrics": true,
+        "Cvars": true,
+        "PlayerCheats": true,
+        "Tint": true,
+        "Modbot": true,
+        "GroundPlaneFromVelocity": 136
+      },
+      "patchFixtureExitCode": 0,
+      "patchFixtureSummary": "PASS: 184 patch checks; no game-like process launched."
+    },
+    {
+      "version": "1.1",
+      "modifiedImage": false,
+      "identityRecognized": true,
+      "layoutResolved": true,
+      "verifiedCapabilities": {
+        "Metrics": true,
+        "Cvars": true,
+        "PlayerCheats": true,
+        "Tint": true,
+        "Modbot": true,
+        "GroundPlaneFromVelocity": 136
+      },
+      "patchFixtureExitCode": 0,
+      "patchFixtureSummary": "PASS: 184 patch checks; no game-like process launched."
+    },
+    {
+      "version": "1.1",
+      "modifiedImage": true,
+      "identityRecognized": true,
+      "layoutResolved": true,
+      "verifiedCapabilities": {
+        "Metrics": true,
+        "Cvars": true,
+        "PlayerCheats": true,
+        "Tint": true,
+        "Modbot": true,
+        "GroundPlaneFromVelocity": 136
+      },
+      "patchFixtureExitCode": 1,
+      "patchFixtureSummary": "Exact telemetry profile unavailable; modified image remains unsupported."
+    },
+    {
+      "version": "3.1",
+      "modifiedImage": false,
+      "identityRecognized": true,
+      "layoutResolved": true,
+      "verifiedCapabilities": {
+        "Metrics": true,
+        "Cvars": true,
+        "PlayerCheats": true,
+        "Tint": true,
+        "Modbot": true,
+        "GroundPlaneFromVelocity": 136
+      },
+      "patchFixtureExitCode": 0,
+      "patchFixtureSummary": "PASS: 184 patch checks; no game-like process launched."
+    },
+    {
+      "version": "5.1",
+      "modifiedImage": false,
+      "identityRecognized": true,
+      "layoutResolved": true,
+      "verifiedCapabilities": {
+        "Metrics": true,
+        "Cvars": true,
+        "PlayerCheats": true,
+        "Tint": true,
+        "Modbot": true,
+        "GroundPlaneFromVelocity": 136
+      },
+      "patchFixtureExitCode": 0,
+      "patchFixtureSummary": "PASS: 184 patch checks; no game-like process launched."
+    },
+    {
+      "version": "6.66 Rev 2.2",
+      "modifiedImage": false,
+      "identityRecognized": true,
+      "layoutResolved": true,
+      "verifiedCapabilities": {
+        "Metrics": true,
+        "Cvars": true,
+        "PlayerCheats": true,
+        "Tint": true,
+        "Modbot": true,
+        "GroundPlaneFromVelocity": 136
+      },
+      "patchFixtureExitCode": 0,
+      "patchFixtureSummary": "PASS: 184 patch checks; no game-like process launched."
+    },
+    {
+      "version": "6.66 Rev 3",
+      "modifiedImage": false,
+      "identityRecognized": true,
+      "layoutResolved": true,
+      "verifiedCapabilities": {
+        "Metrics": true,
+        "Cvars": true,
+        "PlayerCheats": true,
+        "Tint": true,
+        "Modbot": true,
+        "GroundPlaneFromVelocity": 136
+      },
+      "patchFixtureExitCode": 0,
+      "patchFixtureSummary": "PASS: 184 patch checks; no game-like process launched."
+    }
+  ]
+}

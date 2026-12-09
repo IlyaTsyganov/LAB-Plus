@@ -1,5 +1,12 @@
 #pragma once
 
+#include "scene_model.h"
+#include <cstdint>
+#include <functional>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
 struct VolumeIdentity {
     uintptr_t map=0,address=0;
     uint32_t id=0,generation=0;
@@ -17,10 +24,10 @@ struct VolumeIdentityHash {
     }
 };
 class VolumeHistory {
-    struct Record { Mesh mesh; bool present=false; ULONGLONG lostAt=0; };
+    struct Record { Mesh mesh; bool present=false; uint64_t lostAt=0; };
     std::unordered_map<VolumeIdentity,Record,VolumeIdentityHash> records;
     uintptr_t map=0;
-    static void state(Record& record,EntityStatus next,ULONGLONG now) {
+    static void state(Record& record,EntityStatus next,uint64_t now) {
         if(record.mesh.volumeState!=next) record.mesh.changedAt=now;
         bool lost=next==EntityStatus::Removed||next==EntityStatus::Unavailable;
         if(lost&&!record.lostAt) record.lostAt=now;
@@ -28,7 +35,7 @@ class VolumeHistory {
         record.mesh.volumeState=next;
     }
 public:
-    static constexpr ULONGLONG retentionMs=15000,pulseMs=2000;
+    static constexpr uint64_t retentionMs=15000,pulseMs=2000;
     void clear() { records.clear(); map=0; }
     void begin(uintptr_t currentMap) {
         if(map!=currentMap) { clear(); map=currentMap; }
@@ -45,7 +52,7 @@ public:
     bool knownShotWall(const EntityReference& ref) const {
         auto found=records.find(VolumeIdentity(ref)); return found!=records.end()&&found->second.mesh.kind==3;
     }
-    void sample(Mesh mesh,EntityStatus status,ULONGLONG now) {
+    void sample(Mesh mesh,EntityStatus status,uint64_t now) {
         VolumeIdentity key(mesh.entity); auto found=records.find(key);
         if(found==records.end()) {
             // Initial discovery is not evidence of a recent activation.
@@ -58,12 +65,12 @@ public:
         mesh.volumeState=status; mesh.historical=false; mesh.geometryAt=now;
         found->second.mesh=std::move(mesh); found->second.present=true; found->second.lostAt=0;
     }
-    void missing(const EntityReference& ref,EntityStatus status,ULONGLONG now) {
+    void missing(const EntityReference& ref,EntityStatus status,uint64_t now) {
         auto found=records.find(VolumeIdentity(ref)); if(found==records.end()) return;
         auto& record=found->second; record.present=true; record.mesh.entity.slot=ref.slot;
         state(record,status,now); record.mesh.historical=true;
     }
-    void collect(std::vector<Mesh>& output,bool triggers,bool disabled,bool history,ULONGLONG now) {
+    void collect(std::vector<Mesh>& output,bool triggers,bool disabled,bool history,uint64_t now) {
         for(auto it=records.begin();it!=records.end();) {
             Record& record=it->second;
             if(!record.present) { state(record,EntityStatus::Removed,now); record.mesh.historical=true; }

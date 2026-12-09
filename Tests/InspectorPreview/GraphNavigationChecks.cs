@@ -92,7 +92,8 @@ internal static class GraphNavigationChecks
         Check(Offset(canvas) == offset && Zoom(canvas) == before, "Periodic refresh reset manual panning");
         Fit(); AllFit(canvas);
         before = Zoom(canvas); host.ClientSize = new(940, 500); canvas.Size=new(940,500); Application.DoEvents();
-        Check(Zoom(canvas) > before, "Auto-fit did not respond to a larger viewport"); AllFit(canvas);
+        Check(Zoom(canvas) == before, "Viewport resize changed the graph zoom after Fit");
+        Fit(); AllFit(canvas);
         anchor = NodePoint(canvas, root); Mouse(canvas, "OnMouseWheel", MouseButtons.None, anchor, 360);
         using (var bitmap = new Bitmap(canvas.Width, canvas.Height))
         {

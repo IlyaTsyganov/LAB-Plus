@@ -1,4 +1,5 @@
 #pragma once
+#include "sync_geometry_model.h"
 
 // A horizontal section at the player's physics origin, not a terrain trace.
 // Start with a circumscribed square and clip against inscribed circle polygons:

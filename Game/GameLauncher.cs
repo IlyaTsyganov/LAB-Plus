@@ -23,7 +23,7 @@ public sealed class GameLauncher
         IProgress<string>? progress = null, CancellationToken cancellation = default)
     {
         cancellation.ThrowIfCancellationRequested();
-        var startInfo = CreateStartInfo(settings.GameExecutablePath);
+        var startInfo = CreateStartInfo(settings.SelectedGamePath);
         string target = startInfo.FileName;
         GameFirewall.RequireBlocked(_firewall(startInfo.FileName));
         configure?.Invoke(startInfo);

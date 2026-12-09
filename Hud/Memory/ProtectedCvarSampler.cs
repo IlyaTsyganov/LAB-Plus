@@ -1,4 +1,4 @@
-using LabPlus.Hud.Runtime;
+using LabPlus.Hud.Diagnostics;
 
 namespace LabPlus.Hud.Memory;
 
@@ -12,22 +12,38 @@ internal sealed class ProtectedCvarSampler : IDisposable
     internal IReadOnlyList<CvarDifference> Snapshot => Volatile.Read(ref _snapshot);
 
     internal ProtectedCvarSampler(ProtectedCvarMonitor monitor, CheatCvarSession session)
+        : this(async () => {
+            await session.BeginAsync();
+            return session.DisplayChanges(monitor.Read());
+        }) { }
+
+    // The full registry/name/reset-string cache remains owned by the monitor.
+    // Only its bounded current-value read runs on this faster cadence. A slow
+    // read never overlaps another read or creates a catch-up queue.
+    internal ProtectedCvarSampler(Func<Task<IReadOnlyList<CvarDifference>>> read,
+        Func<long>? clock = null, Func<int, CancellationToken, Task>? delay = null,
+        Action<Exception>? reportFailure = null)
     {
+        clock ??= () => Environment.TickCount64;
+        delay ??= Task.Delay;
+        reportFailure ??= error => Log.Warning(error, "Cheat cvar monitor unavailable; other LAB features remain active");
         _worker = Task.Run(async () => {
             bool failed = false;
             try {
                 while(!_stop.IsCancellationRequested) {
+                    long started = clock();
                     try {
-                        await session.BeginAsync();
-                        var current = session.DisplayChanges(monitor.Read());
+                        var current = await read();
+                        _stop.Token.ThrowIfCancellationRequested();
                         if(!current.SequenceEqual(Snapshot)) Volatile.Write(ref _snapshot, current);
                         failed = false;
                     } catch(Exception e) when(e is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) {
                         Volatile.Write(ref _snapshot, Array.Empty<CvarDifference>());
-                        if(!failed) Log.Warning(e, "Cheat cvar monitor unavailable; other LAB features remain active");
+                        if(!failed) reportFailure(e);
                         failed = true;
                     }
-                    await Task.Delay(500, _stop.Token);
+                    int wait = failed ? 500 : (int)Math.Clamp(100 - Math.Max(0, clock() - started), 1, 100);
+                    await delay(wait, _stop.Token);
                 }
             } catch(OperationCanceledException) { }
         });
