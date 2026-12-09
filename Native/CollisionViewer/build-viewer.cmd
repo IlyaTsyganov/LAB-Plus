@@ -95,6 +95,8 @@ cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\debug_hud_ren
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD /I"%VULKAN_HEADERS%" tests\sync_interaction_tests.cpp /Fo:build\sync_interaction_tests.obj /Fe:bin\SyncInteractionTests.exe user32.lib /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%
+cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\ai_freeze_switch_tests.cpp /Fo:build\ai_freeze_switch_tests.obj /Fe:bin\AiFreezeSwitchTests.exe /link /INCREMENTAL:NO
+if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\ai_freeze_tests.cpp /Fo:build\ai_freeze_tests.obj /Fe:bin\AiFreezeTests.exe /link /INCREMENTAL:NO
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /std:c++17 /W4 /O2 /EHsc /MD tests\reflection_schema_tests.cpp /Fo:build\reflection_schema_tests.obj /Fe:bin\ReflectionSchemaTests.exe /link /INCREMENTAL:NO

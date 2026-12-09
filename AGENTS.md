@@ -135,6 +135,11 @@ contract defines it. Do not mask a failure as successful or valid output, or use
 fallback that bypasses validation. Cleanup catches must preserve the original
 error when the caller still needs it.
 
+For native console cvars or action-command changes, read the project
+[console-cvar skill](.agents/skills/labplus-console-cvars/SKILL.md). It specifies
+no-argument descriptions/current/default, genuine engine toggle support,
+registration metadata and the associated checks.
+
 Preserve compatibility contracts unless changing them is part of the task:
 
 - Serialized fields, defaults, message names, IDs, units, ABI layout and command

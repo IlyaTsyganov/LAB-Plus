@@ -1,16 +1,19 @@
 #pragma once
 #include "viewer_settings_parser.h"
 #include "labplus_cvar_definitions.h"
+#include "ai_freeze_switch.h"
 #include <bcrypt.h>
 #pragma comment(lib,"bcrypt.lib")
 static void printActiveEncounters(const MeathookHudApi& api);
 static void runAiFreezeCommand(const MeathookHudApi& api, const std::vector<std::string>& args);
 static void pollAiFreeze(const MeathookHudApi& api, const GameProfile& profile, bool available);
+static void queueAiFreezeRequest(int value);
+static AiFreezeSwitchFeedback aiFreezeSwitchFeedback();
 
 struct LabCommandDefinition { const char* name; const char* usage; bool legacy=false; };
 static constexpr LabCommandDefinition labCommandDefinitions[]{
     {"labplus_commands_list","List LAB Plus cvars and action commands"},
-    {"labplus_ai_freeze","[0|1] - query current/original global AI gates; 1 pauses AI Think and movement using ai_enable/ai_enablePhysics, 0 restores only owned original values; retail 1.1 only"},
+    {"labplus_ai_freeze_status","Query requested/observed global AI gates, captured originals and pending/failed restoration"},
     {"labplus_encounters_list","List active encounter managers with reference names"},
     {"labplus_debughud_scale","[0.5..3] - query or set DebugHUD text scale"},
     {"labplus_load_last_save","Reload the last successfully loaded LAB Plus archive for the current account, patch and campaign"},
@@ -70,6 +73,7 @@ static bool validLabArguments(const std::vector<std::string>& input) {
     auto args=normalizeLabArguments(input);
     if(args.empty()) return false;
     const std::string& command=args[0];
+    if(command=="labplus_ai_freeze_status") return args.size()==1;
     if(command=="labplus_ai_freeze") return args.size()==1 || (args.size()==2 && (args[1]=="0" || args[1]=="1"));
     if(command=="labplus_debughud_scale") {
         float value=1; return args.size()==1||(args.size()==2&&parseDebugHudScale(args[1],value));
@@ -159,6 +163,7 @@ static LabCommandSystem resolveLabCommandSystem(const WallMemory& memory,uintptr
     return result;
 }
 #include "labplus_cvars.h"
+#include "ai_freeze_switch_cvar.h"
 
 // Use the same names for engine completion and execution. Unsupported cvar
 // constructors never run: those profiles expose ordinary settings commands.
@@ -167,6 +172,7 @@ template<class Visit> static void visitLabConsoleCommands(bool settingsAsCommand
         const auto* setting=findLabCvarDefinition(definition.name);
         if(settingsAsCommands||!setting) visit(definition.name,setting?setting->description:definition.usage);
     }
+    if(settingsAsCommands) visit("labplus_ai_freeze","[0|1] - query or request process-only AI freeze; native boolean registration is unavailable on this image");
     if(settingsAsCommands) for(const auto& definition:labCvarDefinitions) {
         if(definition.source) continue; // The managed HUD owns its fallback commands.
         bool alreadyListed=false;
@@ -184,16 +190,22 @@ static bool registerLabConsoleCommands(bool settingsAsCommands,
     visitLabConsoleCommands(settingsAsCommands,[&](const char* name,const char*) { if(!exists(name)) registered=false; });
     return registered;
 }
-static void printLabCommandList(const MeathookHudApi& api,bool settingsAvailable,bool nativeCvars=false) {
+static void printLabCommandList(const MeathookHudApi& api,bool settingsAvailable,bool nativeCvars=false,bool freezeNativeReady=false) {
     if(settingsAvailable) for(const auto& definition:labCvarDefinitions) {
         if(definition.source&&!nativeCvars) continue;
         api.consolePrint("%s : %s [%d..%d]\n",definition.name,definition.description,definition.minimum,definition.maximum);
     }
     else api.consolePrint("%s","labplus_: state settings are not registered; see the LAB Plus log.\n");
+    if(freezeNativeReady) api.consolePrint("%s : %s [0..1]\n",aiFreezeSwitchDefinition.name,aiFreezeSwitchDefinition.description);
+    else if(!nativeCvars) api.consolePrint("%s","labplus_ai_freeze : [0|1] - query or request process-only AI freeze; native boolean registration is unavailable.\n");
     for(const auto& definition:labCommandDefinitions) if(!definition.legacy&&(!nativeCvars||!findLabCvarDefinition(definition.name)))
         api.consolePrint("%s : %s\n",definition.name,definition.usage);
 }
 static bool printLabCommandUsage(const MeathookHudApi& api,const std::string& name) {
+    if(name=="labplus_ai_freeze") {
+        api.consolePrint("%s : %s [0..1]\n",aiFreezeSwitchDefinition.name,aiFreezeSwitchDefinition.description);
+        return true;
+    }
     if(const auto* setting=findLabCvarDefinition(name)) {
         api.consolePrint("%s : %s [%d..%d]\n",setting->name,setting->description,setting->minimum,setting->maximum);
         return true;
@@ -231,6 +243,8 @@ class LabConsole {
     ULONGLONG cvarsRetryAt=0;
     LabCommandSystem commandSystem;
     LabCvarBridge cvars;
+    TransientAiFreezeCvar freezeSwitch;
+    ULONGLONG freezeSwitchRetryAt=0;
     bool settingsAsCommands=false;
     std::mutex saveMutex;
     std::string saveToken;
@@ -300,14 +314,22 @@ class LabConsole {
         if(printLabSettingQuery(*self->api,args,(researchDirectory()/L"viewer.ini").wstring())) return;
         if(printLabTriggerQuery(*self->api,args,(researchDirectory()/L"viewer.ini").wstring())) return;
         args=normalizeLabArguments(args);
-        if(args[0]=="labplus_ai_freeze") { runAiFreezeCommand(*self->api,args); }
+        if(args[0]=="labplus_ai_freeze_status") {
+            const auto status=self->freezeSwitch.status();
+            self->api->consolePrint("labplus_ai_freeze: %s\n",status.c_str());
+            runAiFreezeCommand(*self->api,args);
+        }
+        else if(args[0]=="labplus_ai_freeze") {
+            if(args.size()==1) printLabCommandUsage(*self->api,args[0]);
+            runAiFreezeCommand(*self->api,args);
+        }
         else if(args[0]=="labplus_load_last_save") {
             self->api->consolePrint("labplus_load_last_save: %s\n",self->beginSaveCommand());
         }
         else if(printDebugHudScaleQuery(*self->api,args)) {}
         else if(args[0]=="labplus_encounters"&&args.size()==1) { printActiveEncounters(*self->api); }
         else if(args[0]=="labplus_help") {
-            printLabCommandList(*self->api,self->settingsAsCommands||self->cvars.ready(),!self->settingsAsCommands);
+            printLabCommandList(*self->api,self->settingsAsCommands||self->cvars.ready(),!self->settingsAsCommands,self->freezeSwitch.ready());
         } else self->api->consolePrint("%s",sendLabRequest(args)?"labplus_: request sent to LAB Plus.\n":"labplus_: LAB Plus is unavailable or busy; retry.\n");
     }
     void frame() {
@@ -315,8 +337,17 @@ class LabConsole {
         auto saveReply=pollSaveCommand(available);
         if(!saveReply.empty()) api->consolePrint("labplus_load_last_save: %s\n",saveReply.c_str());
         const auto* profile=currentGameProfile(); if(!profile) return;
+        freezeSwitch.poll(*api,available);
         pollAiFreeze(*api,*profile,available);
+        freezeSwitch.feedback(*api,aiFreezeSwitchFeedback(),available);
         if(commandsRegistered) {
+            if(!settingsAsCommands&&available&&!freezeSwitch.ready()&&!freezeSwitch.blocked()&&GetTickCount64()>=freezeSwitchRetryAt) {
+                freezeSwitchRetryAt=GetTickCount64()+2000;
+                const auto base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+                auto system=resolveLabCvarSystem(WallMemory{},commandSystem,base,*profile);
+                auto factory=resolveLabCvarFactory(WallMemory{},system,base,*profile);
+                if(system&&factory) freezeSwitch.initializeBackend(*api,nativeLabCvarBackend(system,factory),queueAiFreezeRequest);
+            }
             if(!settingsAsCommands&&available&&!cvars.ready()&&!cvars.blocked()&&GetTickCount64()>=cvarsRetryAt) {
                 cvarsRetryAt=GetTickCount64()+2000;
                 cvars.initialize(*api,commandSystem,reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)),*profile);

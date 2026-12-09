@@ -44,9 +44,9 @@ requests and timeouts from confirmed gameplay behavior. A synchronous-message
 timeout does not prove non-delivery and is never automatically retried.
 
 `labplus_ai_freeze 1` disables the verified native global AI thinking and physics
-settings on retail 1.1; `labplus_ai_freeze 0` restores captured values when still
-owned by LAB. A fresh query shows both current settings, captured originals and
-owned/borrowed state. Acquisition waits for resumed gameplay; global configuration
+settings on the 22 audited retail profiles; `labplus_ai_freeze 0` restores captured
+values when still owned by LAB. `labplus_ai_freeze_status` shows current settings,
+captured originals and owned/borrowed state. Acquisition waits for resumed gameplay; global configuration
 cleanup can run during pause/loading without old-actor access. The
 [input/AI investigation](user-feedback-input-ai.md) records the rejected actor
 mechanisms and the final two-cvar implementation. It affects all AI, including
@@ -390,3 +390,54 @@ workspace fallback and records isolated TSV-to-DOM measurements, not game FPS
 or real in-game latency. No new game session is inferred from these checks.
 The user-confirmed retail 1.1 AI ON/OFF result remains the v3 observation;
 real Windows 11 dossier/Alt-Tab verification remains outstanding.
+
+## AI freeze: 22 profiles and native toggle input — 2026-12-09
+
+The retail-1.1-only restriction is superseded by separate AI consumer/cvar API
+profiles for the existing 22 recognized retail images. The
+[audit matrix](validation/ai-freeze-patch-matrix.json) records exact image hashes,
+constructor/default/flag bindings, real Think/physics branch evidence, native
+Find/SetString/RTTI, canonical alias semantics and code fingerprints. Constructor
+wrappers and underlying data constructors are also checked, rather than assuming
+that the registration stub forwards flags unchanged. ASLR relocations do not
+intersect the guarded regions. No instruction bytes or local EXE paths belong in
+that public report.
+
+The runtime checks acquisition and release code separately, supports complete
+larger consumer regions, and keeps the original grouped ownership/restoration.
+Both AI cvars must remain coherent named BOOLs without the native archive flag.
+The acquisition clock uses exact bounded reflected game-time metadata matched
+to the existing audited caller for that image. Pause/loading release remains
+independent of clock progress and old actor pointers. A new ON refused during a
+previous release still attempts that release on the current callback.
+
+`labplus_ai_freeze` is now a process-local native BOOL, default zero, supporting
+standard engine `toggle` and bind syntax. It stays outside the 25 persisted LAB
+settings. Its native no-argument query includes current/default and a description
+of 1/0 and requested-versus-observed state. `labplus_ai_freeze_status` separately
+reports detailed values, captured originals, pending and failed operations.
+The status action does not share the cvar's registration name. A command fallback
+cannot claim native toggle support. Late-created metadata is repaired only in
+verified LAB-owned inline cvar storage. The new project-local console-cvar skill
+and AGENTS.md link make these contracts discoverable for subsequent work.
+
+Regression coverage includes the actual adapter on all 22 synthetic profile
+layouts, shared aliases/foreign identity/value/flags, unknown identities,
+reflected clock domains/bounds, acquisition/release fingerprint scopes and
+transient input feedback. The dedicated switch fixture and integration fixture
+cover pending ON, rejected ON, automatic OFF, newer engine input, failure and
+binding loss, and stripped description/default/completion metadata. The PR
+records actual local and GitHub results, rather than reusing earlier suite
+counts. These are isolated fixtures and EXE-as-data audits. No new game session
+or physical native `toggle`/bind acceptance is claimed. Gameplay acceptance of
+the new control and the other 21 patches remains separate.
+
+Local verification of the final cut passed both MSVC libraries, all 39 native
+suites, Launcher, architecture (662 types), ScreenState 42/42, HUD 421 and Updates
+33. The public offline auditor passed all 22 exact retail images, 242 code guards,
+66 zero-return paths, 22 scaled clocks, zero relocation overlaps and 1,606
+rejected private mutations. An altered retail-1.1 image was rejected by exact
+SHA. Independent native/console/audit review left no open P1/P2 findings. The
+project skill validator and its relative links passed. No new browser UI was
+changed or gameplay session performed; exact-head CI and runtime packaging are
+recorded in the draft PR.

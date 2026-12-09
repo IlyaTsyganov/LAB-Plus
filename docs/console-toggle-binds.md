@@ -91,6 +91,32 @@ commands, rather than independent cvars.
   gameplay on 1.1. Individual physical binds for the other names and gameplay on
   the other 21 patches have not been exercised in this check.
 
+## Transient AI freeze
+
+`labplus_ai_freeze` is a separate native boolean on the 22 audited retail profiles:
+
+```text
+bind x "toggle labplus_ai_freeze"
+labplus_ai_freeze 1
+labplus_ai_freeze 0
+labplus_ai_freeze_status
+```
+
+Unlike the 25 saved settings above, this switch starts at zero for each game
+process, has no archive flag and never enters preferences, INI or companion
+request transport. It controls the existing guarded `ai_enable` /
+`ai_enablePhysics` owner. The boolean describes the request, not proof of a
+completed freeze: an ON waiting for unpaused gameplay remains one. Automatic
+release or refused acquisition mirrors zero. A bare `labplus_ai_freeze` uses the
+engine's native current/default query; `labplus_ai_freeze_status` separately shows
+requested/observed/pending/failed state, current AI values and captured originals.
+
+The native cvar and action command do not share a name. If native construction
+is unavailable, the explicit `0/1` command fallback is labelled as such and does
+not claim engine `toggle` support. A foreign same-name cvar is never adopted or
+written. The new toggle/bind round trip still needs gameplay acceptance; the
+earlier user-confirmed retail 1.1 result exercised the explicit v3 ON/OFF command.
+
 ## Recording actions
 
 `labplus_recording_start` starts/resumes recording and `labplus_recording_stop`

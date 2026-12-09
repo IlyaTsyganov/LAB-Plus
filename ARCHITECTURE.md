@@ -321,13 +321,26 @@ polled by the verified game monitor. The setting defaults off; Windows 11
 gameplay verification remains required.
 
 `ai_freeze_cvar_gate.h` owns captured process-global AI settings and grouped
-acquisition/restoration. `ai_freeze.h` validates the audited retail 1.1 native
-thinking/physics gates, canonical cvar bindings and setter ABI. It changes the
+acquisition/restoration. `ai_freeze_profiles.h` supplies separately audited native
+thinking/physics gates, canonical cvar globals and setter identities for the 22
+recognized retail images. `ai_freeze_code.h` checks bounded acquisition/release
+fingerprints through an explicit reader; `ai_freeze.h` coordinates those guards,
+canonical bindings and the setter ABI. It changes the
 engine settings only through the normal setter on the game callback; it does not
 write actor state or call script-freeze/physics-wake functions. Acquiring requires
-fresh advancing gameplay observations. Releasing process-global configuration
+fresh advancing gameplay observations. The reflected flame-belch field must
+match the existing version-specific scaled-clock caller; its offset is not a
+retail-1.1 constant. Releasing process-global configuration
 also works during pause/loading, without dereferencing old map entities. Native
 console dispatch only queues requests or a fresh read-only query.
+
+`TransientAiFreezeCvar` owns the native process-local boolean `labplus_ai_freeze`
+outside the saved-setting catalogue and companion pipe. Engine `toggle` and
+binds change requested state; the AI owner separately reports observed, pending
+and failed state. Frame polling precedes acquisition and guarded feedback follows
+it, without overwriting newer native input. There is no native archive flag or
+preference-file persistence. `labplus_ai_freeze_status` requests detailed current
+and original values. Foreign bindings withhold control and request restoration.
 
 Entity Links supplies SVG through the plot's optional vector projection, retaining
 the existing generic pointer contract. `Game/EntityTextDocument.cs` indexes exact
