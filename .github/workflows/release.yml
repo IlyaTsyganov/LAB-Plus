@@ -56,7 +56,7 @@ jobs:
           }
           if ($request.tag -cne "v$version" -or $request.asset -cne "labplus-$version-win-x64.zip" -or
               $request.notes -cne ".github/release-notes.txt" -or $request.title -cne "LAB Plus $version" -or
-              $request.expectedRuntimeFiles -ne 29) {
+              $request.expectedRuntimeFiles -ne 31) {
             throw 'Unexpected release request, asset, notes path, title or reviewed package count.'
           }
           if (!(Test-Path -LiteralPath $request.notes -PathType Leaf)) { throw 'Release notes are missing.' }
@@ -103,15 +103,19 @@ jobs:
           }
           "Native fixture executables passed: $($tests.Count)" >> $env:GITHUB_STEP_SUMMARY
 
-      - name: Run launcher and HUD fixtures without a game installation
+      - name: Run managed regression fixtures without a game installation
         run: |
           & dotnet run --project 'Tests/Updates/Updates.Tests.csproj' --configuration Release
           if ($LASTEXITCODE -ne 0) { throw 'Update fixtures failed.' }
           & dotnet run --project 'Tests/Launcher/LauncherTests.csproj' --configuration Release
           if ($LASTEXITCODE -ne 0) { throw 'Launcher fixtures failed.' }
+          & dotnet run --project 'Tests/Architecture/Architecture.Tests.csproj' --configuration Release
+          if ($LASTEXITCODE -ne 0) { throw 'Architecture fixtures failed.' }
+          & dotnet run --project 'Tests/ScreenState/ScreenState.Tests.csproj' --configuration Release
+          if ($LASTEXITCODE -ne 0) { throw 'Screen state fixtures failed.' }
           & dotnet run --project 'Tests/Hud/Hud.Tests.csproj' --configuration Release
           if ($LASTEXITCODE -ne 0) { throw 'HUD fixtures failed.' }
-          'Launcher and HUD fixture suites passed. Live game, GUI and GPU acceptance are separate local checks.' >> $env:GITHUB_STEP_SUMMARY
+          'Update, launcher, architecture, screen state and HUD fixture suites passed. Live game, GUI and GPU acceptance are separate local checks.' >> $env:GITHUB_STEP_SUMMARY
 
       - name: Publish and package the Windows x64 application
         run: |
@@ -123,7 +127,7 @@ jobs:
           & '.\package-local.ps1' -Source (Join-Path $PWD 'build/release-raw')
           $package = (Resolve-Path -LiteralPath 'publish').Path
           $files = @(Get-ChildItem -LiteralPath $package -Recurse -File)
-          if ($files.Count -ne 29) { throw "Expected 29 runtime files; found $($files.Count)." }
+          if ($files.Count -ne 31) { throw "Expected 31 runtime files; found $($files.Count)." }
           if ($files.Name -match '\.pdb$|\.log$|^settings\.json$|^(README|CREDITS)\.md$') {
             throw 'Unexpected development files or runtime state in the package.'
           }
@@ -150,13 +154,13 @@ jobs:
           $archive = [IO.Compression.ZipFile]::OpenRead($zip)
           try {
             $entries = @($archive.Entries | Where-Object { $_.Name })
-            if ($entries.Count -ne 29 -or !($entries.FullName -ccontains 'LABPlus.exe')) {
+            if ($entries.Count -ne 31 -or !($entries.FullName -ccontains 'LABPlus.exe')) {
               throw 'Release ZIP does not contain the exact runtime package at its root.'
             }
           } finally { $archive.Dispose() }
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $env:RELEASE_ASSET" | Set-Content -LiteralPath 'artifacts/release/SHA256SUMS' -Encoding ascii
-          "Package: $env:RELEASE_ASSET; 29 files; LABPlus.exe $fileVersion; Windows x64." >> $env:GITHUB_STEP_SUMMARY
+          "Package: $env:RELEASE_ASSET; 31 files; LABPlus.exe $fileVersion; Windows x64." >> $env:GITHUB_STEP_SUMMARY
           "SHA-256: $hash" >> $env:GITHUB_STEP_SUMMARY
 
       - name: Publish a new release from this exact commit

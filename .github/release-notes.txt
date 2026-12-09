@@ -1,18 +1,58 @@
-# LAB Plus 1.1.1
+## Multiple game installations
 
-- Fixed LAB Plus console settings that appeared in help but were not registered on older DOOM Eternal patches, including 1.1. Native cvar support now covers all 22 supported retail builds.
-- All 25 binary settings support the game's standard toggle command, including visibility, filled/outline mode, research recording and the binary speedometer settings. For example:
+- Save multiple DOOM Eternal executable profiles under **Other → Game installations**.
+- Game versions are detected automatically. Profiles use the detected version as their default name and can be renamed.
+- Select the installation to launch from **Viewer → Game version**.
+- Installations and the selected profile are remembered between sessions. Existing single-path settings are migrated automatically.
 
-  ```text
-  bind x "toggle labplus_viewer_show"
-  ```
+## Entity Links and Entity File
 
-- Added preferred `_show` names for the enemy HUD, enemy HP bars, player position, player angles, timers and technique HUD. Their previous names remain synchronized, toggleable aliases.
-- Renamed the speedometer settings to `labplus_speedometer_landing_show`, `labplus_speedometer_vertical_show` and `labplus_speedometer_sign_vertical`. Update binds that use the previous speedometer names.
-- Console queries show current and factory-default values on one line, followed by the setting description. Saved preferences no longer replace the factory default. Binary value completion offers `0` and `1`.
-- Commands requiring arguments now show their description and usage when called without them. `labplus_trigger_set <class>` queries that class's current/default visibility without changing it.
-- Use `labplus_commands_list` for the command list. The redundant `labplus_command_list` alias was removed.
+- Entity Links uses vector rendering, keeping graph text and connections sharp when zooming. Node frames fit their names and classes.
+- Choose **Adjacent links** for immediate references or **Full logic chain** to explore the connected reference chain, including relays and shared nodes.
+- Selecting nodes in Full logic chain preserves graph zoom and position.
+- Follow crosshair retains the last observed volume when switching away from the game while Entity Links is open.
+- Open the separate **Entity File** window to read the current level’s entity source. Selecting an entity synchronizes its declaration highlight and scroll position.
+- Search the entire entity file with optional case sensitivity and Previous/Next navigation.
+- Resize the entity list, graph workspace and source window to suit your layout.
 
-See the [Console Commands wiki](https://github.com/IlyaTsyganov/LAB-Plus/wiki/Console-Commands) for the full list, aliases and examples.
+## Global AI freeze
 
-Extract the entire Windows x64 archive and run `LABPlus.exe`. Restart DOOM Eternal through the updated LAB Plus to load the new console integration. Requires .NET 10 Desktop Runtime x64 and Microsoft Edge WebView2 Runtime.
+Added global AI freeze using the game’s AI thinking and physics controls, independently of `notarget`.
+
+```text
+labplus_ai_freeze 1
+labplus_ai_freeze 0
+toggle labplus_ai_freeze
+bind x "toggle labplus_ai_freeze"
+```
+
+Disabling freeze restores captured original values without overwriting subsequent external changes. The freeze state is temporary and is not saved between game processes.
+
+Enter `labplus_ai_freeze` without arguments for its value and description. Use `labplus_ai_freeze_status` for detailed status.
+
+Compatibility profiles cover all **22 supported retail versions**. All 22 executables passed offline compatibility checks; the current console toggle was verified in game on **3.1**. Gameplay verification across the remaining versions is still required.
+
+## Windows 11 Alt-Tab workaround
+
+An optional workaround under **Other → Input** targets the issue where Tab stops opening the dossier after returning from Alt-Tab.
+
+It is experimental, **disabled by default**, and inactive on Windows 10. Real Windows 11 in-game effectiveness remains unverified.
+
+## Interface and maintenance
+
+- Tool windows have individual taskbar entries and restore when reopened.
+- Improved resizing for table columns, table areas and Entity Links panels.
+- Volume inspector respects the Disabled volumes setting when selecting inactive volumes.
+- Reduced update delays in several live research windows and the Debug HUD.
+- Refactored internal components and expanded automated regression coverage.
+- Updated the Wiki with current instructions and numbered screenshots.
+
+## Installation and updating
+
+Download `labplus-1.2-win-x64.zip` and extract the entire archive.
+
+When updating, fully close both DOOM Eternal and LAB Plus before running the new build. Start `LABPlus.exe` and launch the game through LAB Plus.
+
+Requires **Windows x64**, **.NET 10 Desktop Runtime (x64)** and **Microsoft Edge WebView2 Runtime**. AI freeze and certain advanced research features require compatible **Meathook**, enabled through **DESRU → Cheats**.
+
+See the [Wiki](https://github.com/IlyaTsyganov/LAB-Plus/wiki) for setup and usage instructions.

@@ -79,9 +79,9 @@ The [refactoring plan](docs/refactoring-plan.md) tracks the current branch stack
 and acceptance work. [Performance reports](docs/performance.md) state their
 workloads and measurement limits.
 
-The maintained experimental version is `codex/refactored-experimental`. It
-contains the complete PR #2–9 stack and the development guidance. Integration
-into `main` and release publication remain separate maintainer decisions.
+Stable releases are built from `main`. Ongoing development uses
+`codex/refactored-experimental`, including the component boundaries and
+development guidance described above.
 
 The [user feedback acceptance record](docs/user-feedback-acceptance.md) describes
 executable installation profiles, the optional Windows 11 dossier workaround,
