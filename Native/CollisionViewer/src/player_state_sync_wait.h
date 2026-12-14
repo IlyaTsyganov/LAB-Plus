@@ -23,7 +23,10 @@ struct SyncWait {
     bool active() const { return controller != 0; }
 
     uint64_t deadline() const {
-        return (std::min)(started + 15000, progressed + 5000);
+        // Long, uninterrupted phase transitions can keep ownership for over 24 s.
+        constexpr uint64_t maxOwnershipMs = 45000;
+        constexpr uint64_t maxStallMs = 5000;
+        return (std::min)(started + maxOwnershipMs, progressed + maxStallMs);
     }
 
     void observe(int64_t animationTick, uint64_t now) {

@@ -1,7 +1,7 @@
 """Log examples contain synthetic values only."""
 import unittest
 
-from report import compact, module_comparison, operations, report
+from report import compact, module_comparison, operations, report, sync_clips
 
 
 def line(op, body, slot=2, revision="100", source=20, applied=-1):
@@ -10,6 +10,41 @@ def line(op, body, slot=2, revision="100", source=20, applied=-1):
 
 
 class ObservationReportTests(unittest.TestCase):
+    def test_sync_clips_separates_retries_even_when_the_table_row_moves(self):
+        first = "sync sync=active.melee controller=8:45:45:10 anim=first.md6anim"
+        retry = "sync sync=active.finishing controller=6:45:45:10 anim=first.md6anim"
+        entries = operations([
+            line(1, first, revision="none", source=-1),
+            line(1, "stop previous slot kept", revision="none", source=-1),
+            line(2, first), line(2, "stop timeout"),
+            line(3, retry, slot=4), line(3, "apply player=confirmed", slot=4, applied=30),
+        ])
+        self.assertIn("0 0 0 1 first.md6anim", " ".join(sync_clips(entries, op=3).split()))
+        self.assertIn("0 0 0 1 first.md6anim", " ".join(sync_clips(entries, slot=4).split()))
+        text = " ".join(sync_clips(entries).split())
+        self.assertIn("0 1 0 1 first.md6anim", text)
+        self.assertIn("0/1 observed", text)
+
+    def test_sync_clips_counts_first_applications_and_incomplete_records(self):
+        sync = "sync sync=active.melee controller=8:9:9:10 anim=first.md6anim"
+        entries = operations([
+            line(1, sync), line(1, "apply player=confirmed", applied=60),
+            line(2, sync.replace(":10 ", ":11 ")), line(2, "apply player=confirmed", applied=80),
+            line(3, "sync sync=master controller=8:9:9:20 anim=other.md6anim"),
+            line(4, "sync sync=active.melee controller=8:9:9:21 anim=second.md6anim"),
+            line(5, "sync sync=active.melee controller=8:9:10:22 anim=third.md6anim"),
+            line(5, "apply player=skipped", applied=90),
+            line(6, "sync sync=active.melee controller=8:9:10:24 anim=truncated"),
+            line(7, "sync sync=active.melee controller=8:9:10:25 anim=third.md6anim"),
+            line(7, "apply player=confirmed"), line(7, "verify step=1 partial", applied=91),
+        ])
+        text = " ".join(sync_clips(entries).split())
+        self.assertIn("2 0 0 0 first.md6anim", text)
+        self.assertIn("0 0 1 0 second.md6anim", text)
+        self.assertIn("0 0 2 0 third.md6anim", text)
+        self.assertIn("1/3 observed", text)
+        self.assertNotIn("other.md6anim", text)
+
     def test_sync_probe_belongs_to_the_rejected_operation(self):
         entries = operations([line(31, "sync sync=master participants=2 node=5"),
                               line(31, "stop guarded"), line(32, "stop unavailable")])

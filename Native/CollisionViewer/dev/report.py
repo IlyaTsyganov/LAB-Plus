@@ -1,5 +1,6 @@
 """Summarize a single captured frame and its restores from the LAB Plus dev log."""
 import argparse
+from collections import Counter
 import os
 from pathlib import Path
 import re
@@ -30,6 +31,8 @@ def operations(lines, slot=None):
         entry = result.setdefault(key, {})
         if applied != "-1":
             entry["applied"] = applied
+            if stage == "apply":
+                entry["apply_tick"] = applied
         entry[stage] = body
     return result
 
@@ -37,6 +40,42 @@ def operations(lines, slot=None):
 def field(body, name):
     match = re.search(r"(?:^| )" + re.escape(name) + r"=([^ ]+)", body)
     return match[1] if match else "?"
+
+
+def sync_clips(entries, op=None, slot=None):
+    """Summarize load requests in active scenes, counting each controller lifetime once."""
+    seen = set()
+    counts = {}
+    for (number, revision, source, request), entry in entries.items():
+        sync = entry.get("sync", "")
+        if revision == "none" or source < 0 or not field(sync, "sync").startswith("active."):
+            continue
+        path = field(sync, "anim")
+        controller = field(sync, "controller").split(":")
+        if not path.endswith(".md6anim") or len(controller) != 4 or not all(v.isdigit() for v in controller):
+            continue
+        # Table indices can change while identity, generation and birth tick stay the same.
+        key = tuple(controller[1:])
+        repeated = key in seen
+        seen.add(key)
+        if (op is not None and request != op) or (slot is not None and number != slot):
+            continue
+        row = counts.setdefault(path, Counter())
+        if repeated:
+            row["later"] += 1
+        elif "stop" in entry:
+            row["stopped"] += 1
+        elif field(entry.get("apply", ""), "player") == "confirmed" and "apply_tick" in entry:
+            row["applied"] += 1
+        else:
+            row["unknown"] += 1
+    lines = ["First observed load per controller in this log. Death and pose are not checked.",
+             "applied stopped unknown later clip"]
+    for path, row in sorted(counts.items()):
+        lines.append(f"{row['applied']:7} {row['stopped']:7} {row['unknown']:7} {row['later']:5} {path}")
+    confirmed = sum(row["applied"] > 0 for row in counts.values())
+    lines.append(f"Unique clips with confirmed first application: {confirmed}/{len(counts)} observed.")
+    return "\n".join(lines)
 
 
 def compact(body):
@@ -275,12 +314,18 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--details", action="store_true", help="include input, charge and all serializer fields")
     mode.add_argument("--summary", action="store_true", help="one line per action, including clock and progress error")
+    mode.add_argument("--sync-clips", action="store_true", help="group all scene loads by clip and separate retries")
     args = parser.parse_args()
     if args.last <= 0:
         parser.error("--last must be positive")
     try:
         with args.log.open(encoding="utf-8", errors="replace") as stream:
-            print(report(operations(stream, args.slot), args.last, args.op, args.details, args.summary))
+            if args.sync_clips:
+                stages = (" stage=sync ", " stage=apply ", " stage=stop ")
+                rows = (line for line in stream if any(tag in line for tag in stages))
+                print(sync_clips(operations(rows), args.op, args.slot))
+            else:
+                print(report(operations(stream, args.slot), args.last, args.op, args.details, args.summary))
     except OSError as error:
         parser.error(str(error))
 

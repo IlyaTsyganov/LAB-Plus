@@ -242,11 +242,21 @@ void checks(Expect expect) {
     expired.tick++;
     expired.observe(expired.tick, 9100);
     expect(expired.deadline() == 9100, "an expired request cannot be revived");
-    for (uint64_t now : {8100u, 12100u}) {
+    for (uint64_t now = 8100; now <= 24100; now += 4000) {
         wait.tick += 4000000;
         wait.observe(wait.tick, now);
     }
-    expect(wait.deadline() == 15100, "continuous updates cannot exceed the absolute limit");
+    expect(wait.deadline() == 29100, "a progressing phase transition survives until release at 25 s");
+    SyncWait released = wait;
+    released.released = released.tick;
+    released.tick++;
+    released.observe(released.tick, 28100);
+    expect(released.deadline() == 29100, "updates after release cannot renew the wait");
+    for (uint64_t now = 28100; now <= 44100; now += 4000) {
+        wait.tick += 4000000;
+        wait.observe(wait.tick, now);
+    }
+    expect(wait.deadline() == 45100, "continuous updates cannot exceed the absolute limit");
     image.unstable = Image::webAddress + 0x7a0;
     image.reads = 0;
     expect(poll() == ReleasePoll::Changed, "a torn animation clock must cancel the wait");
