@@ -83,6 +83,38 @@ def compact(body):
     return text
 
 
+def initial_action(entry):
+    """Compare only the instant of application. Later convergence cannot hide a reset."""
+    start = field(entry.get("check", ""), "tick")
+    end = entry.get("applied", "?")
+    delay = "?"
+    if start.isdecimal() and end.isdecimal() and int(end) >= int(start):
+        delay = str(int(end) - int(start))
+
+    body = entry.get(("verify", 0), "").partition(" actionSample=")[0]
+    differences = []
+    unknown = []
+    for key in ("node", "charge", "chargeState"):
+        pair = field(body, key).split("->")
+        if len(pair) != 2 or not all(re.fullmatch(r"-?\d+(?:\.\d+)?(?:e[+-]?\d+)?", v) for v in pair):
+            unknown.append(key)
+        elif pair[0] != pair[1]:
+            differences.append(key)
+    for key, following in (("hands", "item"), ("item", "world")):
+        section = body.partition(f" {key}=")[2].partition(f" {following}=")[0].strip()
+        if "diff." in section or "incompatible." in section:
+            differences.append(key)
+        elif section != "match":
+            unknown.append(key)
+
+    result = "match"
+    if differences:
+        result = "diff." + ",".join(differences)
+    if unknown:
+        result = (result + "/" if differences else "") + "unknown." + ",".join(unknown)
+    return f"checkToApplyTicks={delay} step0={result}"
+
+
 def action_summary(entry, stage):
     """Report observed values without treating a missing step as a failed restore."""
     if "stop" in entry:
@@ -114,7 +146,8 @@ def action_summary(entry, stage):
         progress = "/".join(percent(field(body, "moduleProgress")) for body in steps)
         modules = (f" item/primary/secondary={item(initial)}->{item(steps[2])}"
                    f" owner={field(entry.get('apply', ''), 'actionOwner')} module%={progress}")
-    return (f"{stage} from={observed(initial, 'node')} clocks={clocks} "
+    timing = " " + initial_action(entry) if stage == "verify" else ""
+    return (f"{stage}{timing} from={observed(initial, 'node')} clocks={clocks} "
             f"priorEvent%={threshold} params={count} charge%={charges} deltaPP={errors}{modules}")
 
 

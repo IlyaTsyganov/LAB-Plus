@@ -49,6 +49,33 @@ class ObservationReportTests(unittest.TestCase):
         self.assertIn("charge%=0.00/-/60.00/- deltaPP=-25.00/-/1.00/-", text)
         self.assertIn("op=51 stop cancelled", text)
 
+    def test_late_convergence_cannot_hide_a_first_step_reset(self):
+        aligned = "tick=90 node=8->8 charge=0.66->0.66 chargeState=2->2 hands=match item=match world=match"
+        entries = operations([
+            line(51, "check tick=20"),
+            line(51, "apply actionOwner=confirmed", applied=90),
+            line(51, "verify step=0 tick=90 node=8->9 charge=0.66->0 chargeState=2->0 "
+                     "hands={action=diff.node(8->9)} item={id=diff.count(1->2)} world=match "
+                     "actionSample=owner=123 chargeState=2", applied=90),
+            line(51, "verify step=10 " + aligned, applied=90),
+            line(52, "check tick=90"),
+            line(52, "verify step=0 " + aligned, applied=90),
+        ])
+        text = report(entries, summary=True)
+        self.assertIn("op=51 verify checkToApplyTicks=70 step0=diff.node,charge,chargeState,hands,item", text)
+        self.assertIn("op=52 verify checkToApplyTicks=0 step0=match", text)
+
+    def test_missing_first_sample_or_backwards_tick_is_inconclusive(self):
+        entries = operations([
+            line(51, "check tick=91"),
+            line(51, "verify step=1 node=3->3", applied=90),
+            line(52, "verify step=0 tick=90 node=3->3 charge=missing.live chargeState=2->2 "
+                     "hands=skipped.owner item=match world=diff.id", applied=90),
+        ])
+        text = report(entries, summary=True)
+        self.assertIn("op=51 verify checkToApplyTicks=? step0=unknown.node,charge,chargeState,hands,item", text)
+        self.assertIn("op=52 verify checkToApplyTicks=? step0=unknown.charge,hands", text)
+
     def test_owner_and_both_modifiers_do_not_assume_a_secondary_only_module(self):
         entries = operations([
             line(50, "before-scalars step=0 itemDecl=x/first primaryMod=x/a secondaryMod=-"),
