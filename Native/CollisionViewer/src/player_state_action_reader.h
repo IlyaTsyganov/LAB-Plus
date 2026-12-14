@@ -1,6 +1,6 @@
 #pragma once
 
-#include "player_state_animation.h"
+#include "player_state_selection.h"
 #include <array>
 #include <optional>
 #include <sstream>
@@ -12,7 +12,8 @@ inline bool actionLayoutMatches(const GraphLookup& lookup) {
     constexpr auto pair = "idArray < idTypesafeTime < long long , gameTimeUnique_t , 999960 > , 2 >";
     constexpr auto flags = "idHands::weaponFireFlags_t";
     constexpr auto states = "idArray < idWeapon::fireState_t , 2 >";
-    return handPhaseLayoutMatches(lookup) &&
+    return selectionLayoutMatches(lookup) &&
+        hudField(lookup, "idInventoryItem", "decl", "idDeclInventory*", 0x38, 8) &&
         hudField(lookup, "idPlayer", "canShoot", "bool", 0x4bc0, 1) &&
         hudField(lookup, "idHands", "fireNeedsRelease", "bool[2]", 0x8890, 2) &&
         hudField(lookup, "idHands", "fireModeInhibited", "int[2]", 0x8894, 8) &&
@@ -31,18 +32,33 @@ inline bool actionLayoutMatches(const GraphLookup& lookup) {
         hudField(lookup, "idWeapon", "reloadEndTime", pair, 0x1a50, 16) &&
         hudField(lookup, "idWeapon", "canAttackTime", pair, 0x1a60, 16) &&
         hudField(lookup, "idWeapon", "chargeParms", "idWeapon::chargeParms_t", 0x3140, 352) &&
+        hudField(lookup, "idWeapon::chargeParms_t", "dischargeTimeoutStartTime", timeType, 0x20, 8) &&
         hudField(lookup, "idWeapon::chargeParms_t", "canChargeTime", timeType, 0x28, 8) &&
+        hudField(lookup, "idWeapon::chargeParms_t", "chargeStartTime", timeType, 0x48, 8) &&
+        hudField(lookup, "idWeapon::chargeParms_t", "chargePercentForFireEvent", "float", 0xb0, 4) &&
+        hudField(lookup, "idWeapon::chargeParms_t", "chargeValuesForFireEvent",
+            "idList < float , TAG_IDLIST , false >", 0xb8, 24) &&
+        hudField(lookup, "idList < float , TAG_IDLIST , false >", "num", "int", 8, 4) &&
         hudField(lookup, "idWeapon::chargeParms_t", "chargeState", "idWeapon::chargeState_t", 4, 4);
 }
+
+constexpr uintptr_t fireDeadlineOffset = 0x1a30;
+constexpr uintptr_t chargeDeadlineOffset = 0x3168;
+constexpr uintptr_t cooldownStartOffset = 0x3160;
+constexpr uintptr_t primaryOverride = 0x3310 + 8;
+constexpr uintptr_t secondaryOverride = primaryOverride + 984;
 
 struct ActionSample {
     uint32_t token = 0;
     uint8_t canShoot = 0, allowed = 0, attackInput = 0, secondaryReady = 0, triggered = 0;
     std::array<uint8_t, 2> release{};
     int mode = 0, charge = 0;
+    int64_t started = -1;
+    int eventValues = 0;
+    float eventPercent = 0;
     std::array<int, 2> inhibited{}, state{};
     std::array<int64_t, 2> fireAt{}, attackAt{}, reloadEnd{};
-    int64_t chargeAt = 0;
+    int64_t chargeAt = 0, cooldownStart = 0;
 
     std::string describe(int64_t tick) const {
         auto remaining = [tick](int64_t deadline) { return deadline > tick ? deadline - tick : 0; };
@@ -56,7 +72,10 @@ struct ActionSample {
             << " nextFire=" << remaining(fireAt[0]) << '/' << remaining(fireAt[1])
             << " canAttack=" << remaining(attackAt[0]) << '/' << remaining(attackAt[1])
             << " reloadEnd=" << remaining(reloadEnd[0]) << '/' << remaining(reloadEnd[1])
-            << " canCharge=" << remaining(chargeAt);
+            << " canCharge=" << remaining(chargeAt)
+            << " deadlines=" << fireAt[0] << '/' << fireAt[1] << '/' << chargeAt
+            << " cooldownStart=" << cooldownStart << " chargeStart=" << started
+            << " eventPercent=" << eventPercent << " eventValues=" << eventValues;
         return out.str();
     }
 };
@@ -89,9 +108,12 @@ std::optional<ActionSample> sampleAction(const Memory& memory, uintptr_t player,
             flag(h + 0x88b2, sample.attackInput) && flag(h + 0x88b6, sample.secondaryReady) &&
             flag(h + 0x88b7, sample.triggered) && field(item + 0x19d0, sample.mode) &&
             sample.mode >= 0 && sample.mode < 2 && field(item + 0x1a08, sample.state) &&
-            field(item + 0x1a30, sample.fireAt) && field(item + 0x1a50, sample.reloadEnd) &&
+            field(item + fireDeadlineOffset, sample.fireAt) && field(item + 0x1a50, sample.reloadEnd) &&
             field(item + 0x1a60, sample.attackAt) && field(item + 0x3144, sample.charge) &&
-            field(item + 0x3168, sample.chargeAt);
+            field(item + 0x3188, sample.started) && field(item + 0x31f0, sample.eventPercent) &&
+            field(item + 0x3200, sample.eventValues) &&
+            field(item + cooldownStartOffset, sample.cooldownStart) &&
+            field(item + chargeDeadlineOffset, sample.chargeAt);
     };
     if (!read(false) || !read(true) || !bound()) return {};
     return sample;

@@ -92,6 +92,85 @@ static void addActorAnimations(PlayerState& state) {
     state.actorAnimations.push_back(actor);
 }
 
+static void checkActionDeadlines(const Path& root, Loader& loader, const Ticket& one, const Ticket& two,
+    PlayerStateSession& slots, unsigned char* data, uint32_t& length) {
+    check(slots.get(1) && slots.get(9) && slots.get(10) && slots.get(9)->handPhase &&
+        slots.get(10)->handPhase && !slots.get(10)->actionDeadlines, "legacy slots gained action clocks");
+    auto early = *slots.get(1);
+    early.held = slots.get(10)->held;
+    check(slots.store(1, early) && Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 12,
+        "later timeline displaced input schema");
+    const auto legacyBytes = length;
+    auto last = *slots.get(10);
+    const auto latest = last.tick + 3600LL * int64_t(gameTimerTicksPerSecond);
+    auto& deadlines = last.actionDeadlines.emplace();
+    deadlines.token = last.handPhase->held;
+    deadlines.definition = 0xabcdef0100000011ull;
+    deadlines.modifier = 0xfedcba9800000022ull;
+    deadlines.fireAt = {-1, 0};
+    deadlines.chargeAt = latest;
+    deadlines.cooldownStart = last.tick - 1;
+    // Ten occupied slots gain one flag each. Only the last has clock fields.
+    constexpr uint32_t clockBytes = 4 + 2 * 8 + 4 * 8;
+    check(slots.store(10, last) && Transfer::save(slots, data, maxTransferBytes, &length) &&
+        data[0] == 13 && length == legacyBytes + 10 + clockBytes, "late clocks lost after input");
+    auto other = *slots.get(9);
+    auto& plain = other.actionDeadlines.emplace();
+    plain.token = other.handPhase->held;
+    plain.definition = 17;
+    plain.fireAt = {other.tick + 1, other.tick - 1};
+    plain.chargeAt = -1;
+    check(slots.store(9, other) && Transfer::save(slots, data, maxTransferBytes, &length) &&
+        data[0] == 13 && length == legacyBytes + 10 + 2 * clockBytes, "mixed action clock payload");
+    const auto bytes = length;
+    uint32_t rejected = 0;
+    check(!Transfer::save(slots, data, bytes - 1, &rejected) &&
+        Transfer::save(slots, data, bytes, &length) && length == bytes, "v13 handoff capacity");
+
+    activate(root, two, 25);
+    loader.refresh(services, 25000);
+    check(loader.revision() == two.revision && !resolve(two).copyIn(data, length - 1),
+        "truncated action clocks accepted");
+    auto* clocks = data + length - clockBytes;
+    auto reject = [&](unsigned char* at, auto value, const char* reason) {
+        auto original = value;
+        std::memcpy(&original, at, sizeof(original));
+        std::memcpy(at, &value, sizeof(value));
+        check(!resolve(two).copyIn(data, length), reason);
+        std::memcpy(at, &original, sizeof(original));
+    };
+    reject(clocks - 1, uint8_t{2}, "invalid action clock flag accepted");
+    reject(clocks, deadlines.token + 1u, "foreign action clock owner accepted");
+    reject(clocks + 4, uint64_t{0}, "empty definition accepted");
+    reject(clocks + 20, int64_t{-2}, "invalid fire time accepted");
+    reject(clocks + 28, latest + 1, "out-of-range second fire time accepted");
+    reject(clocks + 36, latest + 1, "out-of-range charge time accepted");
+    reject(clocks + 44, latest + 1, "out-of-range cooldown start accepted");
+    check(resolve(two).copyIn(data, length), "valid v13 import failed after rejection");
+    const auto clearsBefore = clears;
+    activate(root, one, 26);
+    loader.refresh(services, 26000);
+    const auto& kept = one.revision >= 49 ? one : two;
+    check(loader.revision() == kept.revision && clears == clearsBefore &&
+        resolve(kept).copyOut(data, maxTransferBytes, &length) && length == bytes && data[0] == 13,
+        "module swap lost v13 slots or invalidated the gallery");
+    PlayerStateSession result;
+    check(Transfer::restore(result, data, length) && result.get(1) && result.get(1)->held &&
+        result.get(2) && result.get(2)->events && result.get(5) && !result.get(5)->world &&
+        result.get(9) && result.get(9)->actionDeadlines && result.get(10) && result.get(10)->actionDeadlines &&
+        result.get(10)->held && result.get(10)->actorAnimations.size() == 2, "mixed v13 slot coverage");
+    for (unsigned index = 1; index <= 8; ++index) {
+        check(result.get(index) && !result.get(index)->actionDeadlines, "invented legacy clocks");
+    }
+    const auto& first = *result.get(9)->actionDeadlines;
+    const auto& second = *result.get(10)->actionDeadlines;
+    check(first.token == plain.token && first.definition == plain.definition && !first.modifier &&
+        first.fireAt == plain.fireAt && first.chargeAt == -1 && second.token == deadlines.token &&
+        second.definition == deadlines.definition && second.modifier == deadlines.modifier &&
+        second.fireAt == deadlines.fireAt && second.chargeAt == latest &&
+        second.cooldownStart == deadlines.cooldownStart, "action clocks changed on handoff");
+}
+
 int wmain(int argc, wchar_t** argv) {
     try {
         check(argc == 4, "test requires an isolated folder and two revision tickets");
@@ -552,6 +631,10 @@ int wmain(int argc, wchar_t** argv) {
                             FreeLibrary(retained);
                         }
                         loader.close(services, api);
+                        if (two.revision >= 49) {
+                            checkActionDeadlines(root, loader, one, two, withInput, data.get(), length);
+                            loader.close(services, api);
+                        }
                     }
                 }
             }

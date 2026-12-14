@@ -51,12 +51,13 @@ class ObservationReportTests(unittest.TestCase):
     def test_compact_shows_separate_groups_and_action_deadlines(self):
         sample = ("tick=90 elapsed=5 charge=0.1->0.25 node=3->4 "
                   "hands={action=match route=diff.index(1->2,d=1)} item=skipped.owner "
-                  "world=match events=missing.live ai[3]=incompatible.generation[3](1->2,d=1) "
+                  "actionClocks=match world=match events=missing.live ai[3]=incompatible.generation[3](1->2,d=1) "
                   "ai[9]=match hpDelta=0 actionSample=owner=6 canShoot=1 canCharge=234 "
-                  "serializer=missing.layout")
+                  "eventPercent=0.5 eventValues=3 serializer=missing.layout")
         text = compact(sample)
         for token in ("25.000%", "3->4", "hands=diff.index", "item=skipped.owner",
-                      "ai[3]=incompatible.generation", "canCharge=234", "canShoot=1"):
+                      "ai[3]=incompatible.generation", "canCharge=234", "canShoot=1", "eventValues=3",
+                      "actionClocks=match", "eventPercent=0.5"):
             self.assertIn(token, text)
         self.assertNotIn("ai[9]", text)
         self.assertIn("ai=missing.source", compact(

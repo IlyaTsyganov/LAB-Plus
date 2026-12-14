@@ -59,6 +59,7 @@ inline std::string coverage(const PlayerState& s) {
         << " clips=" << (s.handPhase && s.handPhase->clips ? "read" : "missing")
         << " item=" << (s.handPhase && s.handPhase->itemClips ? "read" : "missing")
         << " charge=" << (s.blade ? "read" : "missing")
+        << " actionClocks=" << (s.actionDeadlines ? "read" : "missing")
         << " world=" << (s.world ? std::to_string(s.world->entities.size()) : "missing")
         << " actorGraphs=" << (s.actorAnimations.empty() ? "missing" : std::to_string(s.actorAnimations.size()))
         << " events=" << (s.events ? std::to_string(s.events->entries.size()) : "missing");
@@ -130,11 +131,28 @@ inline std::string compare(const PlayerState& saved, const PlayerState& live, in
     out << " vitalsMotion=" << player;
     if (live.held && saved.held) out << " input=" << saved.held->describe() << "->" << live.held->describe();
     else out << " input=" << missing(bool(saved.held));
+    if (!saved.actionDeadlines || !live.actionDeadlines) {
+        out << " actionClocks=" << missing(bool(saved.actionDeadlines));
+    } else if (!saved.actionDeadlines->sameItem(*live.actionDeadlines)) {
+        out << " actionClocks=incompatible.owner";
+    } else {
+        auto expected = *saved.actionDeadlines;
+        expected.rebase([&](int64_t& t) { if (t > 0) t += anchor - saved.tick; });
+        Difference clocks;
+        for (int i = 0; i < 2; ++i)
+            clocks.check("fireAt", expected.fireAt[i], live.actionDeadlines->fireAt[i], i);
+        clocks.check("chargeAt", expected.chargeAt, live.actionDeadlines->chargeAt);
+        clocks.check("cooldownStart", expected.cooldownStart, live.actionDeadlines->cooldownStart);
+        out << " actionClocks=" << clocks;
+    }
     if (saved.blade && live.blade && saved.blade->token == live.blade->token) {
         const auto& a = *saved.blade;
         const auto& b = *live.blade;
         out << " charge=" << a.percent << "->" << b.percent << " durationDeltaTicks="
-            << b.duration - a.duration << " chargeState=" << a.state << "->" << b.state;
+            << b.duration - a.duration << " chargeState=" << a.state << "->" << b.state
+            << " eventThreshold=" << a.trigger << "->" << b.trigger
+            << " eventParams=" << a.values.size() << "->" << b.values.size()
+            << " chargeStarted=" << a.start << "->" << b.start;
         if (a.nominal > 0 && a.nominal == b.nominal && a.duration + elapsed <= a.nominal)
             out << " linearChargeDelta=" << b.percent - double(a.duration + elapsed) / a.nominal;
     } else if (saved.blade && live.blade) {

@@ -68,6 +68,10 @@ def verify_layout(e, types):
         'idMD6LeafPlay': dict(startTime=0x28, startTimeFraction=0x3c, lastEventFrame=0x48),
         'idEvent': dict(args=0x18, data=0xd8, time=0xf0, object=0xf8),
         'idEventArg': dict(type=0, value=8),
+        'idWeapon': dict(nextFireTime=0x1a30, lastFireTime=0x1a40, chargeParms=0x3140),
+        'idWeapon::chargeParms_t': dict(dischargeTimeoutStartTime=0x20, canChargeTime=0x28,
+                                        chargeStartTime=0x48, chargePercentForFireEvent=0xb0,
+                                        chargeValuesForFireEvent=0xb8),
         'idRandom': dict(seed=0),
         'idAnimation': dict(randomNumberGenerator=8),
         'idAnimator_Channel': dict(random=0x90),
@@ -87,6 +91,13 @@ def verify_layout(e, types):
             require(observed[owner][field][1:] == ('idRandom', '', 4), f'Unexpected RNG owner {owner}')
     require(observed['idSaveGameSerializer']['profileSaveDataPtr'][1:] == ('serSaveFileData_t', '*', 8)
             and observed['idFile_Memory']['ownsData'][1:] == ('bool', '', 1), 'Unexpected ownership fields')
+    clock = 'idTypesafeTime < long long , gameTimeUnique_t , 999960 >'
+    for key in ('nextFireTime', 'lastFireTime'):
+        require(observed['idWeapon'][key][1:] == (f'idArray < {clock} , 2 >', '', 16),
+                f'Unexpected clock pair for {key}')
+    for key in ('dischargeTimeoutStartTime', 'canChargeTime', 'chargeStartTime'):
+        require(observed['idWeapon::chargeParms_t'][key][1:] == (clock, '', 8),
+                f'Unexpected clock units for {key}')
     return sum(map(len, expected.values()))
 
 
@@ -178,7 +189,20 @@ def verify_paths(e):
     require(player == 0x16dd730 and e.i32(player + 0xed) == 0xc5a0, 'Player hands binding changed')
     require(e.read(0x16dd811, 2) == bytes((0x75, 0x16dd83f - 0x16dd813)), 'Read branch changed')
     call(0x16dd838, 0x1654af0)
+    # Local clock translation and timeout evaluation use the same game clock.
+    # No native path is invoked. The phase and the event list have separate owners.
+    call(0x1990a22, 0xb5e450)
+    call(0x1985bd5, 0xb5e450)
+    call(0x199db24, 0x1985b20)
+    require(e.i32(0x1990a3c) == 0x127da8 and e.i32(0x1990a43) == 0x1a40 and
+            e.read(0x1990a53, 1) == e.read(0x1990a63, 1) == bytes([0xf0]) and
+            e.u64(0x3406cb8) == (1 << 64) - 1, 'Fire clock rebase or sentinel changed')
+    require(e.i32(0x1990b51) == e.i32(0x1985c13) == 0x3160 and
+            e.i32(0x1990b62) == e.i32(0x1985bdd) == 0x3168, 'Cooldown interval binding changed')
+    require(e.i32(0x199a2d6) == 0x31f8 and e.i32(0x199a327) == 0x31f0,
+            'Event parameter list or threshold binding changed')
     return {
+        'actionTimeRebase': '0x1990a00',
         'registrationCalls': {key: hex(site) for key, (_, site) in registrations.items()},
         'jobEntryPoints': {role: hex(entry) for role, (_, entry) in tasks.items()},
         'playerReadResetCall': '0x16dd838',
@@ -196,7 +220,7 @@ def audit(path, self_test):
     paths = verify_paths(evidence)
     mutations = []
     if self_test:
-        for rva in (0xb82f8a, 0x16e3b7f, 0xa8ca45, 0xa8fbd5, 0xa8ecae, 0x16dd838):
+        for rva in (0xb82f8a, 0x16e3b7f, 0xa8ca45, 0xa8fbd5, 0xa8ecae, 0x16dd838, 0x1990b51, 0x199a327):
             changed = Evidence(image, {rva: evidence.read(rva, 1)[0] ^ 1})
             try:
                 verify_paths(changed)

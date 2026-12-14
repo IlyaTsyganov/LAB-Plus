@@ -379,8 +379,17 @@ nor a synthetic input hold crosses a DLL handoff.
 The [action reader](Native/CollisionViewer/src/player_state_action_reader.h)
 samples flags and remaining deadlines on the equipped item independently
 of graph nodes. It checks the player, inventory entry, item and reflected
-layout, then compares two reads. The report uses the capture control for
-reference. These values are never written or transferred with a slot.
+layout, then compares two reads. Input permissions, charge state, firing flags
+and the remaining diagnostic fields stay read-only. The optional
+[action clocks](Native/CollisionViewer/src/player_state_deadlines.h) retain
+both next-fire deadlines and the start and end of the cooldown, keyed by
+spawn ID and resource fingerprints. The existing player time translation moves
+positive deadlines by the load delta. The [apply step](Native/CollisionViewer/src/player_state_action_apply.h)
+requires the same stable item and overrides after selection. It validates all
+four fields, uses compare-and-exchange, verifies the result and rolls back
+its own changes on failure. Uncertain rollback blocks further restores.
+Legacy slots, pending selections and unavailable sections skip this step.
+This is one optional section of the partial practice restore.
 
 The [serializer observer](Native/CollisionViewer/src/player_state_serializer.h)
 validates reflected types, map ownership and two header reads at a stable tick.
@@ -405,7 +414,9 @@ the oldest format that preserves every slot. Loading a legacy slot leaves
 abilities unchanged and reports that omission. The loader rejects lossy
 downgrades.
 
-The host embeds a checkout-specific directory and a public key. An atomic local
+Schema 13 carries optional equipped-item clocks. No clock values are inferred
+when importing earlier formats. The host embeds a local directory (by default
+under the checkout) and a public key. An atomic local
 ticket selects a digest-named module. The host verifies its signature and hash
 before loading the new image and checks the ABI before handing off slots.
 The resident layer owns image swaps. The tool does not update an

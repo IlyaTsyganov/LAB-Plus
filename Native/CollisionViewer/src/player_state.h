@@ -2,6 +2,7 @@
 
 #include "level_identity.h"
 #include "player_state_abilities.h"
+#include "player_state_deadlines.h"
 #include "player_state_phase.h"
 #include "player_state_world.h"
 #include "player_state_events.h"
@@ -127,6 +128,7 @@ struct PlayerState {
     std::vector<player11::ActorAnimation> actorAnimations;
     std::optional<player11::EventQueue> events;
     std::optional<player11::HeldActions> held;
+    std::optional<player11::ActionDeadlines> actionDeadlines;
 
     bool compatible(const PlayerState& current) const {
         if (!(life == current.life) || tick > current.tick || shape != current.shape ||
@@ -169,6 +171,8 @@ struct PlayerState {
             return false;
         if (world && (world->tick > tick || !world->valid())) return false;
         if (held && !held->valid()) return false;
+        if (actionDeadlines && (!handPhase || actionDeadlines->token != handPhase->held ||
+            !actionDeadlines->valid(tick))) return false;
         if (events && (!world || !events->valid(*world))) return false;
         if (actorAnimations.size() > player11::ActorAnimation::limit) return false;
         size_t detail = 0;
@@ -206,6 +210,7 @@ struct PlayerState {
         move(copy.lastGround);
         move(copy.launcher);
         move(copy.flame);
+        if (copy.actionDeadlines) copy.actionDeadlines->rebase(move);
         for (auto& item : copy.equipment) {
             if (!item.owned) continue;
             move(item.start);

@@ -282,6 +282,16 @@ class Transfer {
                 field(s.held->buttons);
             }
         }
+        if (schema >= 13) {
+            bool sampled = s.actionDeadlines.has_value();
+            field(sampled);
+            if (sampled) {
+                if (input) s.actionDeadlines.emplace();
+                auto& clocks = *s.actionDeadlines;
+                fields(clocks.token, clocks.definition, clocks.modifier,
+                    clocks.fireAt[0], clocks.fireAt[1], clocks.chargeAt, clocks.cooldownStart);
+            }
+        }
         return valid && s.valid();
     }
 
@@ -298,11 +308,12 @@ public:
         for (unsigned index = 1; index <= 10; ++index) {
             const auto* slot = session.get(index);
             if (!slot) continue;
-            if (slot->held) {
-                schema = 12;
+            if (slot->actionDeadlines) {
+                schema = 13;
                 break;
             }
-            if (hasTimeline(*slot)) schema = 11;
+            if (slot->held) schema = 12;
+            if (schema < 11 && hasTimeline(*slot)) schema = 11;
             if (slot->blade && schema < 10) schema = 10;
             if (!slot->actorAnimations.empty() && schema < 9) schema = 9;
             if (slot->world && schema < 8) schema = 8;
@@ -336,7 +347,7 @@ public:
         uint32_t schema = 0;
         bool blocked = false;
         transfer.fields(schema, blocked);
-        if (!transfer.valid || (schema < 1 || schema > 12)) return false;
+        if (!transfer.valid || (schema < 1 || schema > 13)) return false;
         std::array<std::optional<PlayerState>, 10> slots{};
         const PlayerLifetime* owner = nullptr;
         for (auto& state : slots) {

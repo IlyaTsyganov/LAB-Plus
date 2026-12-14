@@ -100,7 +100,7 @@ The normal native build and fixture runner include these focused checks:
 | Suite | Boundary protected |
 | --- | --- |
 | `PlayerStateTests.exe` | Session identity, default-off input, per-action takeover, rapid load coalescing, bounded placement retries, timer rebasing, scalar rollback, health and armor HUD, ammo, equipment, dash exit and recharge, Blood Punch and Crucible charges, hand animation phase, event cursors, mixed clips, unstable graph rejection, inventory selection, instant switch conditions, same-tick world samples, entity reuse and changes, living AI health batches and rollback, controller velocity, Havok body identity, worker queue selection and lifetime, legacy motion exclusion, preview colors, revisions and expiry |
-| `PlayerStateLossTests.exe` | Same-frame controls, elapsed clocks, animation routes, clip identity, phase, weight, missing sections and entity reuse |
+| `PlayerStateLossTests.exe` | Same-frame controls, elapsed clocks, animation routes, clip identity, phase, weight, missing sections, entity reuse, deadline translation, guarded clock writes and rollback |
 | `PlayerStateSerializerTests.exe` | Reflected serializer metadata, map ownership, count bounds, stale and torn reads |
 | `GameTimerMathTests.exe` | Timer defaults, engine ticks, deadlines and charge queues |
 | `EnemyBarMathTests.exe` | Enemy observations, guarded phase health and family anchor heights |
@@ -260,10 +260,13 @@ in `VulkanViewer.log` or run `labplus_state_status`. Activate a previously teste
 revision to roll back. The test runs in a separate process with its own
 activation file and synthetic data. It does not update the running host.
 
-For the current save-state baseline use revision 43 or later on a clean
-checkout. Older revision numbers in these examples skip newer test cases.
+For the current save-state baseline use revisions 49 and 50 or later on a
+clean checkout. Older revision numbers in these examples skip newer test cases.
 See the [development handoff](docs/save-states-handoff.ru.md).
-The test exercises mixed slots through schema 12 with new module pairs.
+The test exercises mixed slots through schema 13 with new module pairs.
+Revision 49 adds optional equipped-item clocks. Test both the transition from
+a legacy module and a pair of current modules. When a slot needs v13, rollback
+to a v12-only module is rejected before releasing the active module.
 Revision 30 added actor animations. Revision 31 added the Destroyer Blade
 charge record. Revision 32 accepts the full range of finite parameters seen
 at full charge. Revision 38 adds routes and world events. Revision 39 adds

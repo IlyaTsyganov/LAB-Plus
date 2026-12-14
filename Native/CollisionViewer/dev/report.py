@@ -62,6 +62,8 @@ def compact(body):
     text = (f"+{field(player, 'elapsed')}t node={field(player, 'node')} charge={charge} "
             f"hands={first(hands)} item={first(item)} world={field(player, 'world')} "
             f"events={field(player, 'events')}")
+    if " actionClocks=" in player:
+        text += " actionClocks=" + field(player, "actionClocks")
     if actor:
         text += f" ai[{actor[1]}]={first(actors.partition(' hpDelta=')[0].partition(']=')[2])}"
     else:
@@ -71,6 +73,8 @@ def compact(body):
             text += " " + " ".join(f"{key}={field(action, key)}" for key in
                                    ("owner", "mode", "canShoot", "allowed", "release", "inhibited", "fireState",
                                     "chargeState", "nextFire", "canAttack", "reloadEnd", "canCharge"))
+            if " eventPercent=" in action:
+                text += f" eventPercent={field(action, 'eventPercent')} eventValues={field(action, 'eventValues')}"
         else:
             text += " action=" + action
     return text

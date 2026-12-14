@@ -1,4 +1,4 @@
-#include "../src/player_state_action_reader.h"
+#include "../src/player_state_action_apply.h"
 #include "../src/player_state_report.h"
 #include <cstdio>
 #include <cstdlib>
@@ -95,8 +95,73 @@ static void actionChecks() {
         "accepted replaced inventory entry");
 }
 
+static void deadlineChecks() {
+    PlayerState s;
+    s.tick = 1000;
+    s.actionDeadlines = ActionDeadlines{7, 20, 30, {-1, 0}, 1600, 800};
+    const auto later = s.atTick(5000);
+    const auto& ready = *later.actionDeadlines;
+    check(ready.fireAt[0] == -1 && ready.fireAt[1] == 0 && ready.chargeAt == 5600 &&
+        ready.cooldownStart == 4800 && s.actionDeadlines->chargeAt == 1600, "rebased cooldown window");
+    const ActionDeadlines current{7, 20, 30, {5900, 5800}, 6500, 4700};
+    const auto item = ActionMemory::item;
+    const std::array<uintptr_t, 4> addresses{item + 0x1a30, item + 0x1a38, item + 0x3160, item + 0x3168};
+    const std::array<int64_t, 4> original{5900, 5800, 4700, 6500};
+    const std::array<int64_t, 4> target{-1, 0, 4800, 5600};
+    auto values = original;
+    unsigned calls = 0, fail = 0;
+    bool changed = false, bound = true;
+    auto index = [&](uintptr_t at) {
+        const auto i = std::find(addresses.begin(), addresses.end(), at);
+        check(i != addresses.end(), "address outside action clocks");
+        return size_t(i - addresses.begin());
+    };
+    auto apply = [&](const ActionDeadlines& before, const ActionDeadlines& after) {
+        return applyActionDeadlines(before, after, 5000, item, [&] { return bound; },
+            [&](uintptr_t at, int64_t value) { return values[index(at)] == value; },
+            [&](uintptr_t at, int64_t old, int64_t next) {
+                if (++calls == fail) {
+                    if (changed) values[0] = 777;
+                    return false;
+                }
+                auto& v = values[index(at)];
+                if (v != old) return false;
+                v = next;
+                return true;
+            });
+    };
+    auto other = ready;
+    other.modifier++;
+    check(apply(current, other) == WriteResult::Refused && !calls, "changed resource accepted");
+    other = ready;
+    other.token++;
+    check(apply(current, other) == WriteResult::Refused && !calls, "changed item accepted");
+    other = ready;
+    other.cooldownStart = 5800;
+    check(apply(current, other) == WriteResult::Refused && !calls, "negative cooldown window");
+    bound = false;
+    check(apply(current, ready) == WriteResult::Refused && !calls, "stale binding");
+    bound = true;
+    values.back()++;
+    check(apply(current, ready) == WriteResult::Refused && !calls, "no complete preflight");
+    values = original;
+    check(apply(current, ready) == WriteResult::Confirmed && values == target, "restore action clocks");
+    check(apply(ready, current) == WriteResult::Confirmed && values == original, "reverse action clocks");
+    for (fail = 1; fail <= 4; ++fail) {
+        calls = 0;
+        check(apply(current, ready) == (fail == 1 ? WriteResult::Refused : WriteResult::RolledBack) &&
+            values == original, "failed action write did not roll back");
+    }
+    changed = true;
+    calls = 0;
+    fail = 4;
+    check(apply(current, ready) == WriteResult::Uncertain && values[0] == 777 &&
+        values[1] == original[1] && values[2] == original[2], "concurrent update overwritten");
+}
+
 int main() {
     actionChecks();
+    deadlineChecks();
     const auto saved = sample(500000);
     auto live = sample(900000);
     const auto& a = *saved.handPhase;
