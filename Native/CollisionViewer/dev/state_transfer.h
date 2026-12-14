@@ -58,16 +58,38 @@ class Transfer {
         fields(sample.cursor, sample.processed, sample.built, sample.local, sample.ignoreEventTime);
     }
 
-    bool clips(player11::HandClips& set) {
-        auto count = static_cast<uint32_t>(set.leaves.size());
-        fields(set.blending, set.interrupted, count);
+    bool leaves(std::vector<player11::HandClip>& list) {
+        auto count = static_cast<uint32_t>(list.size());
+        field(count);
         if (!valid || !count || count > player11::HandClips::limit) return false;
-        if (input) set.leaves.resize(count);
-        for (auto& clip : set.leaves) {
+        if (input) list.resize(count);
+        for (auto& clip : list) {
             fields(clip.path, clip.name, clip.start, clip.ticksPerSecond, clip.weight,
                 clip.scales[0], clip.scales[1], clip.scales[2], clip.fraction, clip.rate,
                 clip.lastEventFrame, clip.frames, clip.fps, clip.wrap, clip.counter);
         }
+        return valid;
+    }
+
+    bool clips(player11::HandClips& set) {
+        fields(set.blending, set.interrupted);
+        return leaves(set.leaves);
+    }
+
+    bool moduleAction(PlayerState& s) {
+        bool present = bool(s.moduleAction);
+        field(present);
+        if (!valid || !present) return valid;
+        if (!s.handPhase || !s.actionDeadlines) return false;
+        if (input) s.moduleAction.emplace();
+        auto& m = *s.moduleAction;
+        auto count = static_cast<uint32_t>(m.values.size());
+        fields(m.mode, m.chargeState, m.start, m.duration, m.progress, m.threshold, count);
+        if (!valid || count > player11::ModuleAction::limit) return false;
+        if (input) m.values.resize(count);
+        for (auto& v : m.values) field(v);
+        if (!leaves(m.clocks.hands) || !leaves(m.clocks.item)) return false;
+        field(m.clocks.seekable);
         return valid;
     }
 
@@ -292,6 +314,7 @@ class Transfer {
                     clocks.fireAt[0], clocks.fireAt[1], clocks.chargeAt, clocks.cooldownStart);
             }
         }
+        if (schema >= 14 && !moduleAction(s)) return false;
         return valid && s.valid();
     }
 
@@ -308,11 +331,12 @@ public:
         for (unsigned index = 1; index <= 10; ++index) {
             const auto* slot = session.get(index);
             if (!slot) continue;
-            if (slot->actionDeadlines) {
-                schema = 13;
+            if (slot->moduleAction) {
+                schema = 14;
                 break;
             }
-            if (slot->held) schema = 12;
+            if (slot->actionDeadlines && schema < 13) schema = 13;
+            if (slot->held && schema < 12) schema = 12;
             if (schema < 11 && hasTimeline(*slot)) schema = 11;
             if (slot->blade && schema < 10) schema = 10;
             if (!slot->actorAnimations.empty() && schema < 9) schema = 9;
@@ -347,7 +371,7 @@ public:
         uint32_t schema = 0;
         bool blocked = false;
         transfer.fields(schema, blocked);
-        if (!transfer.valid || (schema < 1 || schema > 13)) return false;
+        if (!transfer.valid || (schema < 1 || schema > 14)) return false;
         std::array<std::optional<PlayerState>, 10> slots{};
         const PlayerLifetime* owner = nullptr;
         for (auto& state : slots) {

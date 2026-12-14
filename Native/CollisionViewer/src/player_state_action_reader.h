@@ -35,6 +35,9 @@ inline bool actionLayoutMatches(const GraphLookup& lookup) {
         hudField(lookup, "idWeapon", "chargeParms", "idWeapon::chargeParms_t", 0x3140, 352) &&
         hudField(lookup, "idWeapon::chargeParms_t", "dischargeTimeoutStartTime", timeType, 0x20, 8) &&
         hudField(lookup, "idWeapon::chargeParms_t", "canChargeTime", timeType, 0x28, 8) &&
+        hudField(lookup, "idWeapon::chargeParms_t", "chargePercent", "float", 0x10, 4) &&
+        hudField(lookup, "idWeapon::chargeParms_t", "chargeDuration", timeType, 0x70, 8) &&
+        hudField(lookup, "idWeapon::chargeParms_t", "chargeSuspendTime", timeType, 0x58, 8) &&
         hudField(lookup, "idWeapon::chargeParms_t", "chargeStartTime", timeType, 0x48, 8) &&
         hudField(lookup, "idWeapon::chargeParms_t", "chargePercentForFireEvent", "float", 0xb0, 4) &&
         hudField(lookup, "idWeapon::chargeParms_t", "chargeValuesForFireEvent",
@@ -56,7 +59,8 @@ struct ActionSample {
     uint8_t canShoot = 0, allowed = 0, attackInput = 0, secondaryReady = 0, triggered = 0;
     std::array<uint8_t, 2> release{};
     int mode = 0, charge = 0;
-    int64_t started = -1;
+    int64_t started = -1, duration = 0, suspended = -1;
+    float progress = 0;
     int eventValues = 0;
     float eventPercent = 0;
     std::array<int, 2> inhibited{}, state{};
@@ -78,19 +82,21 @@ struct ActionSample {
             << " canCharge=" << remaining(chargeAt)
             << " deadlines=" << fireAt[0] << '/' << fireAt[1] << '/' << chargeAt
             << " cooldownStart=" << cooldownStart << " chargeStart=" << started
+            << " moduleProgress=" << progress << " moduleDuration=" << duration
+            << " suspended=" << suspended
             << " eventPercent=" << eventPercent << " eventValues=" << eventValues;
         return out.str();
     }
 };
 
-// Only retain an observation from before a new action has started. The
-// backing allocation must be reacquired and checked on the later callback.
+// Retain values only. A later callback must reacquire the live allocation.
 template<class Memory, class Bound>
-std::optional<PriorActionEvent> priorActionEvent(const Memory& memory, uintptr_t item,
+std::optional<PriorActionEvent> actionParameters(const Memory& memory, uintptr_t item,
     const ActionSample& sample, Bound bound) {
-    if (!item || item > UINTPTR_MAX - 0x4000 || !sample.token || sample.started != -1 ||
-        !(sample.eventPercent > 0 && sample.eventPercent <= 1) ||
-        sample.eventValues <= 0 || sample.eventValues > 32 || !bound()) return {};
+    if (!item || item > UINTPTR_MAX - 0x4000 || !sample.token ||
+        !(sample.eventPercent >= 0 && sample.eventPercent <= 1) ||
+        sample.eventValues < 0 || sample.eventValues > int(ModuleAction::limit) || !bound()) return {};
+    if (!sample.eventValues) return PriorActionEvent{sample.token, sample.eventPercent, {}};
     uintptr_t list = 0;
     int capacity = 0;
     if (!memory.get(item + 0x31f8, list) || !list || (list & 3) ||
@@ -117,6 +123,13 @@ std::optional<PriorActionEvent> priorActionEvent(const Memory& memory, uintptr_t
     }
     if (!stable()) return {};
     return result;
+}
+
+template<class Memory, class Bound>
+std::optional<PriorActionEvent> priorActionEvent(const Memory& memory, uintptr_t item,
+    const ActionSample& sample, Bound bound) {
+    if (sample.started != -1 || !(sample.eventPercent > 0) || sample.eventValues <= 0) return {};
+    return actionParameters(memory, item, sample, bound);
 }
 
 template<class Memory, class Bound>
@@ -149,7 +162,8 @@ std::optional<ActionSample> sampleAction(const Memory& memory, uintptr_t player,
             sample.mode >= 0 && sample.mode < 2 && field(item + 0x1a08, sample.state) &&
             field(item + fireDeadlineOffset, sample.fireAt) && field(item + 0x1a50, sample.reloadEnd) &&
             field(item + 0x1a60, sample.attackAt) && field(item + 0x3144, sample.charge) &&
-            field(item + 0x3188, sample.started) && field(item + 0x31f0, sample.eventPercent) &&
+            field(item + 0x3150, sample.progress) && field(item + 0x31b0, sample.duration) &&
+            field(item + 0x3198, sample.suspended) && field(item + 0x3188, sample.started) && field(item + 0x31f0, sample.eventPercent) &&
             field(item + 0x3200, sample.eventValues) &&
             field(item + cooldownStartOffset, sample.cooldownStart) &&
             field(item + chargeDeadlineOffset, sample.chargeAt);

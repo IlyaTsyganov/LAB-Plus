@@ -130,6 +130,7 @@ struct PlayerState {
     std::optional<player11::EventQueue> events;
     std::optional<player11::HeldActions> held;
     std::optional<player11::ActionDeadlines> actionDeadlines;
+    std::optional<player11::ModuleAction> moduleAction;
 
     bool compatible(const PlayerState& current) const {
         if (!(life == current.life) || tick > current.tick || shape != current.shape ||
@@ -174,6 +175,8 @@ struct PlayerState {
         if (held && !held->valid()) return false;
         if (actionDeadlines && (!handPhase || actionDeadlines->token != handPhase->held ||
             !actionDeadlines->valid(tick))) return false;
+        if (moduleAction && (!handPhase || !actionDeadlines || !moduleAction->valid(handPhase->sampled)))
+            return false;
         if (events && (!world || !events->valid(*world))) return false;
         if (actorAnimations.size() > player11::ActorAnimation::limit) return false;
         size_t detail = 0;
@@ -326,10 +329,13 @@ public:
         verifyBoundIdle.reset();
         actorTrace.begin(0, 0);
         playback = {};
+        perkSwitch = {};
+        inspectedInventory = false;
         captureIds = {};
         loadId = 0;
         loadSlot = 0;
         pendingItem = 0;
+        moduleEntry = {};
         chargeEntry = {};
 #endif
         slots = {};
@@ -352,6 +358,9 @@ public:
     }
     std::string finish(const std::string& message, bool block = false) {
         last = message;
+#if defined(LABPLUS_STATE_MODULE)
+        perkSwitch = {};
+#endif
         disabled = disabled || block;
         dashDeadline = 0;
         loading = 0;
@@ -371,17 +380,40 @@ public:
     player11::ActorTrace actorTrace;
     player11::PlaybackWindow playback;
     // Diagnostic identity is local to this module. Imported slots have no
-    // capture id in schemas 1-13. Never manufacture a source revision for them.
+    // capture id in schemas 1-14. Never manufacture a source revision for them.
     std::array<uint64_t, slotCount> captureIds{};
     uint64_t loadId = 0;
     unsigned loadSlot = 0;
+    bool inspectedInventory = false;
     unsigned pendingItem = 0;
+    struct PerkSwitch {
+        int wanted = -1;
+        uint64_t previous = 0;
+        int64_t tick = -1;
+        bool sent = false;
+        bool active() const { return wanted >= 0; }
+    } perkSwitch;
+    void waitForPerk(int wanted, uint64_t previous, int64_t tick, uint64_t now) {
+        if (perkSwitch.active()) return;
+        perkSwitch = {wanted, previous, tick, false};
+        deadline = now + 1800;
+    }
+    void perkConfirmed(uint64_t now) {
+        perkSwitch = {};
+        deadline = now + 250;
+    }
     struct ChargeEntry {
         unsigned slot = 0;
         int64_t anchor = 0, last = 0;
         unsigned attempts = 0;
         std::optional<player11::PriorActionEvent> priorEvent;
     } chargeEntry;
+    struct ModuleEntry {
+        unsigned slot = 0;
+        int64_t anchor = 0, last = -1;
+        unsigned attempts = 0;
+        uint64_t buttons = 0;
+    } moduleEntry;
     std::vector<player11::IdleCheck> idleChecks;
     struct WindupTrace {
         unsigned slot = 0;
@@ -406,7 +438,7 @@ public:
     }
     bool observing() const {
 #if defined(LABPLUS_STATE_MODULE)
-        if (chargeEntry.slot || bindIdle.slot || windup.slot || verifyBoundIdle || actorTrace.active() || playback.active()) return true;
+        if (moduleEntry.slot || chargeEntry.slot || bindIdle.slot || windup.slot || verifyBoundIdle || actorTrace.active() || playback.active()) return true;
 #endif
         return observeSlot != 0;
     }
@@ -426,6 +458,7 @@ public:
         if (slot == windup.slot) windup = {};
         if (slot == pendingItem) pendingItem = 0;
         if (slot == chargeEntry.slot) chargeEntry = {};
+        if (slot == moduleEntry.slot) moduleEntry = {};
         if (slot == playback.slot) playback = {};
         captureIds[slot - 1] = 0;
 #endif
@@ -462,6 +495,7 @@ public:
         actorTrace.begin(0, 0);
         playback = {};
         pendingItem = 0;
+        moduleEntry = {};
         chargeEntry = {};
 #endif
         loading = slot;

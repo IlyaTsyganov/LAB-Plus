@@ -1,4 +1,7 @@
 #define NOMINMAX
+#include "player_state_model_clock_checks.h"
+#include "player_state_module_action_checks.h"
+#include "player_state_perk_checks.h"
 #include "../src/player_state_input.h"
 #include "../src/player_state_clips.h"
 #include "../src/player_state_actor_animation.h"
@@ -1346,6 +1349,10 @@ static void freshChargeChecks(const player11::HandPhase& saved, const player11::
     for (const auto& change : plan->edits)
         expect(change.width == 8 && (change.at < charge || change.at == charge + 0x48 ||
             change.at >= models), "do not fabricate threshold values or animation events");
+    image.put(web + 0x6c4 + 16 * 2, 17);
+    expect(!prepare(), "refuse an unrelated transition still queued after equip");
+    image.put(web + 0x6c4 + 16 * 2, -1);
+    expect(prepare().has_value(), "recover after the engine completes the transition");
     // A prior action's data can outlive that action. Exercise the same
     // freshly bound graph with an initialized, already owned list.
     constexpr uintptr_t storage = 0x30000;
@@ -1782,6 +1789,9 @@ static void clipReaderChecks() {
 
 static void heldChecks() {
     using player11::HeldActions;
+    constexpr auto mask = HeldActions::weapon | HeldActions::forward;
+    expect(HeldActions{mask}.forEquippedItem(false).buttons == HeldActions::forward &&
+        HeldActions{mask}.forEquippedItem(true).buttons == mask, "never resume attack or mod on a different owner");
     PlayerStateSession session;
     auto value = sample();
     expect(!session.input.enabled() && !value.held, "new session has no artificial presses");
@@ -1835,6 +1845,9 @@ static void heldChecks() {
 }
 
 int main() {
+    modelClockChecks();
+    moduleActionChecks();
+    perkChecks();
     heldChecks();
     windupChecks();
     bladeAndIdleChecks();

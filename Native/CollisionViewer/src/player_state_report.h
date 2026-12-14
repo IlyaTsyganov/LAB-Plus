@@ -59,6 +59,7 @@ inline std::string coverage(const PlayerState& s) {
         << " clips=" << (s.handPhase && s.handPhase->clips ? "read" : "missing")
         << " item=" << (s.handPhase && s.handPhase->itemClips ? "read" : "missing")
         << " charge=" << (s.blade ? "read" : "missing")
+        << " moduleAction=" << (!s.moduleAction ? "missing" : s.moduleAction->clocks.seekable ? "ready" : "read")
         << " actionClocks=" << (s.actionDeadlines ? "read" : "missing")
         << " world=" << (s.world ? std::to_string(s.world->entities.size()) : "missing")
         << " actorGraphs=" << (s.actorAnimations.empty() ? "missing" : std::to_string(s.actorAnimations.size()))

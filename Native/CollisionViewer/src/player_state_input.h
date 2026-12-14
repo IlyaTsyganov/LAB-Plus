@@ -14,12 +14,17 @@ struct HeldActions {
     static constexpr uint64_t jump = 1ull << 32, crouch = 1ull << 48;
     static constexpr uint64_t left = 1ull << 49, right = 1ull << 50;
     static constexpr uint64_t forward = 1ull << 51, back = 1ull << 52;
-    static constexpr uint64_t allowed = attack | attack2 | mod | zoom | sprint | jump | crouch |
+    static constexpr uint64_t weapon = attack | attack2 | mod | zoom;
+    static constexpr uint64_t allowed = weapon | sprint | jump | crouch |
         left | right | forward | back;
     uint64_t buttons = 0;
     bool valid() const {
         auto both = [&](uint64_t x, uint64_t y) { return (buttons & x) && (buttons & y); };
         return !(buttons & ~allowed) && !both(left, right) && !both(forward, back) && !both(jump, crouch);
+    }
+
+    HeldActions forEquippedItem(bool confirmed) const {
+        return {confirmed ? buttons : buttons & ~weapon};
     }
 
     std::string describe() const {

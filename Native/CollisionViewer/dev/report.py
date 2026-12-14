@@ -73,6 +73,9 @@ def compact(body):
             text += " " + " ".join(f"{key}={field(action, key)}" for key in
                                    ("owner", "mode", "canShoot", "allowed", "release", "inhibited", "fireState",
                                     "chargeState", "nextFire", "canAttack", "reloadEnd", "canCharge"))
+            if " itemDecl=" in action:
+                text += " " + " ".join(f"{key}={field(action, key)}" for key in
+                                       ("itemDecl", "primaryMod", "secondaryMod", "moduleProgress"))
             if " eventPercent=" in action:
                 text += f" eventPercent={field(action, 'eventPercent')} eventValues={field(action, 'eventValues')}"
         else:
@@ -102,8 +105,17 @@ def action_summary(entry, stage):
     threshold = percent(observed(initial, "eventThreshold"))
     count = observed(initial, "eventParams")
     clocks = field(entry.get("apply", ""), "actionClocks")
+    def item(body):
+        keys = ("itemDecl", "primaryMod", "secondaryMod")
+        return "/".join(field(body, name).rsplit("/", 1)[-1] for name in keys)
+
+    modules = ""
+    if any(field(body, "itemDecl") != "?" for body in [initial, *steps]):
+        progress = "/".join(percent(field(body, "moduleProgress")) for body in steps)
+        modules = (f" item/primary/secondary={item(initial)}->{item(steps[2])}"
+                   f" owner={field(entry.get('apply', ''), 'actionOwner')} module%={progress}")
     return (f"{stage} from={observed(initial, 'node')} clocks={clocks} "
-            f"priorEvent%={threshold} params={count} charge%={charges} deltaPP={errors}")
+            f"priorEvent%={threshold} params={count} charge%={charges} deltaPP={errors}{modules}")
 
 
 def report(entries, last=3, op=None, details=False, summary=False):

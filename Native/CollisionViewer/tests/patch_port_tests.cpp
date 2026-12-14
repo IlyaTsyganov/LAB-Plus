@@ -4,6 +4,8 @@
 #include "../src/player_state_event_reader.h"
 #include "../src/player_state_serializer.h"
 #include "../src/player_state_action_reader.h"
+#include "../src/player_state_model_clocks.h"
+#include "../src/player_state_perks.h"
 
 // Optional integration audit of user-supplied EXEs. They are mapped as data,
 // never loaded/executed and never bundled with the source or test suite.
@@ -331,6 +333,36 @@ int wmain(int argc,wchar_t** argv) {
             requirePort(player11::handSubwebLayoutMatches(lookup), "Unexpected hands subweb layout");
             requirePort(player11::eventLayoutMatches(lookup), "Unexpected world event layout");
             requirePort(player11::serializerLayoutMatches(lookup), "Unexpected save serializer layout");
+            std::unordered_multimap<std::string, std::string> children;
+            for (const auto& entry : addresses) {
+                uintptr_t name = 0;
+                if (memory.get(entry.second + 8, name) && name)
+                    children.emplace(readEntityText(memory, name, 96), entry.first);
+            }
+            std::vector<std::string> hierarchy{"idWeapon"};
+            for (size_t i = 0; i < hierarchy.size(); ++i) {
+                const auto range = children.equal_range(hierarchy[i]);
+                for (auto it = range.first; it != range.second; ++it) {
+                    requirePort(comboChainWeaponClass(it->second, lookup), "Invalid inventory subclass");
+                    hierarchy.push_back(it->second);
+                }
+            }
+            const auto descendants = unsigned(hierarchy.size() - 1);
+            requirePort(descendants == 14, "Incomplete 1.1 weapon hierarchy");
+            printf("PASS: base and %u inventory weapon subclasses.\n", descendants);
+            requirePort(player11::perkLayoutMatches(lookup), "Unexpected perk layout");
+            requirePort(player11::perkCodeMatches(memory, base), "Unexpected perk service");
+            auto& activation = *reinterpret_cast<unsigned char*>(base + 0x137e590);
+            activation ^= 1;
+            requirePort(!player11::perkCodeMatches(memory, base), "Modified activation service accepted");
+            activation ^= 1;
+            for (auto& f : schemas.at("idDeclPerk").fields) {
+                if (f.name != "disablePerkWhenActivated") continue;
+                ++f.offset;
+                requirePort(!player11::perkLayoutMatches(lookup), "Changed mutual exclusion accepted");
+                --f.offset;
+            }
+            requirePort(player11::modelClockLayoutMatches(lookup), "Unexpected module clock layout");
             requirePort(player11::actionLayoutMatches(lookup), "Unexpected action clock layout");
             requirePort(player11::windupLayoutMatches(lookup), "Unexpected charge event layout");
             requirePort(player11::playerCodeMatches(memory, base + 0x5eed00, 256, 0x3a5099cf42ccc96full) &&

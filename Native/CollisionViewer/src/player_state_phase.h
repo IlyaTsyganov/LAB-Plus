@@ -51,11 +51,11 @@ struct HandClip {
     uint16_t frames = 0, fps = 0;
     uint8_t wrap = 0, counter = 0;
 
-    bool valid(int64_t tick) const {
+    bool valid(int64_t tick, bool includeSilent = false) const {
         if (!path || path > 65535 || name.empty() || name.size() > 512 ||
             name.find_first_of("\r\n\0", 0, 3) != std::string::npos ||
             start < 0 || start > tick || ticksPerSecond != int64_t(gameTimerTicksPerSecond) ||
-            !(weight > .001f && weight <= 1.001f) || !(rate > 0 && rate <= 100) ||
+            !((includeSilent ? weight >= 0 : weight > .001f) && weight <= 1.001f) || !(rate > 0 && rate <= 100) ||
             !(fraction >= -1 && fraction <= 1) || !(lastEventFrame >= -1 && lastEventFrame <= frames) ||
             frames < 2 || !fps || fps > 1000 || wrap > 1) return false;
         for (auto scale : scales) {
@@ -71,9 +71,15 @@ struct HandClips {
     std::vector<HandClip> leaves;
 
     bool valid(int64_t tick) const {
-        if (blending > 1 || interrupted > 1 || leaves.empty() || leaves.size() > limit) return false;
+        return blending <= 1 && interrupted <= 1 && validTree(leaves, tick, false);
+    }
+
+    static bool validTree(const std::vector<HandClip>& leaves, int64_t tick, bool includeSilent) {
+        if (leaves.empty() || leaves.size() > limit) return false;
+        bool playing = false;
         for (size_t i = 0; i < leaves.size(); ++i) {
-            if (!leaves[i].valid(tick)) return false;
+            if (!leaves[i].valid(tick, includeSilent)) return false;
+            playing |= leaves[i].weight > .001f;
             for (size_t j = 0; j < i; ++j) {
                 // A leaf and one of its ancestors cannot both be playing clips.
                 auto a = leaves[i].path;
@@ -83,7 +89,36 @@ struct HandClips {
                 if (a == b) return false;
             }
         }
-        return true;
+        return playing;
+    }
+};
+
+// An inactive branch can become visible on the next step. Its source clock
+// belongs to this tree, but it does not count as a playing clip.
+struct ModelClocks {
+    static constexpr size_t limit = HandClips::limit;
+    std::vector<HandClip> hands, item;
+    bool seekable = false;
+
+    bool valid(int64_t tick) const {
+        return HandClips::validTree(hands, tick, true) && HandClips::validTree(item, tick, true);
+    }
+};
+
+struct ModuleAction {
+    static constexpr size_t limit = 32;
+    ModelClocks clocks;
+    int mode = 0, chargeState = 0;
+    int64_t start = -1, duration = 0;
+    float progress = 0, threshold = 0;
+    std::vector<float> values;
+
+    bool valid(int64_t tick) const {
+        return mode >= 0 && mode <= 1 && chargeState >= 0 && chargeState <= 6 &&
+            start >= -1 && start <= tick && duration >= -1 && duration <= INT64_C(3600000000) &&
+            progress >= 0 && progress <= 1 && threshold >= 0 && threshold <= 1 &&
+            values.size() <= limit && std::all_of(values.begin(), values.end(),
+                [](float value) { return std::isfinite(value); }) && clocks.valid(tick);
     }
 };
 

@@ -92,6 +92,16 @@ static void addActorAnimations(PlayerState& state) {
     state.actorAnimations.push_back(actor);
 }
 
+static auto rejectField(const Ticket& ticket, unsigned char* data, uint32_t length) {
+    return [&ticket, data, length](unsigned char* at, auto value, const char* reason) {
+        auto original = value;
+        std::memcpy(&original, at, sizeof(original));
+        std::memcpy(at, &value, sizeof(value));
+        check(!resolve(ticket).copyIn(data, length), reason);
+        std::memcpy(at, &original, sizeof(original));
+    };
+}
+
 static void checkActionDeadlines(const Path& root, Loader& loader, const Ticket& one, const Ticket& two,
     PlayerStateSession& slots, unsigned char* data, uint32_t& length) {
     check(slots.get(1) && slots.get(9) && slots.get(10) && slots.get(9)->handPhase &&
@@ -132,13 +142,7 @@ static void checkActionDeadlines(const Path& root, Loader& loader, const Ticket&
     check(loader.revision() == two.revision && !resolve(two).copyIn(data, length - 1),
         "truncated action clocks accepted");
     auto* clocks = data + length - clockBytes;
-    auto reject = [&](unsigned char* at, auto value, const char* reason) {
-        auto original = value;
-        std::memcpy(&original, at, sizeof(original));
-        std::memcpy(at, &value, sizeof(value));
-        check(!resolve(two).copyIn(data, length), reason);
-        std::memcpy(at, &original, sizeof(original));
-    };
+    auto reject = rejectField(two, data, length);
     reject(clocks - 1, uint8_t{2}, "invalid action clock flag accepted");
     reject(clocks, deadlines.token + 1u, "foreign action clock owner accepted");
     reject(clocks + 4, uint64_t{0}, "empty definition accepted");
@@ -169,6 +173,120 @@ static void checkActionDeadlines(const Path& root, Loader& loader, const Ticket&
         second.definition == deadlines.definition && second.modifier == deadlines.modifier &&
         second.fireAt == deadlines.fireAt && second.chargeAt == latest &&
         second.cooldownStart == deadlines.cooldownStart, "action clocks changed on handoff");
+}
+
+static void checkModuleActions(const Path& root, Loader& loader, const Ticket& one, const Ticket& two,
+    PlayerStateSession& slots, unsigned char* data, uint32_t& length) {
+    const auto legacyBytes = length;
+    auto last = *slots.get(10);
+    auto inputOnly = last;
+    inputOnly.actionDeadlines.reset();
+    check(slots.store(10, inputOnly) && Transfer::save(slots, data, maxTransferBytes, &length) &&
+        data[0] == 13, "later input displaced v13 action clocks");
+    check(slots.store(10, last) && Transfer::save(slots, data, maxTransferBytes, &length) &&
+        length == legacyBytes, "v13 baseline changed");
+    if (one.revision >= 49) {
+        activate(root, one, 27);
+        loader.refresh(services, 27000);
+        check(loader.revision() == one.revision && resolve(one).copyIn(data, length), "v13 source import");
+    }
+    activate(root, two, 28);
+    loader.refresh(services, 28000);
+    check(loader.revision() == two.revision, "v14 candidate activation");
+    if (one.revision >= 49) {
+        check(resolve(two).copyOut(data, maxTransferBytes, &length) && length == legacyBytes && data[0] == 13,
+            "v13 upgrade invented module actions");
+    }
+
+    auto& m = last.moduleAction.emplace();
+    m.clocks.seekable = true;
+    m.mode = 1;
+    m.chargeState = 2;
+    m.start = last.tick - 50000;
+    m.duration = 50000;
+    m.progress = .25f;
+    m.threshold = .5f;
+    m.values.resize(player11::ModuleAction::limit, .125f);
+    m.values.back() = 16.6667f;
+    for (uint32_t i = 0; i < player11::HandClips::limit; ++i) {
+        auto clip = last.handPhase->clips->leaves.front();
+        clip.path = 8 + i;
+        clip.start += i;
+        clip.weight = i == 0 ? 1.f : 0.f;
+        m.clocks.hands.push_back(clip);
+        clip.name = "item";
+        clip.counter += 1;
+        m.clocks.item.push_back(clip);
+    }
+    // Only the last slot has module fields. Every occupied slot adds a flag to v13.
+    auto* action = data + legacyBytes + 10;
+    auto* hands = action + 36 + sizeof(float) * m.values.size();
+    constexpr size_t leafBytes = 58; // Fixed fields including the length prefix, excluding name bytes.
+    auto* item = hands + 4 + (leafBytes + m.clocks.hands.front().name.size()) * m.clocks.hands.size();
+    auto* end = item + 4 + (leafBytes + m.clocks.item.front().name.size()) * m.clocks.item.size();
+    check(slots.store(10, last) && Transfer::save(slots, data, maxTransferBytes, &length) &&
+        data[0] == 14 && data + length == end + 1, "late module action lost after v13 clocks");
+    check(!resolve(two).copyIn(data, length - 1), "truncated item clock accepted");
+    auto reject = rejectField(two, data, length);
+    reject(end, uint8_t{2}, "invalid model clock permission accepted");
+    reject(action - 1, uint8_t{2}, "invalid module action flag accepted");
+    reject(action + 8, int64_t{-2}, "invalid module start accepted");
+    reject(action + 24, 0x7fc00000u, "non-finite module progress accepted");
+    reject(action + 32, uint32_t{33}, "oversized module values accepted");
+    reject(action + 36, 0x7fc00000u, "non-finite module value accepted");
+    reject(hands, uint32_t{9}, "oversized hand clock list accepted");
+    reject(hands + 4, uint32_t{9}, "duplicate hand clock path accepted");
+    reject(item, uint32_t{0}, "empty item clock list accepted");
+    reject(item + 8, uint32_t{513}, "oversized item clip name accepted");
+    check(resolve(two).copyIn(data, length) && resolve(two).copyOut(data, maxTransferBytes, &length),
+        "valid v14 import failed after rejection");
+    PlayerStateSession mixed;
+    check(Transfer::restore(mixed, data, length) && mixed.get(9) && mixed.get(9)->actionDeadlines &&
+        !mixed.get(9)->moduleAction && mixed.get(10) && mixed.get(10)->moduleAction, "mixed v14 coverage");
+    const auto& restored = *mixed.get(10)->moduleAction;
+    check(restored.clocks.seekable && restored.mode == m.mode && restored.chargeState == m.chargeState && restored.start == m.start &&
+        restored.duration == m.duration && restored.progress == m.progress && restored.threshold == m.threshold &&
+        restored.values == m.values && restored.clocks.hands.size() == m.clocks.hands.size() &&
+        restored.clocks.hands.back().weight == 0 && restored.clocks.item.size() == m.clocks.item.size() &&
+        restored.clocks.item.back().counter == m.clocks.item.back().counter &&
+        restored.clocks.item.back().name == "item", "module fields or muted clips changed");
+
+    // Exercise the fixed host buffer with both full model trees in all ten slots and nine world samples.
+    for (unsigned index = 1; index < 10; ++index) {
+        auto state = *slots.get(index);
+        state.handPhase = last.handPhase;
+        state.actionDeadlines = last.actionDeadlines;
+        state.moduleAction = m;
+        state.moduleAction->start += index;
+        if (index == 1) state.moduleAction->values.clear();
+        check(slots.store(index, state), "full module gallery");
+    }
+    check(Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 14 &&
+        resolve(two).copyIn(data, length), "full module gallery exceeds host handoff");
+    const std::vector<unsigned char> expected(data, data + length);
+    uint32_t rejected = 0;
+    check(!Transfer::save(slots, data, length - 1, &rejected), "short v14 buffer accepted");
+    // All slots remain individually valid when long asset names exceed the aggregate budget.
+    for (unsigned index = 1; index <= 10; ++index) {
+        auto state = *slots.get(index);
+        auto& clocks = state.moduleAction->clocks;
+        for (auto& clip : clocks.hands) clip.name.assign(512, 'a');
+        for (auto& clip : clocks.item) clip.name.assign(512, 'b');
+        check(slots.store(index, state), "valid long clip name rejected");
+    }
+    check(!Transfer::save(slots, data, maxTransferBytes, &rejected), "oversized gallery truncated");
+    const auto clearsBefore = clears;
+    activate(root, one, 29);
+    loader.refresh(services, 29000);
+    const auto& kept = one.revision >= 54 ? one : two;
+    check(loader.revision() == kept.revision && clears == clearsBefore &&
+        resolve(kept).copyOut(data, maxTransferBytes, &length) && length == expected.size() &&
+        std::memcmp(data, expected.data(), length) == 0, "module rollback changed slots or cleared gallery");
+    activate(root, two, 30);
+    loader.refresh(services, 30000);
+    check(loader.revision() == two.revision && clears == clearsBefore &&
+        resolve(two).copyOut(data, maxTransferBytes, &length) && length == expected.size() &&
+        std::memcmp(data, expected.data(), length) == 0, "v14 upgrade changed slots or cleared gallery");
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -634,6 +752,10 @@ int wmain(int argc, wchar_t** argv) {
                         if (two.revision >= 49) {
                             checkActionDeadlines(root, loader, one, two, withInput, data.get(), length);
                             loader.close(services, api);
+                            if (two.revision >= 54) {
+                                checkModuleActions(root, loader, one, two, withInput, data.get(), length);
+                                loader.close(services, api);
+                            }
                         }
                     }
                 }

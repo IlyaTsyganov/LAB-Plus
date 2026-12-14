@@ -391,6 +391,24 @@ its own changes on failure. Uncertain rollback blocks further restores.
 Legacy slots, pending selections and unavailable sections skip this step.
 This is one optional section of the partial practice restore.
 
+The DEV [perk reader](Native/CollisionViewer/src/player_state_perks.h)
+resolves both fire modes and reads the player's available and active perks.
+Two distinct, owned families must explain the live and saved keys uniquely
+and have reciprocal exclusion links. Direct selection uses the verified
+engine activation call and the ordinary hands reset. The session checks both
+declarations, active grants and the selected family before placement.
+A failed match suppresses saved weapon input. This path does not grant
+upgrades, replace resource pointers or edit transition timers.
+
+The [model reader](Native/CollisionViewer/src/player_state_model_clocks.h)
+checks both MD6 trees, including silent leaves and inherited markers.
+[Module actions](Native/CollisionViewer/src/player_state_module_action.h)
+pair the trees with the measured mode, charge and event payload. Incomplete
+trees and unsupported markers permit observation only. The session binds
+a live matching route once, immediately or during a bounded command window.
+The existing checked transaction applies only clock changes. The engine
+continues to own the event queues and the next progress computation.
+
 After a confirmed clock restore the module may retain an owned
 [prior event sample](Native/CollisionViewer/src/player_state_action_event.h)
 for the pending action. The prior event must precede the new action. The
@@ -425,7 +443,8 @@ the oldest format that preserves every slot. Loading a legacy slot leaves
 abilities unchanged and reports that omission. The loader rejects lossy
 downgrades.
 
-Schema 13 carries optional equipped-item clocks. No clock values are inferred
+Schema 13 carries optional equipped-item clocks. Schema 14 adds a pointer-free
+module action and model clocks to slots that have them. No clock values are inferred
 when importing earlier formats. The host embeds a local directory (by default
 under the checkout) and a public key. An atomic local
 ticket selects a digest-named module. The host verifies its signature and hash
