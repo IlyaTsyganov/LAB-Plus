@@ -19,6 +19,7 @@
 #include "player_state_blend_observer.h"
 #include "player_state_marker_history.h"
 #include "player_state_sync.h"
+#include "player_state_sync_drops.h"
 #include "player_state_graph_tail.h"
 #include "player_state_loop.h"
 #include "player_state_action_apply.h"
@@ -3001,7 +3002,8 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         // The references clear before the next game update queues
         // the return path. Never sample a pre-transition hand owner.
         if (wait.released < 0) wait.released = clock.ticks;
-        if (wait.released == clock.ticks || !ordinaryGameplay(memory, life.player)) return;
+        if (wait.released == clock.ticks || requestedAt < wait.nextDropPoll ||
+            !ordinaryGameplay(memory, life.player)) return;
     }
 #endif
     if (!layoutMatches(lookup)) return reply("Unsupported player layout.");
@@ -3086,6 +3088,30 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             if (!pose || pose->queued || pose->switching || pose->pathSize || pose->pathIndex != -1) return;
             const auto roster = readWeapons(memory, base, player, readTimerInventory(memory, player, lookup), lookup);
             if (!roster || !selectionReady(memory, player, current.tick, *roster, *pose)) return;
+        }
+        // Poll briefly and only on a deferred load that can re-enable pickup.
+        auto& wait = session.syncWait;
+        if (wait.nextDropPoll || freesInventory(*saved, current)) {
+            if (!worldLayoutMatches(lookup) || !drop_detail::layout(lookup))
+                return reply("Sync pickup layout unavailable. Load cancelled.");
+            const auto drops = drop_detail::pending(memory, saved->life.level.map + kProfile11.mapEntitiesOffset,
+                wait, saved->origin,
+                [&](uintptr_t type) { return readEntityClass(memory, type, base, kProfile11); },
+                [&](uintptr_t entity, Vec3& position) {
+                    WorldDetail detail{0, WorldKind::Pickup};
+                    if (!worldDetail(memory, {}, saved->life.level.map, entity, detail) || !detail.valid()) return false;
+                    position = detail.origin;
+                    return true;
+                });
+            const auto clock = readGameTimerClock(memory, base, kProfile11, saved->life.level, flame);
+            if (!clock.valid || clock.ticks != wait.tick || !samePlayer(memory, base, saved->life))
+                return reply("Sync pickup owner changed. Load cancelled.");
+            if (!drops || *drops) {
+                if (!wait.nextDropPoll) services.log(drops ? "Player state: waiting for scene pickups." :
+                    "Player state: retrying scene pickup observation.");
+                wait.nextDropPoll = requestedAt + 40;
+                return;
+            }
         }
         session.syncStopped(requestedAt);
         services.log(("Player state: " + label + " sync released.").c_str());

@@ -13,6 +13,7 @@ struct SyncWait {
     int64_t updated = 0;
     uint64_t started = 0, progressed = 0;
     int64_t released = -1;
+    uint64_t nextDropPoll = 0;
 
     SyncWait() = default;
     SyncWait(uint32_t token, int64_t birth, int64_t gameTick, uint64_t now)
