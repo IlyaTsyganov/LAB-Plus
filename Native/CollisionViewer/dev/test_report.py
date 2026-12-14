@@ -10,6 +10,12 @@ def line(op, body, slot=2, revision="100", source=20, applied=-1):
 
 
 class ObservationReportTests(unittest.TestCase):
+    def test_sync_probe_belongs_to_the_rejected_operation(self):
+        entries = operations([line(31, "sync sync=master participants=2 node=5"),
+                              line(31, "stop guarded"), line(32, "stop unavailable")])
+        self.assertIn("sync=master participants=2 node=5", report(entries, op=31, details=True))
+        self.assertNotIn("participants", report(entries, op=32, details=True))
+
     def test_decoded_frames_stay_with_their_own_sample(self):
         stream = [
             line(20, "capture baseline"),

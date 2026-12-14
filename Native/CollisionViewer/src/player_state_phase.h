@@ -253,6 +253,21 @@ struct BladeCharge {
     }
 };
 
+// Source facts for resuming the last leg of a graph route. No references
+// to the animator, its cache, queued events or mutable leaf storage.
+struct GraphTail {
+    int64_t previousStart = 0;
+    int32_t cost = 0, changeId = 0;
+    uint64_t models = 0;
+};
+
+// Signature of a homogeneous marker sequence and position in the
+// current cycle. Never used to recreate or dispatch events.
+struct LoopPrefix {
+    uint64_t signature = 0;
+    uint8_t count = 0;
+};
+
 struct HandPhase {
     int16_t node = -1, previous = -1, pathIndex = -1;
     int pathSize = 0;

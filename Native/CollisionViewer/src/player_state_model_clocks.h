@@ -52,11 +52,14 @@ inline bool modelClockLayoutMatches(const GraphLookup& lookup) {
 }
 
 namespace model_clock_detail {
-inline bool ready(const HandPhase& h) {
+inline bool ready(const HandPhase& h, bool processedItem = false) {
     return h.valid(h.sampled) && h.held && !h.switching && !h.queued && h.updated == h.sampled &&
         h.route && h.clips && h.itemClips && !h.clips->blending && !h.clips->interrupted &&
         !h.itemClips->blending && !h.itemClips->interrupted &&
-        idle_detail::quiet(h.handsEvents, h.sampled) && idle_detail::quiet(h.itemEvents, h.sampled, true) &&
+        idle_detail::quiet(h.handsEvents, h.sampled) &&
+        (idle_detail::quiet(h.itemEvents, h.sampled, true) ||
+            (processedItem && h.itemEvents.cursor == 1 && h.itemEvents.built == h.sampled &&
+                h.itemEvents.ignoreEventTime == 1)) &&
         h.handsEvents.processed == h.sampled && h.itemEvents.processed == h.sampled;
 }
 

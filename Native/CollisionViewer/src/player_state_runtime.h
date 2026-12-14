@@ -17,6 +17,10 @@
 #include "player_state_report.h"
 #include "player_state_serializer.h"
 #include "player_state_blend_observer.h"
+#include "player_state_marker_history.h"
+#include "player_state_sync.h"
+#include "player_state_graph_tail.h"
+#include "player_state_loop.h"
 #include "player_state_action_apply.h"
 #include "player_state_module_action.h"
 #include "player_state_perks.h"
@@ -428,6 +432,8 @@ static bool collectHud(const WallMemory& memory, uintptr_t base, const GraphLook
     return hud.display && memory.get(player + rightItem + 8, verify) && verify == weapon;
 }
 
+constexpr auto motionUnavailable = "Need a living player in normal movement outside dash and sync.";
+
 static std::string capture(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
     PlayerState& state, LiveResources& live, bool allowDash = false) {
     if (!gameplayVisible(memory, base, kProfile11)) return "Resume gameplay first.";
@@ -443,8 +449,20 @@ static std::string capture(const WallMemory& memory, uintptr_t base, const Graph
         !findPlayer(memory, life) || !samePlayer(memory, base, life)) return "Player identity unavailable.";
     const auto player = life.player;
     const auto movement = playerMotion(memory, player);
+#if defined(LABPLUS_STATE_MODULE)
+    // The last scene can still own pending effects when locomotion is
+    // already normal. This also covers a new request during that gap.
+    if (sync_detail::layout(lookup)) {
+        uintptr_t recent = 0;
+        uint8_t working = 0;
+        if (!memory.get(player + 0x7738, recent) ||
+            (recent && (!event_detail::readableRange(recent, 0x2ce0) ||
+                !memory.get(recent + 0x27e8, working)))) return "Sync owner unavailable.";
+        if (working) return motionUnavailable;
+    }
+#endif
     if (movement == PlayerMotion::Unavailable || (movement == PlayerMotion::Dashing && !allowDash))
-        return "Need a living player in normal movement outside dash and sync.";
+        return motionUnavailable;
     const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
     if (!clock.valid) return clock.detail;
     state.tick = clock.ticks;
@@ -2164,6 +2182,87 @@ static std::optional<WriteResult> restoreActionDeadlines(const WallMemory& memor
         }, exchangeGameClock);
 }
 
+static bool tailCodeMatches(const WallMemory& memory, uintptr_t base) {
+    return playerCodeMatches(memory, base + 0x9c28b0, 356, 0x65eeb505ecab780bull) &&
+        playerCodeMatches(memory, base + 0x9c27a0, 257, 0x22b190c7cfe66d2full) &&
+        playerCodeMatches(memory, base + 0x9c2a20, 224, 0x12f27f45d8a5a301ull) &&
+        playerCodeMatches(memory, base + 0x9ca4f0, 206, 0x68f4c776f112acb1ull) &&
+        playerCodeMatches(memory, base + 0x5f72e0, 127, 0x8e45764df63a9756ull) &&
+        playerCodeMatches(memory, base + 0x9de8a0, 319, 0x628b9616bc33df5full) &&
+        playerCodeMatches(memory, base + 0x9de140, 156, 0x5b3f338d7427d497ull);
+}
+
+// The cache and both model definitions must have been validated together.
+// Let the engine update recentNodes and leaf ownership. The ordinary next
+// animation tick connects these roots to the two stacks.
+static bool bindTailModels(uintptr_t base, uintptr_t hand, int16_t node, int64_t start) {
+    using Bind = void (*)(uintptr_t, uintptr_t, int16_t, int64_t);
+    using Refresh = void (*)(uintptr_t);
+    __try {
+        reinterpret_cast<Bind>(base + 0x9c28b0)(hand + 0xfa8, hand + 0x358, node, start);
+        reinterpret_cast<Refresh>(base + 0x9c2a20)(hand + 0xfa8);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+static void captureTail(const WallMemory& memory, const GraphLookup& lookup, PlayerState& state,
+    const PlayerStateServices& services) {
+    if (!state.handPhase || !state.selection || !state.actionDeadlines || !state.held ||
+        state.continuingAttack || (state.held->buttons & HeldActions::weapon) ||
+        state.selection->primary != state.handPhase->held || !tail_detail::candidate(*state.handPhase)) return;
+    const char* reason = "layout";
+    if (tail_detail::layout(lookup)) {
+        const auto plan = tail_detail::inspect(memory, state.life.player, *state.handPhase, *state.handPhase,
+            nullptr, [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); }, reason);
+        if (plan) state.graphTail = plan->source;
+    }
+    services.log((std::string("Player route: capture ") + reason).c_str());
+}
+
+static WriteResult resumeTail(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& saved, const PlayerState& now, const PlayerStateServices& services) {
+    const auto player = now.life.player;
+    if (!saved.graphTail || !saved.handPhase || !saved.held || (saved.held->buttons & HeldActions::weapon) ||
+        !tail_detail::layout(lookup) || !tailCodeMatches(memory, base)) return WriteResult::Refused;
+    PlayerState observed;
+    observed.life = now.life;
+    observed.tick = now.tick;
+    captureHands(memory, base, lookup, observed);
+    if (!observed.handPhase || !observed.selection || observed.selection->primary != saved.handPhase->held)
+        return WriteResult::Refused;
+    const char* reason = "unknown";
+    const auto plan = tail_detail::inspect(memory, player, *saved.handPhase, *observed.handPhase,
+        &*saved.graphTail, [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); }, reason);
+    if (!plan) {
+        services.log((std::string("Player route: skipped ") + reason).c_str());
+        return WriteResult::Refused;
+    }
+    const auto clock = readGameTimerClock(memory, base, kProfile11, now.life.level, flame);
+    InputFrame frame;
+    if (!clock.valid || clock.ticks != now.tick || !services.idle() || !samePlayer(memory, base, now.life) ||
+        !ordinaryGameplay(memory, player) || !gameplayVisible(memory, base, kProfile11) ||
+        !inputLayoutMatches(lookup) || !frame.read(memory, base, now.life) || !frame.capture() ||
+        ((frame.raw.buttons | frame.processed.buttons | frame.generated.buttons) & HeldActions::weapon))
+        return WriteResult::Refused;
+    const auto result = applyWindup(plan->route, [&](const WindupEdit& edit, int64_t expected) {
+        int64_t value = 0;
+        return writableScalar(edit.at, edit.width) && memory.read(edit.at, &value, edit.width) &&
+            value == expected;
+    }, exchangeWindup);
+    if (result != WriteResult::Confirmed) return result;
+    const auto& h = *saved.handPhase;
+    const auto start = now.tick - (h.sampled - h.start);
+    auto matches = [&](const tail_detail::Binding& binding) {
+        uintptr_t root = 0;
+        return memory.get(binding.model, root) && root == binding.root;
+    };
+    if (!bindTailModels(base, player + hands, h.node, start) ||
+        !matches(plan->handsModel) || !matches(plan->itemModel)) return WriteResult::Uncertain;
+    return WriteResult::Confirmed;
+}
+
 static const char* captureModule(const WallMemory& memory, const GraphLookup& lookup,
     const LiveAction& item, PlayerState& current) {
     if (!current.actionDeadlines || !current.handPhase || !modelClockLayoutMatches(lookup))
@@ -2255,6 +2354,21 @@ static void auditInventory(const WallMemory& memory, uintptr_t base, const Graph
 // A load may precede the engine's first update with the held command. Bind
 // only the same item and both of its overrides, with the original load time.
 // An unheld command permits an immediate match, never a delayed replay.
+static void captureLoop(const WallMemory& memory, const GraphLookup& lookup, PlayerState& state,
+    const PlayerStateServices& services) {
+    if (!state.continuingAttack || !state.moduleAction || !state.handPhase || !state.held ||
+        (state.held->buttons & HeldActions::weapon) != HeldActions::attack ||
+        state.moduleAction->chargeState || !state.moduleAction->values.empty()) return;
+    const auto& saved = state.moduleAction->clocks;
+    const char* why = "missing";
+    const auto snapshot = loop_detail::inspect(memory, state.life.player, lookup, *state.handPhase,
+        saved, 0, [&](uintptr_t a) { return timerResourceName(memory, a, lookup); }, why, true);
+    if (snapshot) state.loopPrefix = snapshot->rhythm.prefix(saved.item.front(),
+        snapshot->history.itemTrack, state.tick);
+    services.log((std::string("Player loop: capture ") + why +
+        " prefix=" + std::to_string(state.loopPrefix ? state.loopPrefix->count : 0)).c_str());
+}
+
 static bool bindModuleEntry(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
     int64_t tick, PlayerStateSession& session, const PlayerStateServices& services, bool immediate = false) {
     auto entry = std::exchange(session.moduleEntry, PlayerStateSession::ModuleEntry{});
@@ -2316,7 +2430,38 @@ static bool bindModuleEntry(const WallMemory& memory, uintptr_t base, const Grap
     const auto params = actionParameters(memory, item.address, item.sample, [&] { return item.bound(memory); });
     if (!params) return wait("parameters");
     std::optional<WindupPlan> plan;
-    if (entry.timerOnly) {
+    int64_t stagedShift = -1;
+    if (saved->loopPrefix && entry.buttons == HeldActions::attack) {
+        if (immediate || !item.sample.attackInput) return wait("loop-entry");
+        if (item.sample.charge || item.sample.inhibited[0] || item.sample.release[0] ||
+            !item.sample.allowed || !item.sample.canShoot || !params->values.empty() ||
+            !now.handPhase->route || !h.route || !(*now.handPhase->route == *h.route)) return wait("loop-route");
+        const auto delta = entry.anchor - h.sampled;
+        const char* why = "missing";
+        const auto live = loop_detail::inspect(memory, player, lookup, *now.handPhase, wanted.clocks,
+            delta, [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); }, why);
+        if (!live) return wait(why);
+        const auto& track = live->history.itemTrack;
+        const auto& clip = wanted.clocks.item.front();
+        const auto early = live->rhythm.beforeFirst(*saved->loopPrefix, clip, live->item, track,
+            h.sampled, entry.anchor, tick, saved->actionDeadlines->fireAt[0], identity->fireAt[0]);
+        if (!early && !live->rhythm.canJoin(*saved->loopPrefix, clip, live->item, track,
+                h.sampled, entry.anchor, tick)) return wait("loop-window");
+        const auto shift = early.value_or(delta);
+        plan.emplace();
+        if (entry.loopShift >= 0) {
+            // The first event must have been issued by the game. A due
+            // time is only moved along with this exact live occurrence.
+            if (early || track.rows.size() != 1 || live->item.start != clip.start + entry.loopShift ||
+                now.handPhase->start != h.start + entry.loopShift) return wait("loop-first");
+            const auto deadline = live->rhythm.nextDeadline(*saved->loopPrefix, live->item,
+                track.rows.front(), identity->fireAt[0], saved->actionDeadlines->fireAt[0] + delta, tick);
+            if (!deadline) return wait("loop-deadline");
+            plan->add(item.address + fireDeadlineOffset, identity->fireAt[0], *deadline);
+        } else if (early) stagedShift = shift;
+        for (const auto& c : live->edits.clocks) plan->add(c.address, c.before, c.after - delta + shift);
+        plan->add(player + hands + 0xfa8 + 0x600, now.handPhase->start, h.start + shift);
+    } else if (entry.timerOnly) {
         if (immediate) return wait("native-entry");
         if (tick - entry.anchor > 150000 || item.sample.charge == 3) {
             log(item.sample.charge == 3 ? "native-completion" : "timer-timeout");
@@ -2351,6 +2496,12 @@ static bool bindModuleEntry(const WallMemory& memory, uintptr_t base, const Grap
     }, [&](const WindupEdit& x, int64_t before, int64_t after) {
         return bound() && exchangeWindup(x, before, after);
     });
+    if (stagedShift >= 0 && write == WriteResult::Confirmed) {
+        entry.loopShift = stagedShift;
+        session.moduleEntry = entry;
+        log("loop-staged");
+        return true;
+    }
     const char* success = entry.timerOnly ? "timer-applied" : "applied";
     log(write == WriteResult::Confirmed ? success : write == WriteResult::Uncertain ? "uncertain" :
         write == WriteResult::RolledBack ? "rollback" : "refused");
@@ -2470,9 +2621,13 @@ static void auditFrame(const WallMemory& memory, uintptr_t base, const GraphLook
     const auto anchor = before ? tick : op.applied < 0 ? saved.tick : op.applied;
     services.log((prefix + loss::compare(saved, live, anchor) + " actionSample=" + action +
         " serializer=" + serializer).c_str());
-    if (!before && (step <= 1 || step == 10 || step == 60))
+    if (!before && (step <= 1 || step == 10 || step == 60)) {
+        const auto history = live.handPhase ? observeMarkerHistory(memory, live.life.player, lookup,
+            *live.handPhase, [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); }) :
+            MarkerHistory::unavailable("missing.phase");
         services.log((op.prefix("pose") + "step=" + std::to_string(step) + " " +
-            describeBlend(memory, live.life.player, lookup, tick)).c_str());
+            describeBlend(memory, live.life.player, lookup, tick) + " " + history.describe()).c_str());
+    }
     if (!step || op.applied < 0) return;
 
     // Retain the original clock-only summary for comparisons with older logs.
@@ -2689,6 +2844,9 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                 session.input.active.buttons |= HeldActions::attack;
                 session.input.first = true;
                 session.input.outcome = "pending";
+                if (snapshot && snapshot->loopPrefix)
+                    session.moduleEntry = {session.playback.slot, session.playback.anchor, clock.ticks, 0,
+                        HeldActions::attack, false};
                 services.log("Player input: resumed saved hold after native release.");
             }
         }
@@ -2809,6 +2967,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     if (session.blocked()) return reply("Previous restore uncertain. Reload the level first.");
     if (session.expired(GetTickCount64())) {
 #if defined(LABPLUS_STATE_MODULE)
+        if (session.syncWait.active()) return reply("Sync release timed out. No position change requested.");
         if (session.quickSent) return reply("Temporary hand pose timed out.");
         if (session.statusWait) return reply("Temporary item transition timed out.");
         if (session.perkSwitch.active())
@@ -2821,6 +2980,26 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     if (!saving && !saved) return reply(label + " is empty.");
     const auto requestedAt = GetTickCount64();
 
+#if defined(LABPLUS_STATE_MODULE)
+    if (session.syncWait.active()) {
+        auto& wait = session.syncWait;
+        const auto& life = saved->life;
+        if (requestedAt < wait.polled || requestedAt - wait.polled > 250 ||
+            !inputForeground() || !labAppAvailable() || !samePlayer(memory, base, life) ||
+            !gameplayVisible(memory, base, kProfile11)) return reply("Sync wait interrupted. Load cancelled.");
+        const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+        const auto state = pollSyncRelease(memory, life.player, wait.controller, wait.spawned);
+        if (!clock.valid || clock.ticks < wait.tick || state == ReleasePoll::Changed ||
+            (wait.released >= 0 && state == ReleasePoll::Busy)) return reply("Sync ownership changed. Load cancelled.");
+        wait.polled = requestedAt;
+        wait.tick = clock.ticks;
+        if (state == ReleasePoll::Busy) return;
+        // The references clear before the next game update queues
+        // the return path. Never sample a pre-transition hand owner.
+        if (wait.released < 0) wait.released = clock.ticks;
+        if (wait.released == clock.ticks || !ordinaryGameplay(memory, life.player)) return;
+    }
+#endif
     if (!layoutMatches(lookup)) return reply("Unsupported player layout.");
     if (session.dashWaitExpired(requestedAt))
         return reply("Dash exit unconfirmed. No position change requested.");
@@ -2842,6 +3021,31 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         const auto error = capture(memory, base, lookup, current, live, !saving && !session.placed());
         if (!error.empty()) {
 #if defined(LABPLUS_STATE_MODULE)
+            if (current.life.player && error == motionUnavailable) {
+                const auto& life = current.life;
+                const auto now = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+                if (now.valid && samePlayer(memory, base, life)) {
+                    const auto scene = samplePlayerSync(memory, base, life, now.ticks, lookup, kProfile11,
+                        [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); });
+                    const auto end = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+                    if (end.valid && end.ticks == now.ticks && samePlayer(memory, base, life)) {
+                        services.log((audit.prefix("sync") + scene.describe()).c_str());
+                        if (saving && scene.blocksPlacement()) {
+                            reply("Cannot capture an active or unresolved sync. Previous slot kept.");
+                            return false;
+                        }
+                        if (!saving && action && saved->life == life && inputForeground() &&
+                            scene.scene && scene.state == PlayerSyncSample::State::Active &&
+                            session.waitForSync(
+                                scene.scene->controller.entity.id, scene.scene->controller.spawned,
+                                now.ticks, GetTickCount64())) {
+                            services.log(("Player state: " + label + " waiting for sync release.").c_str());
+                            api.consolePrint("Player state: %s will load after the current sync.\n", label.c_str());
+                            return false;
+                        }
+                    }
+                }
+            }
             if (live.player && error.rfind("Dash, Blood", 0) == 0) {
                 auto flag = [&](uintptr_t at) {
                     uint8_t v = 0;
@@ -2864,6 +3068,25 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         return true;
     };
     if (!readCurrent()) return;
+#if defined(LABPLUS_STATE_MODULE)
+    if (session.syncWait.active()) {
+        // After the scene the engine can queue a return to the last
+        // regular item. Temporary owners use their own verified exit
+        // paths below and need not be selectable as a primary.
+        const auto player = current.life.player;
+        uintptr_t temporary = 0;
+        if (!memory.get(player + hands + 0x8808, temporary)) return reply("Hand binding unavailable.");
+        const bool active = current.abilities && current.abilities->crucible && current.abilities->crucible->active;
+        if (saved->selection && !active && !temporary) {
+            const auto pose = sampleHandPhase(memory, player, current.tick);
+            if (!pose || pose->queued || pose->switching || pose->pathSize || pose->pathIndex != -1) return;
+            const auto roster = readWeapons(memory, base, player, readTimerInventory(memory, player, lookup), lookup);
+            if (!roster || !selectionReady(memory, player, current.tick, *roster, *pose)) return;
+        }
+        session.syncStopped(requestedAt);
+        services.log(("Player state: " + label + " sync released.").c_str());
+    }
+#endif
     if (saving) {
         InputFrame frame;
         if (inputLayoutMatches(lookup) && inputCodeMatches(memory, base) && frame.read(memory, base, current.life))
@@ -2886,6 +3109,9 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                     item.sample.canShoot && item.sample.allowed && !item.sample.release[0] &&
                     !item.sample.inhibited[0];
                 moduleStatus = captureModule(memory, lookup, item, current);
+                captureLoop(memory, lookup, current, services);
+                if (!item.sample.attackInput && !item.sample.triggered && !item.sample.charge)
+                    captureTail(memory, lookup, current, services);
             }
         }
         captureActorAnimations(memory, base, lookup, current, services, label);
@@ -3130,6 +3356,14 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         const auto deadlines = restoreActionDeadlines(memory, base, lookup, target, selection, current.tick);
         if (deadlines == WriteResult::Uncertain)
             return reply("Player applied. Action timer rollback uncertain. Reload the level before retrying.", true);
+        if (saved->graphTail && sameAction && deadlines == WriteResult::Confirmed &&
+            (selection == SelectionResult::Current || selection == SelectionResult::Reset) &&
+            equipped.bound(memory) && !equipped.sample.attackInput && !equipped.sample.triggered) {
+            const auto outcome = resumeTail(memory, base, lookup, *saved, current, services);
+            if (outcome == WriteResult::Uncertain)
+                return reply("Graph binding uncertain. Reload the level before retrying.", true);
+            services.log(outcome == WriteResult::Confirmed ? "Player route: bound." : "Player route: unavailable.");
+        }
         const auto handsSelection = saved->actionDeadlines && !sameAction ? SelectionResult::Unavailable : selection;
         if (!restoreAnimations(memory, base, lookup, current, *saved, session, services, actorsReady, handsSelection))
             return reply("Player applied. Animation rollback uncertain. Reload the level before retrying.", true);
@@ -3190,7 +3424,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         const bool timerOnly = !seekModels && saved->moduleAction && timedHold(*saved->moduleAction, held);
         if (sameAction && saved->moduleAction && saved->selection && saved->handPhase &&
             saved->selection->primary == saved->handPhase->held && !session.chargeEntry.slot && !session.windup.slot &&
-            (timerOnly || seekModels) &&
+            (timerOnly || seekModels || (saved->loopPrefix && held == HeldActions::attack)) &&
             (selection == SelectionResult::Current || selection == SelectionResult::Instant ||
                 selection == SelectionResult::Reset)) {
             session.moduleEntry = {slot, current.tick, -1, 0, held, timerOnly};

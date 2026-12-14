@@ -448,7 +448,25 @@ module action and model clocks to slots that have them. Schema 15 adds the
 active Crucible flag and [temporary item](Native/CollisionViewer/src/player_state_quick.h)
 identity and clocks. Schema 16 records its pose variant and both model trees.
 Schema 17 distinguishes a held command accepted by the engine from a sampled
-button. No clock values or active input overrides are inferred on import.
+button. Schema 18 adds a terminal graph transition with model identities.
+Schema 19 adds a signature and cursor for a verified periodic marker sequence.
+No clock values or active input overrides are inferred on import.
+
+The [marker reader](Native/CollisionViewer/src/player_state_marker_history.h)
+resolves tracked events against the current owner, leaf and initialization.
+The [loop planner](Native/CollisionViewer/src/player_state_loop.h) checks the
+declaration, phase, native trigger and deadline before joining a repeated
+action. The [terminal path](Native/CollisionViewer/src/player_state_graph_tail.h)
+can bind an eventless cached graph branch. Neither path copies or dispatches
+handler records.
+
+The [sync reader](Native/CollisionViewer/src/player_state_sync.h) resolves
+the controller and active roles through managed entity references. Map
+compaction can change row indices while identity stays the same. A deferred
+load checks the same controller until both the player and the scene are
+released, then revalidates the hand binding and the ordinary load conditions.
+Waiting state belongs to the session. A save inside a scene leaves the
+existing slot untouched. The controller and participants are not restored.
 
 The session verifies the primary item, the temporary hand owner and the
 return item independently. A verified forward seek can stop just before

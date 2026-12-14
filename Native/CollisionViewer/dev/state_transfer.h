@@ -353,6 +353,25 @@ class Transfer {
         if (schema >= 15 && !quickActions(s)) return false;
         if (schema >= 16 && !temporaryPose(s)) return false;
         if (schema >= 17) field(s.continuingAttack);
+        if (schema >= 18) {
+            bool present = s.graphTail.has_value();
+            field(present);
+            if (!valid) return false;
+            if (present) {
+                if (input) s.graphTail.emplace();
+                auto& tail = *s.graphTail;
+                fields(tail.previousStart, tail.cost, tail.changeId, tail.models);
+            }
+        }
+        if (schema >= 19) {
+            bool present = s.loopPrefix.has_value();
+            field(present);
+            if (!valid) return false;
+            if (present) {
+                if (input) s.loopPrefix.emplace();
+                fields(s.loopPrefix->signature, s.loopPrefix->count);
+            }
+        }
         return valid && s.valid();
     }
 
@@ -369,10 +388,12 @@ public:
         for (unsigned index = 1; index <= 10; ++index) {
             const auto* slot = session.get(index);
             if (!slot) continue;
-            if (slot->continuingAttack) {
-                schema = 17;
+            if (slot->loopPrefix) {
+                schema = 19;
                 break;
             }
+            if (slot->graphTail && schema < 18) schema = 18;
+            if (slot->continuingAttack && schema < 17) schema = 17;
             if (slot->temporaryPose && schema < 16) schema = 16;
             if (schema < 15 && (slot->quickAction || activeCrucible(*slot))) schema = 15;
             if (slot->moduleAction && schema < 14) schema = 14;
@@ -412,7 +433,7 @@ public:
         uint32_t schema = 0;
         bool blocked = false;
         transfer.fields(schema, blocked);
-        if (!transfer.valid || (schema < 1 || schema > 17)) return false;
+        if (!transfer.valid || (schema < 1 || schema > 19)) return false;
         std::array<std::optional<PlayerState>, 10> slots{};
         const PlayerLifetime* owner = nullptr;
         for (auto& state : slots) {

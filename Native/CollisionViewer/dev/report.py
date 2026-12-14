@@ -24,7 +24,7 @@ def operations(lines, slot=None):
             if not step:
                 continue
             stage, body = (stage, int(step[1])), step[2]
-        elif stage not in ("capture", "check", "apply", "stop"):
+        elif stage not in ("capture", "check", "apply", "sync", "stop"):
             continue
         key = (int(number), revision, int(source), int(op))
         entry = result.setdefault(key, {})
@@ -244,7 +244,7 @@ def report(entries, last=3, op=None, details=False, summary=False):
             lines.append(f"op={key[-1]} " + action_summary(entry, stage, control.get(("control", 0), "")) + comparison)
             continue
         lines.append(f"op={key[-1]} applied={entry.get('applied', '-')} {stage}")
-        for name in ("capture", "check", "apply", "stop"):
+        for name in ("capture", "check", "apply", "sync", "stop"):
             if name in entry:
                 lines.append(f"  {name} {entry[name]}")
         if "stop" in entry:

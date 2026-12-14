@@ -135,6 +135,8 @@ struct PlayerState {
     std::optional<player11::QuickAction> quickAction;
     std::optional<player11::TemporaryPose> temporaryPose;
     bool continuingAttack = false;
+    std::optional<player11::GraphTail> graphTail;
+    std::optional<player11::LoopPrefix> loopPrefix;
 
     bool compatible(const PlayerState& current) const {
         if (!(life == current.life) || tick > current.tick || shape != current.shape ||
@@ -183,6 +185,12 @@ struct PlayerState {
             return false;
         if (world && (world->tick > tick || !world->valid())) return false;
         if (held && !held->valid()) return false;
+        if (loopPrefix && (!continuingAttack || !moduleAction || graphTail || !loopPrefix->signature ||
+            !loopPrefix->count || loopPrefix->count > 32)) return false;
+        if (graphTail && (continuingAttack || !handPhase || !handPhase->route || !selection ||
+            !actionDeadlines || handPhase->held != selection->primary || handPhase->held != actionDeadlines->token ||
+            graphTail->previousStart < 0 || graphTail->previousStart > handPhase->start ||
+            graphTail->changeId < 0 || !graphTail->models)) return false;
         if (continuingAttack && (!held || !(held->buttons & player11::HeldActions::attack) ||
             !actionDeadlines || !selection || !handPhase || handPhase->held != selection->primary))
             return false;
@@ -351,6 +359,7 @@ public:
         captureIds = {};
         loadId = 0;
         loadSlot = 0;
+        syncWait = {};
         statusWait = statusSent = changeReturn = false;
         quickSent = false;
         pendingItem = 0;
@@ -382,6 +391,7 @@ public:
         statusWait = statusSent = changeReturn = false;
         quickSent = false;
         perkSwitch = {};
+        syncWait = {};
 #endif
         disabled = disabled || block;
         dashDeadline = 0;
@@ -402,13 +412,31 @@ public:
     player11::ActorTrace actorTrace;
     player11::PlaybackWindow playback;
     // Diagnostic identity is local to this module. Imported slots have no
-    // capture id in schemas 1-17. Never manufacture a source revision for them.
+    // capture id in schemas 1-19. Never manufacture a source revision for them.
     std::array<uint64_t, slotCount> captureIds{};
     uint64_t loadId = 0;
     unsigned loadSlot = 0;
     bool inspectedInventory = false;
     unsigned pendingItem = 0;
     player11::PendingHold resumeAttack;
+    struct SyncWait {
+        uint32_t controller = 0;
+        int64_t spawned = 0, tick = 0;
+        uint64_t polled = 0;
+        int64_t released = -1;
+        bool active() const { return controller != 0; }
+    } syncWait;
+    bool waitForSync(uint32_t token, int64_t spawned, int64_t tick, uint64_t now) {
+        if (!token || !loading || placed() || waitingForDash() || syncWait.active() ||
+            expired(now) || spawned < 0 || spawned > tick) return false;
+        syncWait = {token, spawned, tick, now};
+        deadline = now + 5000;
+        return true;
+    }
+    void syncStopped(uint64_t now) {
+        syncWait = {};
+        deadline = now + 250;
+    }
     bool quickSent = false;
     void waitForQuick(uint64_t now, int64_t age) {
         if (quickSent) return;
@@ -456,6 +484,7 @@ public:
         unsigned attempts = 0;
         uint64_t buttons = 0;
         bool timerOnly = false;
+        int64_t loopShift = -1;
     } moduleEntry;
     std::vector<player11::IdleCheck> idleChecks;
     struct WindupTrace {
@@ -534,6 +563,7 @@ public:
     void beginLoad(unsigned slot, uint64_t now) {
         input.clear("idle");
 #if defined(LABPLUS_STATE_MODULE)
+        syncWait = {};
         bindIdle.reset();
         verifyBoundIdle.reset();
         windup = {};
@@ -555,6 +585,9 @@ public:
     // by a physics step before we see its exact pose. Retry only on a later
     // simulation tick, within the original request's single deadline.
     bool tryPlacement(uint64_t now, int64_t tick) {
+#if defined(LABPLUS_STATE_MODULE)
+        if (syncWait.active()) return false;
+#endif
         if (!loading || waitingForDash() || expired(now) || placements >= 3) return false;
         if (placements && (now < retryAt || tick <= placementTick)) return false;
         placementTick = tick;

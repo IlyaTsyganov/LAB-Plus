@@ -1,0 +1,187 @@
+#pragma once
+
+#include "../src/player_state_sync.h"
+#include "player_state_idle_checks.h"
+#include <algorithm>
+#include <cstring>
+#include <string>
+#include <unordered_map>
+
+namespace sync_fixture {
+struct Image : idle_fixture::Image {
+    static constexpr uintptr_t base = 0x140000000, map = 0x10000, player = 0x12000, sync = 0x1b000;
+    static constexpr uintptr_t slots = 0x20000, active = 0x21000, roles = 0x22000, actor = 0x23000;
+    static constexpr uintptr_t model = 0x26000, leafAddress = 0x27000, webAddress = sync + 0x1da8;
+    static constexpr uintptr_t mapEntitiesOffset = 0x180, mapPlayerOffset = 0x1a0;
+    static constexpr uint32_t playerVtableRva = 0x3000, imageSize = 0x10000;
+    static constexpr int64_t tick = 2500000;
+    PlayerLifetime life;
+    uintptr_t unstable = 0;
+    mutable int reads = 0;
+
+    template<class T>
+    bool get(uintptr_t at, T& value) const {
+        if (at == unstable && ++reads > 1) return false;
+        return idle_fixture::Image::get(at, value);
+    }
+
+    bool read(uintptr_t at, void* output, size_t count) const {
+        if (at > bytes.size() || count > bytes.size() - at) return false;
+        std::memcpy(output, bytes.data() + at, count);
+        return true;
+    }
+
+    Image() {
+        life.level = {map, 123, "game/sp/test"};
+        life.player = player;
+        life.id = 7;
+        life.generation = 1;
+        put(map + mapPlayerOffset, player);
+        put(map + mapEntitiesOffset, slots);
+        put(map + mapEntitiesOffset + 8, 4);
+        put(slots, player11::event_detail::Slot{7, 1, player, 0, 0});
+        put(slots + 32, player11::event_detail::Slot{18, 2, sync, 0, 0});
+        put(slots + 64, player11::event_detail::Slot{34, 3, actor, 0, 0});
+        put(player, base + playerVtableRva);
+        put(sync, base + 0x4000);
+        put(actor, base + 0x5000);
+        put(player + 0x70c0, 18);
+        put(player + 0x70c8, sync);
+        put(player + 0x7460, 18);
+        put(player + 0x7468, sync);
+        put(sync + 0x1b00, life.id);
+        put(sync + 0x1b08, player);
+        put(sync + 0x27e8, uint8_t{1});
+        put(webAddress + 0x870, sync);
+        auto list = [&](uintptr_t at, uintptr_t address, int count) {
+            put(at, address);
+            put(at + 8, count);
+            put(at + 12, count);
+        };
+        list(sync + 0x1d90, active, 2);
+        list(sync + 0x1c18, roles, 2);
+        put(active + 0xd8, roles);
+        put(active + 8, player);
+        put(active, life.id);
+        put(active + 224 + 0xd8, roles + 184);
+        put(active + 224 + 0x28, actor);
+        put(active + 224 + 0x20, 34);
+        put(roles + 0xa0, 1);
+        put(roles + 184 + 0xa0, 1);
+        web(webAddress, model, 1, 23, tick, 100000);
+        stack(sync + 0xc20, leafAddress, tick);
+        put(model, leafAddress);
+        leaf(leafAddress, tick - 100000, 67, 3.25f);
+        put(sync + 0x27f0, leafAddress + 0x100);
+        put(sync + 0x2818, 3);
+    }
+
+    player11::PlayerSyncSample sample() const {
+        return player11::sync_detail::capture(*this, base, life, tick, *this,
+            [](uintptr_t) { return "test/paired-motion"; });
+    }
+};
+
+template<class Expect>
+void checks(Expect expect) {
+    using namespace player11;
+    using State = PlayerSyncSample::State;
+    std::unordered_map<std::string, GraphType> types;
+    for (const auto& f : sync_detail::fields) {
+        auto& type = types[f.type];
+        type.complete = true;
+        type.size = (std::max)(type.size, f.offset + f.size);
+        type.fields.push_back({f.key, f.value, "", f.offset, f.size});
+    }
+    types["idSyncEntity"].parent = "idAnimatedEntity";
+    types["idAnimator_SyncEntity"].parent = "idAnimator_AnimWeb";
+    types["idSyncParticipant"].size = 184;
+    GraphLookup lookup = [&](const std::string& name) -> const GraphType& { return types.at(name); };
+    expect(sync_detail::layout(lookup), "sync reflected layout");
+    ++types["idActiveSyncParticipant"].size;
+    expect(!sync_detail::layout(lookup), "changed participant stride must reject before any reads");
+
+    Image image;
+    const auto before = image.bytes;
+    const auto saved = image.sample();
+    expect(saved.state == State::Active && saved.blocksPlacement() && saved.scene && saved.scene->node == 23 &&
+        saved.scene->participants.size() == 2 && saved.scene->participants[1].target &&
+        saved.scene->participants[1].target->entity.id == 34 && saved.scene->clips &&
+        saved.scene->clips->leaves.front().lastEventFrame == 3.25f && image.bytes == before,
+        "read the live cast and clip without changing a single byte");
+    auto moved = *saved.scene;
+    moved.controller.entity.index += 10;
+    moved.participants[0].instance->entity.index += 3;
+    expect(moved.sameCast(*saved.scene), "compacting the map table preserves live identities");
+    ++moved.controller.spawned;
+    expect(!moved.sameCast(*saved.scene), "another spawn at the same slot cannot claim a scene");
+    image.put(Image::slots + 68, 4);
+    auto next = image.sample();
+    expect(next.scene && !saved.scene->sameCast(*next.scene) &&
+        saved.scene->participants[1].target->entity.generation == 3,
+        "map slot reuse must invalidate the cast while retaining its original identity");
+    image.bytes = before;
+    image.put(Image::active + 224 + 0xd8, Image::roles);
+    next = image.sample();
+    expect(next.scene && !saved.scene->sameCast(*next.scene),
+        "two authored roles of the same type have distinct identities");
+    image.bytes = before;
+    image.put(Image::leafAddress + 0xc, uint8_t{99});
+    next = image.sample();
+    expect(next.scene && next.scene->sameCast(*saved.scene) && !next.scene->clips &&
+        next.describe().find("clips=missing") != std::string::npos, "partial clip evidence must remain explicit");
+
+    auto reject = [&](uintptr_t at, auto value, const char* message) {
+        image.bytes = before;
+        image.put(at, value);
+        const auto result = image.sample();
+        expect(result.state == State::Missing && !result.scene && result.blocksPlacement(), message);
+    };
+    reject(Image::sync + 0x1b08, Image::actor, "foreign sync owner");
+    reject(Image::webAddress + 0x870, Image::actor, "foreign web owner");
+    reject(Image::player + 0x7468, Image::actor, "conflicting live controller references");
+    reject(Image::slots + 96 + 8, Image::actor, "ambiguous map row");
+    reject(Image::active + 224 + 0x20, 35, "stale target token with the same entity address");
+    reject(Image::active + 0xd8, Image::roles + 1, "misaligned static role");
+    reject(Image::sync + 0x1d98, 3, "active cast larger than capacity");
+    reject(Image::actor + 0xa4, uint8_t{1}, "target marked for deletion");
+    reject(Image::slots + 4, 6, "player incarnation changed");
+    image.bytes = before;
+    for (auto at : {Image::slots + 68, Image::active + 224 + 0x20,
+                    Image::webAddress + 0x600, Image::sync + 0x27e8}) {
+        image.unstable = at;
+        image.reads = 0;
+        const auto changed = image.sample();
+        expect(!changed.scene && changed.blocksPlacement(), "torn participant identity or phase");
+    }
+    image.unstable = 0;
+    auto poll = [&] { return pollSyncRelease(image, Image::player, 18, 0); };
+    expect(poll() == ReleasePoll::Busy, "bound scene cannot release a deferred load");
+    image.put(Image::sync + 0x298, int64_t{13});
+    expect(poll() == ReleasePoll::Changed, "a reused token must cancel the wait");
+    image.bytes = before;
+    image.put(Image::player + 0x7460, 7);
+    expect(poll() == ReleasePoll::Changed, "different controller must cancel the wait");
+    image.bytes = before;
+    image.unstable = Image::player + 0x7468;
+    image.reads = 0;
+    expect(poll() == ReleasePoll::Changed, "torn sync references must cancel the wait");
+    image.unstable = 0;
+    image.put(Image::player + 0x70c8, uintptr_t{});
+    expect(image.sample().state == State::Active, "active melee ownership persists without a master link");
+    image.put(Image::sync + 0x27e8, uint8_t{});
+    expect(!image.sample().blocksPlacement(), "retained inactive melee reference has released control");
+    image.put(Image::player + 0x7468, uintptr_t{});
+    expect(image.sample().state == State::Idle, "empty sync references are a known idle observation");
+    expect(poll() == ReleasePoll::Released, "the last link must leave before placement");
+    image.put(Image::player + 0x7730, 18);
+    image.put(Image::player + 0x7738, Image::sync);
+    image.put(Image::sync + 0x27e8, uint8_t{1});
+    expect(poll() == ReleasePoll::Busy, "detachment does not complete outstanding scene effects");
+    expect(image.sample().state == State::Active, "new request after detachment still sees the scene");
+    image.put(Image::sync + 0x27e8, uint8_t{});
+    expect(poll() == ReleasePoll::Released, "completed scene can be retained as most recent");
+    image.put(Image::player + 0x7730, 22);
+    expect(poll() == ReleasePoll::Changed, "a different recent scene invalidates the wait");
+}
+}

@@ -503,6 +503,130 @@ static void checkContinuingAttack(const Path& root, Loader& loader, const Ticket
         !result.input.enabled(), "v17 moved an attack or restored an active input override");
 }
 
+static constexpr uint64_t graphTailRevision = 97;
+
+static void checkGraphTail(const Path& root, Loader& loader, const Ticket& one, const Ticket& two,
+    unsigned char* data, uint32_t& length) {
+    PlayerStateSession slots;
+    check(data[0] == 17 && Transfer::restore(slots, data, length) && slots.get(10) &&
+        slots.get(10)->continuingAttack && !slots.get(10)->graphTail && slots.get(10)->handPhase &&
+        slots.get(10)->handPhase->route, "v17 import lost the route or invented a graph tail");
+    const std::vector<unsigned char> original(data, data + length);
+    auto last = *slots.get(10);
+    last.continuingAttack = false;
+    check(slots.store(6, *slots.get(10)) && slots.store(10, last) &&
+        Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 17,
+        "early continuing attack requires v17");
+    const std::vector<unsigned char> legacy(data, data + length);
+    const player11::GraphTail tail{last.handPhase->start / 2, -15, 73, UINT64_C(0xe4c3675a874ab219)};
+    last.graphTail = tail;
+    constexpr size_t tailBytes = 8 + 4 + 4 + 8;
+    check(slots.store(10, last) && Transfer::save(slots, data, maxTransferBytes, &length) &&
+        data[0] == 18 && length == legacy.size() + 10 + tailBytes,
+        "early continuing attack masked a later graph tail");
+    const std::vector<unsigned char> expected(data, data + length);
+    auto* fields = data + length - tailBytes;
+    auto reject = rejectField(two, data, length);
+    reject(fields - 2, uint8_t{1}, "graph tail with a continuing attack accepted");
+    reject(fields - 1, uint8_t{2}, "invalid graph tail presence flag accepted");
+    reject(fields, int64_t{-1}, "negative previous start accepted");
+    reject(fields, last.handPhase->start + 1, "previous node started after current node");
+    reject(fields + 12, int32_t{-1}, "negative graph change id accepted");
+    reject(fields + 16, uint64_t{0}, "empty model identity accepted");
+    check(!resolve(two).copyIn(data, length - 1), "truncated graph tail accepted");
+    check(resolve(two).copyOut(data, maxTransferBytes, &length) && length == original.size() &&
+        std::memcmp(data, original.data(), length) == 0, "failed v18 import displaced v17 slots");
+
+    auto bad = last;
+    bad.handPhase->route.reset();
+    check(!slots.store(10, bad), "graph tail without route");
+    bad = last;
+    bad.selection->primary += 1;
+    check(!slots.store(10, bad), "graph tail on another primary");
+    bad = last;
+    bad.actionDeadlines.reset();
+    check(!slots.store(10, bad), "graph tail without action clocks");
+    check(Transfer::save(slots, data, maxTransferBytes, &length) && length == expected.size() &&
+        std::memcmp(data, expected.data(), length) == 0 && resolve(two).copyIn(data, length),
+        "valid v18 import failed after rejection");
+    last.graphTail.reset();
+    check(slots.store(10, last) && Transfer::save(slots, data, maxTransferBytes, &length) &&
+        length == legacy.size() && std::memcmp(data, legacy.data(), length) == 0,
+        "clearing the only graph tail changed v17");
+    checkGalleryRollback(root, loader, one, two, graphTailRevision, 37, expected, data, length);
+    PlayerStateSession result;
+    check(Transfer::restore(result, data, length) && result.get(6) && result.get(6)->continuingAttack &&
+        !result.get(6)->graphTail && result.get(7) && result.get(7)->temporaryPose &&
+        result.get(10) && !result.get(10)->continuingAttack && result.get(10)->graphTail &&
+        !result.input.enabled(), "mixed v18 slots or active input changed on rollback");
+    const auto& restored = *result.get(10)->graphTail;
+    check(restored.previousStart == tail.previousStart && restored.cost == tail.cost &&
+        restored.changeId == tail.changeId && restored.models == tail.models, "graph tail fields changed");
+}
+
+static constexpr uint64_t loopPrefixRevision = 101;
+
+static void checkLoopPrefix(const Path& root, Loader& loader, const Ticket& one, const Ticket& two,
+    unsigned char* data, uint32_t& length) {
+    PlayerStateSession slots;
+    check(data[0] == 18 && Transfer::restore(slots, data, length) && slots.get(1) &&
+        slots.get(1)->moduleAction && slots.get(6) && slots.get(6)->continuingAttack &&
+        !slots.get(6)->loopPrefix && slots.get(10) && slots.get(10)->graphTail &&
+        !slots.get(10)->loopPrefix, "v18 import changed a graph tail or invented a loop prefix");
+    const std::vector<unsigned char> original(data, data + length);
+    auto last = *slots.get(6);
+    last.moduleAction = slots.get(1)->moduleAction;
+    check(slots.store(5, *slots.get(10)) && slots.store(10, last) &&
+        Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 18,
+        "continuing attack with a module but no prefix displaced v18");
+    const std::vector<unsigned char> legacy(data, data + length);
+    constexpr size_t prefixBytes = 8 + 1;
+    const player11::LoopPrefix prefix{UINT64_C(0xb72d1194e8d303f1), 32};
+    last.loopPrefix = prefix;
+    check(slots.store(10, last) && Transfer::save(slots, data, maxTransferBytes, &length) &&
+        data[0] == 19 && length == legacy.size() + 10 + prefixBytes,
+        "early graph tail masked a later loop prefix");
+    auto* fields = data + length - prefixBytes;
+    auto reject = rejectField(two, data, length);
+    reject(fields - 3, uint8_t{0}, "loop prefix without a continuing attack accepted");
+    reject(fields - 1, uint8_t{2}, "invalid loop prefix presence flag accepted");
+    reject(fields, uint64_t{0}, "empty loop signature accepted");
+    reject(fields + 8, uint8_t{0}, "zero loop prefix count accepted");
+    reject(fields + 8, uint8_t{33}, "oversized loop prefix accepted");
+    check(!resolve(two).copyIn(data, length - 1), "truncated loop prefix accepted");
+    check(resolve(two).copyOut(data, maxTransferBytes, &length) && length == original.size() &&
+        std::memcmp(data, original.data(), length) == 0, "failed v19 import displaced v18 slots");
+
+    auto bad = last;
+    bad.moduleAction.reset();
+    check(!slots.store(10, bad), "loop prefix without module clocks");
+    bad = last;
+    bad.graphTail = slots.get(5)->graphTail;
+    check(!slots.store(10, bad), "loop prefix and graph tail accepted together");
+    auto plain = last;
+    plain.loopPrefix.reset();
+    check(slots.store(10, plain) && Transfer::save(slots, data, maxTransferBytes, &length) &&
+        length == legacy.size() && std::memcmp(data, legacy.data(), length) == 0,
+        "removing the only prefix changed v18");
+
+    auto first = last;
+    first.loopPrefix = player11::LoopPrefix{1, 1};
+    check(slots.store(4, first) && slots.store(10, last) &&
+        Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 19 &&
+        resolve(two).copyIn(data, length), "mixed v19 import failed after malformed inputs");
+    const std::vector<unsigned char> expected(data, data + length);
+    checkGalleryRollback(root, loader, one, two, loopPrefixRevision, 39, expected, data, length);
+    PlayerStateSession result;
+    check(Transfer::restore(result, data, length) && result.get(4) && result.get(4)->loopPrefix &&
+        result.get(4)->loopPrefix->signature == 1 && result.get(4)->loopPrefix->count == 1 &&
+        result.get(5) && result.get(5)->graphTail && !result.get(5)->loopPrefix &&
+        result.get(6) && result.get(6)->continuingAttack && !result.get(6)->loopPrefix &&
+        result.get(7) && result.get(7)->temporaryPose && result.get(10) && result.get(10)->loopPrefix &&
+        result.get(10)->loopPrefix->signature == prefix.signature &&
+        result.get(10)->loopPrefix->count == prefix.count && !result.input.enabled(),
+        "loop prefix identity, placement or active input changed on rollback");
+}
+
 int wmain(int argc, wchar_t** argv) {
     try {
         check(argc == 4, "test requires an isolated folder and two revision tickets");
@@ -976,6 +1100,12 @@ int wmain(int argc, wchar_t** argv) {
                                 }
                                 if (two.revision >= attackRevision) {
                                     checkContinuingAttack(root, loader, one, two, data.get(), length);
+                                }
+                                if (two.revision >= graphTailRevision) {
+                                    checkGraphTail(root, loader, one, two, data.get(), length);
+                                }
+                                if (two.revision >= loopPrefixRevision) {
+                                    checkLoopPrefix(root, loader, one, two, data.get(), length);
                                 }
                                 loader.close(services, api);
                             }

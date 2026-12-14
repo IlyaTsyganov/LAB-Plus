@@ -11,6 +11,10 @@
 #include "../src/player_state_action_reader.h"
 #include "player_state_idle_checks.h"
 #include "player_state_blend_observer_checks.h"
+#include "player_state_sync_checks.h"
+#include "player_state_graph_tail_checks.h"
+#include "player_state_marker_history_checks.h"
+#include "player_state_loop_checks.h"
 #include "player_state_event_checks.h"
 #include "../src/player_state_phase.h"
 #include "../src/player_state_animation.h"
@@ -1917,6 +1921,10 @@ int main() {
     selectionChecks();
     handPhaseChecks();
     blendObserverChecks();
+    sync_fixture::checks(expect);
+    graphTailChecks(expect);
+    markerHistoryChecks();
+    loopChecks(expect);
     routeChecks();
     eventQueueChecks(expect);
     quickActionChecks();
