@@ -14,6 +14,9 @@
 #include "player_state_charge_seek.h"
 #if defined(LABPLUS_STATE_MODULE)
 #include "player_state_event_reader.h"
+#include "player_state_report.h"
+#include "player_state_serializer.h"
+#include "player_state_action_reader.h"
 #endif
 
 // This integration uses the same guarded game-thread readers as the checkpoint
@@ -1397,12 +1400,55 @@ static void observeIdle(const WallMemory& memory, uintptr_t base, const GraphLoo
     session.idleChecks.clear();
 }
 
-static void captureActorAnimations(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
-    PlayerState& current, const PlayerStateServices& services, const std::string& label) {
+#endif
+
+static void captureHands(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    PlayerState& current) {
+    // All observations borrow the live owner only for this callback.
+    auto& phase = current.handPhase;
+    if (handPhaseLayoutMatches(lookup)) {
+        phase = sampleHandPhase(memory, current.life.player, current.tick);
+        if (phase && clipLayoutMatches(lookup)) {
+            phase->clips = sampleHandClips(memory, current.life.player, current.tick, [&](uintptr_t animation) {
+                return timerResourceName(memory, animation, lookup);
+            });
+            const auto check = sampleHandPhase(memory, current.life.player, current.tick);
+            if (!check || check->node != phase->node || check->start != phase->start ||
+                check->updated != phase->updated || check->held != phase->held) phase.reset();
+        }
+        if (phase && selectionLayoutMatches(lookup)) {
+            const auto inventory = readTimerInventory(memory, current.life.player, lookup);
+            const auto roster = readWeapons(memory, base, current.life.player, inventory);
+            if (roster && roster->matches(*phase)) current.selection = roster->selected;
+        }
+#if defined(LABPLUS_STATE_MODULE)
+        if (phase) {
+            if (graphRouteLayoutMatches(lookup)) {
+                phase->route = sampleRoute(memory, current.life.player + hands + 0xfa8,
+                    phase->node, phase->start, phase->updated);
+            }
+            if (idleLayoutMatches(lookup)) {
+                phase->itemClips = idle_detail::sampleItemClips(memory, current.life.player, *phase,
+                    [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); });
+            }
+            current.blade = readBlade(memory, base, lookup, current.life.player, *phase);
+        }
+#endif
+        const auto clock = readGameTimerClock(memory, base, kProfile11, current.life.level, flame);
+        if (!clock.valid || clock.ticks != current.tick || !samePlayer(memory, base, current.life)) {
+            current.blade.reset();
+            phase.reset();
+            current.selection.reset();
+        }
+    }
+}
+
+#if defined(LABPLUS_STATE_MODULE)
+static std::optional<size_t> sampleActorGraphs(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    PlayerState& current) {
     if (!current.world || !actorLayoutMatches(lookup) || !actorAnimationLayoutMatches(lookup) ||
         !playerCodeMatches(memory, base + aiWebGetter, 27, 0x266d8b28039b7ad5ull)) {
-        services.log("Player AI clip: graph unavailable.");
-        return;
+        return {};
     }
     const auto& level = current.life.level;
     const ActorHealthBindings actors{memory, level, base};
@@ -1426,8 +1472,18 @@ static void captureActorAnimations(const WallMemory& memory, uintptr_t base, con
     const auto clock = readGameTimerClock(memory, base, kProfile11, level, flame);
     if (!clock.valid || clock.ticks != current.tick || !samePlayer(memory, base, current.life))
         current.actorAnimations.clear();
+    return candidates;
+}
+
+static void captureActorAnimations(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    PlayerState& current, const PlayerStateServices& services, const std::string& label) {
+    const auto candidates = sampleActorGraphs(memory, base, lookup, current);
+    if (!candidates) {
+        services.log("Player AI clip: graph unavailable.");
+        return;
+    }
     services.log(("Player AI clip: " + label + " captured=" + std::to_string(current.actorAnimations.size()) +
-        "/" + std::to_string(candidates)).c_str());
+        "/" + std::to_string(*candidates)).c_str());
     for (const auto& a : current.actorAnimations) {
         std::ostringstream line;
         line << "Player AI clip: " << label << " index=" << a.index << " node=" << a.node
@@ -1446,45 +1502,135 @@ static void captureActorAnimations(const WallMemory& memory, uintptr_t base, con
     }
 }
 
-// Compare both owners against one anchor. A later node can be an ordinary
-// continuation, so report observations rather than label every change an error.
-static void observePlayback(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
-    const PlayerState& saved, const PlaybackWindow& window, const PlayerStateServices& services) {
-    if (!graphRouteLayoutMatches(lookup) || !idleLayoutMatches(lookup)) return;
-    const auto player = saved.life.player;
-    const auto tick = window.last;
-    const auto resolve = [&](uintptr_t a) { return timerResourceName(memory, a, lookup); };
-    auto phase = sampleHandPhase(memory, player, tick);
-    PlaybackCheck handsCheck = PlaybackCheck::Missing;
-    if (phase && saved.handPhase) {
-        phase->route = sampleRoute(memory, player + hands + 0xfa8, phase->node, phase->start, phase->updated);
-        phase->clips = sampleHandClips(memory, player, tick, resolve);
-        phase->itemClips = idle_detail::sampleItemClips(memory, player, *phase, resolve);
-        handsCheck = comparePlayback(*saved.handPhase, *phase, window.anchor);
+static uint64_t nextOperationId() {
+    LARGE_INTEGER stamp{};
+    QueryPerformanceCounter(&stamp);
+    return uint64_t(stamp.QuadPart);
+}
+
+static std::string serializerStatus(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerLifetime& life, int64_t tick) {
+    return sampleSerializer(memory, base + kProfile11.gameSystemRva, lookup, life.level.map, [&] {
+        const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+        return clock.valid && clock.ticks == tick && samePlayer(memory, base, life);
+    }).describe();
+}
+
+static std::string actionStatus(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& live) {
+    if (!live.handPhase || !live.handPhase->held) return "missing.hands";
+    if (!actionLayoutMatches(lookup)) return "incompatible.layout";
+    const auto player = live.life.player;
+    const auto inventory = readTimerInventory(memory, player, lookup);
+    if (!inventory.known) return "missing.inventory";
+    for (const auto& item : inventory.items) {
+        if (item.token != live.handPhase->held || !item.slot || !item.mapAllowed || item.count <= 0 ||
+            !item.address || item.owner != player) continue;
+        uintptr_t table = 0;
+        if (!memory.get(item.address, table) || readEntityClass(memory, table, base, kProfile11) != "idWeapon")
+            return "incompatible.class";
+        const auto sample = sampleAction(memory, player, item.address, item.token, [&] {
+            uintptr_t ptr = 0;
+            uint32_t token = 0;
+            return memory.get(item.slot, token) && token == item.token &&
+                memory.get(item.slot + 8, ptr) && ptr == item.address &&
+                memory.get(item.address, ptr) && ptr == table;
+        });
+        return sample ? sample->describe(live.tick) : "missing.unstable";
     }
-    const ActorHealthBindings actors{memory, saved.life.level, base};
-    size_t aligned = 0, different = 0, unavailable = 0;
-    if (saved.world && actorLayoutMatches(lookup) &&
-        playerCodeMatches(memory, base + aiWebGetter, 27, 0x266d8b28039b7ad5ull)) {
-        for (const auto& a : saved.actorAnimations) {
-            const auto* id = worldObject(*saved.world, a.index);
-            const auto entity = id ? idleActor(actors, saved, a.index) : 0;
-            auto sample = entity ? sampleActorAnimation(memory, base, entity, *id, tick, resolve, true) : std::nullopt;
-            const auto result = sample && idleActor(actors, saved, a.index) == entity
-                ? comparePlayback(a, *sample, saved.tick, window.anchor, tick) : PlaybackCheck::Missing;
-            if (result == PlaybackCheck::Aligned) ++aligned;
-            else if (result == PlaybackCheck::Missing) ++unavailable;
-            else ++different;
+    return "missing.owner";
+}
+
+// A control follows an uninterrupted save. A verification follows a load.
+// Both sample the same sections and neither is allowed to call a restore.
+static void auditFrame(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& saved, const loss::Operation& op, const PlayerStateServices& services,
+    const char* stage, unsigned step, int64_t tick, const PlayerState* before = nullptr) {
+    const auto prefix = op.prefix(stage) + "step=" + std::to_string(step) + " ";
+    PlayerState live;
+    if (before) {
+        live = *before;
+    } else {
+        LiveResources resources;
+        if (!layoutMatches(lookup) || !capture(memory, base, lookup, live, resources, true).empty() ||
+            live.tick != tick || !(saved.life == live.life)) {
+            services.log((prefix + "tick=" + std::to_string(tick) + " missing.player-or-tick").c_str());
+            return;
         }
-    } else unavailable = saved.actorAnimations.size();
-    const auto clock = readGameTimerClock(memory, base, kProfile11, saved.life.level, flame);
-    if (!clock.valid || clock.ticks != tick || !samePlayer(memory, base, saved.life)) return;
-    services.log(("Player playback: slot " + std::to_string(window.slot) + " step=" + std::to_string(window.step) +
-        " elapsed=" + std::to_string(tick - window.anchor) +
+        live.world = sampleWorld(memory, base, lookup, live.life.level, tick);
+        if (live.world) live.events = sampleEvents(memory, base, lookup, live.life.level, *live.world);
+    }
+    InputFrame input;
+    if (inputLayoutMatches(lookup) && inputCodeMatches(memory, base) && input.read(memory, base, live.life))
+        live.held = input.capture();
+    captureHands(memory, base, lookup, live);
+    sampleActorGraphs(memory, base, lookup, live);
+    const auto action = actionStatus(memory, base, lookup, live);
+    const auto serializer = serializerStatus(memory, base, lookup, live.life, tick);
+    const auto clock = readGameTimerClock(memory, base, kProfile11, live.life.level, flame);
+    if (!clock.valid || clock.ticks != tick || !samePlayer(memory, base, live.life)) {
+        services.log((prefix + "tick=" + std::to_string(tick) + " incompatible.owner-or-tick").c_str());
+        return;
+    }
+    const auto anchor = before ? tick : op.applied < 0 ? saved.tick : op.applied;
+    services.log((prefix + loss::compare(saved, live, anchor) + " actionSample=" + action +
+        " serializer=" + serializer).c_str());
+    if (!step || op.applied < 0) return;
+
+    // Retain the original clock-only summary for comparisons with older logs.
+    const auto result = saved.handPhase && live.handPhase
+        ? comparePlayback(*saved.handPhase, *live.handPhase, anchor) : PlaybackCheck::Missing;
+    size_t aligned = 0, different = 0, unavailable = 0;
+    for (const auto& a : saved.actorAnimations) {
+        const auto* b = loss::byIndex(live.actorAnimations, a.index);
+        const auto check = b && saved.world && live.world &&
+            loss::actorOwner(*saved.world, *live.world, a.index).matched()
+            ? comparePlayback(a, *b, saved.tick, anchor, tick) : PlaybackCheck::Missing;
+        if (check == PlaybackCheck::Aligned) ++aligned;
+        else if (check == PlaybackCheck::Missing) ++unavailable;
+        else ++different;
+    }
+    services.log(("Player playback: slot " + std::to_string(op.slot) + " step=" + std::to_string(step) +
+        " elapsed=" + std::to_string(tick - anchor) +
         " wanted=" + std::to_string(saved.handPhase ? saved.handPhase->node : -1) +
-        " actual=" + std::to_string(phase ? phase->node : -1) + " " + playbackName(handsCheck) +
+        " actual=" + std::to_string(live.handPhase ? live.handPhase->node : -1) + " " + playbackName(result) +
         " AI aligned=" + std::to_string(aligned) + " different=" + std::to_string(different) +
-        " unavailable=" + std::to_string(unavailable)).c_str());
+        " unavailable=" + std::to_string(unavailable) + " op=" + std::to_string(op.id)).c_str());
+}
+
+static void observePlayback(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& saved, const PlaybackWindow& window, uint64_t revision, const PlayerStateServices& services) {
+    const loss::Operation op{window.operation, window.slot, revision, saved.tick, window.control ? -1 : window.anchor};
+    auditFrame(memory, base, lookup, saved, op, services, window.control ? "control" : "verify",
+        window.step, window.last);
+}
+
+static const char* selectionOutcome(SelectionResult result) {
+    switch (result) {
+    case SelectionResult::Current: return "unchanged";
+    case SelectionResult::Instant: return "requested";
+    case SelectionResult::Reset: return "reset";
+    case SelectionResult::Refused: return "refused";
+    case SelectionResult::Uncertain: return "uncertain";
+    default: return "skipped";
+    }
+}
+
+static std::string appliedSections(const PlayerStateSession& session, SelectionResult selection,
+    const char* actorHealth, const std::optional<ActorPlan>& actors) {
+    size_t actorClocks = 0;
+    bool handsApplied = false;
+    for (const auto& check : session.idleChecks) {
+        if (check.held) handsApplied = true;
+        else ++actorClocks;
+    }
+    std::ostringstream out;
+    out << "player=confirmed world=skipped events=skipped selection=" << selectionOutcome(selection)
+        << " hands=" << (handsApplied || session.windup.slot ? "clocks" :
+            session.bindIdle.slot || session.chargeEntry.slot ? "pending" : "skipped")
+        << " actorHp=" << actorHealth << " hpChanges=" << (actors ? actors->changes.size() : 0)
+        << " moved=" << session.actorTrace.actors.size() << " actorClocks=" << actorClocks;
+    return out.str();
 }
 
 static void observeActorMotion(const WallMemory& memory, uintptr_t base, const PlayerState& saved,
@@ -1561,7 +1707,16 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     const PlayerStateServices& services) {
     const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     const WallMemory memory;
+#if defined(LABPLUS_STATE_MODULE)
+    loss::Operation audit{};
+    bool reported = false;
+#endif
     auto reply = [&](const std::string& message, bool block = false) {
+#if defined(LABPLUS_STATE_MODULE)
+        if (audit.id && !reported)
+            services.log((audit.prefix("stop") + "placedRequest=" + std::to_string(session.placed()) +
+                " blocked=" + std::to_string(block) + " " + message).c_str());
+#endif
         const auto result = session.finish(message, block);
         services.log(("Player state: " + result).c_str());
         api.consolePrint("Player state: %s\n", result.c_str());
@@ -1628,7 +1783,8 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         if (session.playback.sample(clock.valid ? clock.ticks : -1, session.pending() ||
             session.blocked() || profile != &kProfile11 || !api.findClass)) {
             if (const auto* saved = session.get(session.playback.slot))
-                observePlayback(memory, base, lookup, *saved, session.playback, services);
+                observePlayback(memory, base, lookup, *saved, session.playback,
+                    session.captureIds[session.playback.slot - 1], services);
         }
         if (session.actorTrace.sample(clock.valid ? clock.ticks : -1)) {
             if (const auto* saved = session.get(session.actorTrace.slot)) {
@@ -1677,6 +1833,21 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         api.consolePrint("%s\n", session.status().c_str());
         return;
     }
+    const auto slot = action ? action->slot : session.pending();
+    const auto label = "Slot " + std::to_string(slot);
+    const bool saving = action && action->action == PlayerAction::Save;
+    auto* saved = session.get(slot);
+#if defined(LABPLUS_STATE_MODULE)
+    if (saving) {
+        audit = {nextOperationId(), slot, 0, -1};
+    } else {
+        if (action && (!session.waitingForDash() || session.loadSlot != slot)) {
+            session.loadId = nextOperationId();
+            session.loadSlot = slot;
+        }
+        audit = {session.loadId, slot, session.captureIds[slot - 1], saved ? saved->tick : -1};
+    }
+#endif
     if (profile != &kProfile11 || !api.findClass || !api.executeCommand || !placementCodeMatches(memory, base))
         return reply("Requires the verified retail 1.1 build and Meathook.");
     if (session.blocked()) return reply("Previous restore uncertain. Reload the level first.");
@@ -1684,10 +1855,6 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         return reply(session.placed() ? "Placement unconfirmed. Position may have changed." :
             "Checkpoint still busy. No position change requested.");
     }
-    const auto slot = action ? action->slot : session.pending();
-    const auto label = "Slot " + std::to_string(slot);
-    const bool saving = action && action->action == PlayerAction::Save;
-    auto* saved = session.get(slot);
     if (!saving) session.input.clear("idle");
     if (!saving && !saved) return reply(label + " is empty.");
     const auto requestedAt = GetTickCount64();
@@ -1722,45 +1889,10 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         InputFrame frame;
         if (inputLayoutMatches(lookup) && inputCodeMatches(memory, base) && frame.read(memory, base, current.life))
             current.held = frame.capture();
-        // This optional observation is diagnostic only. Never apply partial
-        // animation data or seek the event queues on an unrelated graph.
-        auto& phase = current.handPhase;
-        if (handPhaseLayoutMatches(lookup)) {
-            phase = sampleHandPhase(memory, live.player, current.tick);
-            if (phase && clipLayoutMatches(lookup)) {
-                phase->clips = sampleHandClips(memory, live.player, current.tick, [&](uintptr_t animation) {
-                    return timerResourceName(memory, animation, lookup);
-                });
-                const auto check = sampleHandPhase(memory, live.player, current.tick);
-                if (!check || check->node != phase->node || check->start != phase->start ||
-                    check->updated != phase->updated || check->held != phase->held) phase.reset();
-            }
-            if (phase && selectionLayoutMatches(lookup)) {
-                const auto roster = readWeapons(memory, base, live.player, readTimerInventory(memory, live.player, lookup));
-                if (roster && roster->matches(*phase)) current.selection = roster->selected;
-            }
-#if defined(LABPLUS_STATE_MODULE)
-            if (phase) {
-                if (graphRouteLayoutMatches(lookup)) {
-                    phase->route = sampleRoute(memory, live.player + hands + 0xfa8,
-                        phase->node, phase->start, phase->updated);
-                }
-                if (idleLayoutMatches(lookup)) {
-                    phase->itemClips = idle_detail::sampleItemClips(memory, live.player, *phase,
-                        [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); });
-                }
-                current.blade = readBlade(memory, base, lookup, live.player, *phase);
-            }
-#endif
-            const auto clock = readGameTimerClock(memory, base, kProfile11, current.life.level, flame);
-            if (!clock.valid || clock.ticks != current.tick || !samePlayer(memory, base, current.life)) {
-                current.blade.reset();
-                phase.reset();
-                current.selection.reset();
-            }
-        }
+        captureHands(memory, base, lookup, current);
         current.world = sampleWorld(memory, base, lookup, current.life.level, current.tick);
 #if defined(LABPLUS_STATE_MODULE)
+        const auto& phase = current.handPhase;
         captureActorAnimations(memory, base, lookup, current, services, label);
         if (current.world)
             current.events = sampleEvents(memory, base, lookup, current.life.level, *current.world);
@@ -1774,6 +1906,14 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         services.log(("Player input: " + label + " saved=" +
             (current.held ? current.held->describe() : "unavailable") + " " + frame.timing(current.tick)).c_str());
 #if defined(LABPLUS_STATE_MODULE)
+        audit.source = current.tick;
+        audit.revision = audit.id;
+        session.captureIds[slot - 1] = audit.id;
+        session.playback = {slot, 0, current.tick, current.tick, audit.id, true};
+        services.log((audit.prefix("capture") + loss::coverage(current) + " serializer=" +
+            serializerStatus(memory, base, lookup, current.life, current.tick)).c_str());
+        reported = true;
+        auditFrame(memory, base, lookup, current, audit, services, "control", 0, current.tick);
         services.log(("Player world: " + label + " " +
             (current.world ? current.world->describe() : "unavailable")).c_str());
         if (current.world) {
@@ -1808,7 +1948,15 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         return reply(label + (current.world ? " saved (player, partial world). " : " saved (player only). ") +
             current.resourceSummary() + (requested ? "" : " Preview unavailable."));
     }
-    if (!saved->compatible(current)) return reply("Player, level, slot, ammo, abilities or upgrades changed. Restore refused.");
+    const bool compatible = saved->compatible(current);
+#if defined(LABPLUS_STATE_MODULE)
+    if (!compatible || (!session.placed() && !session.waitingForDash())) {
+        services.log((audit.prefix("check") + "tick=" + std::to_string(current.tick) +
+            (compatible ? " player=compatible " : " player=incompatible ") +
+            "coverage=" + loss::coverage(*saved)).c_str());
+    }
+#endif
+    if (!compatible) return reply("Player, level, slot, ammo, abilities or upgrades changed. Restore refused.");
     if (live.dashActive) {
         if (!session.waitingForDash()) {
             if (!saved->abilities || !saved->abilities->dash || !current.abilities ||
@@ -1854,21 +2002,31 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         const auto now = sampleWorld(memory, base, lookup, current.life.level, current.tick);
         if (now) actors = planActorHealth(*saved->world, *now);
 #if defined(LABPLUS_STATE_MODULE)
+        current.world = now;
         if (now && saved->events) {
-            auto queue = sampleEvents(memory, base, lookup, current.life.level, *now);
+            current.events = sampleEvents(memory, base, lookup, current.life.level, *now);
             services.log(("Player events: " + label + " before restore " +
-                (queue ? compareEvents(*saved->events, *queue) : "unavailable")).c_str());
+                (current.events ? compareEvents(*saved->events, *current.events) : "unavailable")).c_str());
         }
 #endif
         services.log(("Player world: " + label + " before player restore " +
             (now ? compareWorld(*saved->world, *now).describe() : "unavailable")).c_str());
     }
+#if defined(LABPLUS_STATE_MODULE)
+    auditFrame(memory, base, lookup, *saved, audit, services, "before-scalars", 0, current.tick, &current);
+    // Diagnostic reads cannot supply values or addresses to restore.
+    current.events.reset();
+    current.world.reset();
+#endif
     const auto target = saved->atTick(current.tick);
     switch (apply(memory, base, current, target, live)) {
     case WriteResult::Confirmed: {
         session.recordApplied(slot, current.tick);
         std::string scope = " (player only, world unchanged). ";
 #if defined(LABPLUS_STATE_MODULE)
+        audit.applied = current.tick;
+        session.playback.operation = audit.id;
+        const char* healthResult = "skipped";
         bool actorsReady = false;
 #endif
         if (actors) {
@@ -1881,6 +2039,9 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             const auto detail = outcome == WriteResult::Confirmed ? "confirmed" :
                 outcome == WriteResult::Refused ? "refused" :
                 outcome == WriteResult::RolledBack ? "rolled back" : "uncertain";
+#if defined(LABPLUS_STATE_MODULE)
+            healthResult = detail;
+#endif
             services.log(("Player actors: " + label + " " + detail + " changes=" + count +
                 " unchanged=" + std::to_string(actors->unchanged) + " unmatched=" + skipped).c_str());
             if (outcome == WriteResult::Uncertain)
@@ -1934,6 +2095,11 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
 #endif
             services.log(("Player input: " + label + " " + session.input.status()).c_str());
         }
+#if defined(LABPLUS_STATE_MODULE)
+        services.log((audit.prefix("apply") + appliedSections(session, selection, healthResult, actors)).c_str());
+        reported = true;
+        auditFrame(memory, base, lookup, *saved, audit, services, "verify", 0, current.tick);
+#endif
         return reply(label + " applied and read back" + scope + saved->resourceSummary() +
             (saved->selection ? selectionMessage(selection) : "") +
             (saved->support ? "" : " Legacy slot, no saved ledge position.") +

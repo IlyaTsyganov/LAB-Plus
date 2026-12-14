@@ -2,6 +2,8 @@
 #include "../src/vulkan_layer.cpp"
 #include "../src/player_state_animation.h"
 #include "../src/player_state_event_reader.h"
+#include "../src/player_state_serializer.h"
+#include "../src/player_state_action_reader.h"
 
 // Optional integration audit of user-supplied EXEs. They are mapped as data,
 // never loaded/executed and never bundled with the source or test suite.
@@ -328,6 +330,8 @@ int wmain(int argc,wchar_t** argv) {
             requirePort(player11::graphRouteLayoutMatches(lookup), "Unexpected graph route layout");
             requirePort(player11::handSubwebLayoutMatches(lookup), "Unexpected hands subweb layout");
             requirePort(player11::eventLayoutMatches(lookup), "Unexpected world event layout");
+            requirePort(player11::serializerLayoutMatches(lookup), "Unexpected save serializer layout");
+            requirePort(player11::actionLayoutMatches(lookup), "Unexpected action clock layout");
             requirePort(player11::windupLayoutMatches(lookup), "Unexpected charge event layout");
             requirePort(player11::playerCodeMatches(memory, base + 0x5eed00, 256, 0x3a5099cf42ccc96full) &&
                 player11::playerCodeMatches(memory, base + 0x5ef840, 256, 0xa38ba4ddaefc6280ull) &&

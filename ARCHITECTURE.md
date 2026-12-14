@@ -363,6 +363,31 @@ mapping for the selected PID. The active Saves page prepares JPEG cards off the
 UI thread and discards late results when its owner or process changes. Loading
 does not depend on image availability. See the [scope and test plan](docs/save-states-plan.ru.md).
 
+### Save-state observations on retail 1.1
+
+Only the development module schedules a read-only control after capture and a
+verification after restore. Both use the same readers on the game callback.
+The [comparison](Native/CollisionViewer/src/player_state_loss.h) accepts owned
+samples and clock anchors. It matches actors and event receivers by world
+identity, separates clip path and resource changes from drift, weight and phase,
+and leaves unavailable observations explicit. The
+[report](Native/CollisionViewer/src/player_state_report.h) emits bounded
+per-domain examples. Observations use a module-local capture ID. Imported slots
+have a source tick but no original capture ID. Neither a pending observation
+nor a synthetic input hold crosses a DLL handoff.
+
+The [action reader](Native/CollisionViewer/src/player_state_action_reader.h)
+samples flags and remaining deadlines on the equipped item independently
+of graph nodes. It checks the player, inventory entry, item and reflected
+layout, then compares two reads. The report uses the capture control for
+reference. These values are never written or transferred with a slot.
+
+The [serializer observer](Native/CollisionViewer/src/player_state_serializer.h)
+validates reflected types, map ownership and two header reads at a stable tick.
+It never reads profile or slot payloads, follows jobs or calls the checkpoint
+pipeline. See the [1.1 investigation](docs/save-states-serializer.ru.md) for
+why a zero job handle does not establish completion.
+
 ### Optional development host
 
 The opt-in [developer host](Native/CollisionViewer/dev/state_host.h) retains

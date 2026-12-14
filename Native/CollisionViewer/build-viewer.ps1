@@ -14,6 +14,8 @@ $flags = @('-std=c++17', '-fms-extensions', '-D_WIN32_WINNT=0x0A00', '-DNTDDI_VE
 if ($LASTEXITCODE -ne 0) { throw 'Native layer compilation failed.' }
 $suites = [ordered]@{
  'player_state_tests.cpp'='PlayerStateTests';
+ 'player_state_loss_tests.cpp'='PlayerStateLossTests';
+ 'player_state_serializer_tests.cpp'='PlayerStateSerializerTests';
  'app_lifetime_tests.cpp'='AppLifetimeTests';
  'bats_weapon_tests.cpp'='BatsWeaponTests';
  'health_bar_render_tests.cpp'='HealthBarRenderTests';

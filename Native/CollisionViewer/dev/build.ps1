@@ -10,6 +10,7 @@ param(
     [ValidateRange(1,2147483647)]
     [int] $Previous = 1,
     [string] $Destination,
+    [string] $DevRoot,
     [switch] $NoGraphics,
     [switch] $PreviewsOnly
 )
@@ -18,7 +19,13 @@ if ($NoGraphics -and $PreviewsOnly) { throw 'Select only one graphics option.' }
 $ErrorActionPreference = 'Stop'
 $native = Split-Path -Parent $PSScriptRoot
 $repo = [IO.Path]::GetFullPath((Join-Path $native '../..'))
-$work = Join-Path $repo 'build/player-state-dev'
+# Keep the host and its signing identity at one stable local path even if
+# the source checkout moves. The default layout is compatible with old hosts.
+if (!$DevRoot) { $DevRoot = Join-Path $repo 'build' }
+if (![IO.Path]::IsPathFullyQualified($DevRoot) -or $DevRoot -match '[%"!\r\n]') {
+    throw 'Use an absolute local development path without shell expansion characters.'
+}
+$work = Join-Path ([IO.Path]::GetFullPath($DevRoot)) 'player-state-dev'
 $modules = Join-Path $work 'modules'
 $protectedFile = Join-Path $work 'signing-key.local'
 $header = Join-Path $work 'state_dev_config.h'

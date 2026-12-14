@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game_timer_model.h"
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -30,6 +31,17 @@ struct AnimEventSample {
         return cursor >= -1 && local <= 1 && ignoreEventTime <= 1;
     }
 };
+
+namespace idle_detail {
+// Retail 1.1 0x5F5390 rounds elapsed ticks to float before multiplying by
+// fps. The last sample duplicates frame zero on looping clips.
+inline int frame(int64_t age, uint16_t frames, uint16_t fps, bool loop = true) {
+    if (age < 0 || age > INT64_C(1000000000000) || frames < 2 || !fps || fps > 1000) return -1;
+    const auto ticks = int64_t(float(age));
+    const auto value = float(double(ticks * fps) / gameTimerTicksPerSecond);
+    return loop ? int(value) % (frames - 1) : (std::min)(int(value), int(frames) - 1);
+}
+}
 
 struct HandClip {
     uint32_t path = 0;
@@ -80,6 +92,8 @@ struct HandClips {
 struct PlaybackWindow {
     unsigned slot = 0, step = 0;
     int64_t anchor = 0, last = 0;
+    uint64_t operation = 0;
+    bool control = false;
 
     bool active() const { return slot && step < 60; }
 

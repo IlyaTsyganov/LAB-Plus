@@ -100,6 +100,8 @@ The normal native build and fixture runner include these focused checks:
 | Suite | Boundary protected |
 | --- | --- |
 | `PlayerStateTests.exe` | Session identity, default-off input, per-action takeover, rapid load coalescing, bounded placement retries, timer rebasing, scalar rollback, health and armor HUD, ammo, equipment, dash exit and recharge, Blood Punch and Crucible charges, hand animation phase, event cursors, mixed clips, unstable graph rejection, inventory selection, instant switch conditions, same-tick world samples, entity reuse and changes, living AI health batches and rollback, controller velocity, Havok body identity, worker queue selection and lifetime, legacy motion exclusion, preview colors, revisions and expiry |
+| `PlayerStateLossTests.exe` | Same-frame controls, elapsed clocks, animation routes, clip identity, phase, weight, missing sections and entity reuse |
+| `PlayerStateSerializerTests.exe` | Reflected serializer metadata, map ownership, count bounds, stale and torn reads |
 | `GameTimerMathTests.exe` | Timer defaults, engine ticks, deadlines and charge queues |
 | `EnemyBarMathTests.exe` | Enemy observations, guarded phase health and family anchor heights |
 | `SyncTargetModelTests.exe` | Level identity, finisher defaults, sampled copies and shared geometry |
@@ -219,11 +221,26 @@ with `--saves-only` checks the slot previews, enlargement, missing frames and
 cleanup with synthetic data. The [manual plan](docs/save-states-plan.ru.md)
 separates those checks from actual gameplay acceptance.
 
+For the independent, read-only checkpoint code audit and the local development
+log report, use the following commands. The report filters the latest recorded
+revision of the specified slot. Add `--details` for all observations or
+`--op <number>` for one operation.
+
+```powershell
+python -B Tools/PatchAudit/verify_state_serializer.py '<retail-1.1-exe>' --self-test
+python -B Native/CollisionViewer/dev/report.py --slot 2 --last 3
+python -B -m unittest discover -s Native/CollisionViewer/dev -p test_report.py
+```
+
 ## Local development host for player states
 
 This optional Windows x64 build uses PowerShell 7, MSVC and the normal LAB Plus
-dependencies. Keep the checkout in place during the test. The developer build
-is specific to this machine and checkout. Do not distribute or release it.
+dependencies. The developer build belongs to this machine and to one local
+module directory. Do not distribute or release it. By default that directory
+is under the checkout. To keep it independent of the source tree, pass the same
+absolute `-DevRoot` path to **every** mode, starting with `Host`. Use a private
+local directory outside version control. It must stay in place while the host
+is in use. A running host cannot be redirected by changing this parameter.
 
 ```powershell
 $dev = '.\Native\CollisionViewer\dev\build.ps1'
@@ -257,7 +274,8 @@ The running revision and previews remain intact. The host transfer limit
 remains 128 KiB. Check the printed handoff size on every format change.
 
 Keep the local signing key, loader configuration and modules under the ignored
-`build/player-state-dev` directory. They are never packaged or committed.
+`build/player-state-dev` directory or `<DevRoot>/player-state-dev`. They are
+never packaged or committed.
 Changing that directory, the resident Vulkan layer, the host contract, command
 registration or the launcher itself requires a new host build and restart.
 The ordinary launcher and release layer do not poll or load development modules.

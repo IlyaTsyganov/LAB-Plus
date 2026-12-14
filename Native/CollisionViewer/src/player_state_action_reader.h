@@ -1,0 +1,99 @@
+#pragma once
+
+#include "player_state_animation.h"
+#include <array>
+#include <optional>
+#include <sstream>
+
+namespace player11 {
+// Read-only, shared by all equipped items of the verified class. Neither
+// the item clocks nor the input flags authorize a transition or a write.
+inline bool actionLayoutMatches(const GraphLookup& lookup) {
+    constexpr auto pair = "idArray < idTypesafeTime < long long , gameTimeUnique_t , 999960 > , 2 >";
+    constexpr auto flags = "idHands::weaponFireFlags_t";
+    constexpr auto states = "idArray < idWeapon::fireState_t , 2 >";
+    return handPhaseLayoutMatches(lookup) &&
+        hudField(lookup, "idPlayer", "canShoot", "bool", 0x4bc0, 1) &&
+        hudField(lookup, "idHands", "fireNeedsRelease", "bool[2]", 0x8890, 2) &&
+        hudField(lookup, "idHands", "fireModeInhibited", "int[2]", 0x8894, 8) &&
+        hudField(lookup, "idHands", "fireFlags", flags, 0x88b0, 12) &&
+        hudField(lookup, flags, "allowedToFire", "bool", 1, 1) &&
+        hudField(lookup, flags, "hasAttackInput", "bool", 2, 1) &&
+        hudField(lookup, flags, "secondaryReady", "bool", 6, 1) &&
+        hudField(lookup, flags, "secondaryTriggered", "bool", 7, 1) &&
+        hudField(lookup, "idInventoryItem", "owner", "idManagedClassPtr < idEntity >", 0xa8, 32) &&
+        hudField(lookup, "idManagedClassPtr < idEntity >", "ptr", "idEntity*", 8, 8) &&
+        hudField(lookup, "idWeapon", "fireMode", "weaponFireMode_t", 0x19d0, 4) &&
+        hudField(lookup, "idWeapon", "fireState", states, 0x1a08, 8) &&
+        hudField(lookup, states, "ptr", "idWeapon::fireState_t[2]", 0, 8) &&
+        hudField(lookup, pair, "ptr", "idTypesafeTime < long long , gameTimeUnique_t , 999960 >[2]", 0, 16) &&
+        hudField(lookup, "idWeapon", "nextFireTime", pair, 0x1a30, 16) &&
+        hudField(lookup, "idWeapon", "reloadEndTime", pair, 0x1a50, 16) &&
+        hudField(lookup, "idWeapon", "canAttackTime", pair, 0x1a60, 16) &&
+        hudField(lookup, "idWeapon", "chargeParms", "idWeapon::chargeParms_t", 0x3140, 352) &&
+        hudField(lookup, "idWeapon::chargeParms_t", "canChargeTime", timeType, 0x28, 8) &&
+        hudField(lookup, "idWeapon::chargeParms_t", "chargeState", "idWeapon::chargeState_t", 4, 4);
+}
+
+struct ActionSample {
+    uint32_t token = 0;
+    uint8_t canShoot = 0, allowed = 0, attackInput = 0, secondaryReady = 0, triggered = 0;
+    std::array<uint8_t, 2> release{};
+    int mode = 0, charge = 0;
+    std::array<int, 2> inhibited{}, state{};
+    std::array<int64_t, 2> fireAt{}, attackAt{}, reloadEnd{};
+    int64_t chargeAt = 0;
+
+    std::string describe(int64_t tick) const {
+        auto remaining = [tick](int64_t deadline) { return deadline > tick ? deadline - tick : 0; };
+        std::ostringstream out;
+        out << "owner=" << token << " mode=" << mode << " canShoot=" << int(canShoot)
+            << " allowed=" << int(allowed) << " attackInput=" << int(attackInput)
+            << " secondary=" << int(secondaryReady) << '/' << int(triggered)
+            << " release=" << int(release[0]) << '/' << int(release[1])
+            << " inhibited=" << inhibited[0] << '/' << inhibited[1]
+            << " fireState=" << state[0] << '/' << state[1] << " chargeState=" << charge
+            << " nextFire=" << remaining(fireAt[0]) << '/' << remaining(fireAt[1])
+            << " canAttack=" << remaining(attackAt[0]) << '/' << remaining(attackAt[1])
+            << " reloadEnd=" << remaining(reloadEnd[0]) << '/' << remaining(reloadEnd[1])
+            << " canCharge=" << remaining(chargeAt);
+        return out.str();
+    }
+};
+
+template<class Memory, class Bound>
+std::optional<ActionSample> sampleAction(const Memory& memory, uintptr_t player, uintptr_t item,
+    uint32_t held, Bound bound) {
+    if (!player || player > UINTPTR_MAX - hands - 0x9000 || !item || item > UINTPTR_MAX - 0x4000 ||
+        !held || !bound()) return {};
+    ActionSample sample;
+    sample.token = held;
+    auto read = [&](bool verify) {
+        auto field = [&](uintptr_t at, auto& x) {
+            auto value = x;
+            if (!memory.get(at, value) || (verify && value != x)) return false;
+            x = value;
+            return true;
+        };
+        auto flag = [&](uintptr_t at, uint8_t& value) { return field(at, value) && value <= 1; };
+        const auto h = player + hands;
+        uintptr_t owner = 0, visible = 0;
+        uint32_t token = 0;
+        return memory.get(h + 0x338, owner) && owner == player &&
+            memory.get(player + rightItem, token) && token == held &&
+            memory.get(player + rightItem + 8, visible) && visible == item &&
+            memory.get(item + 0xb0, owner) && owner == player &&
+            flag(player + 0x4bc0, sample.canShoot) &&
+            field(h + 0x8890, sample.release) && sample.release[0] <= 1 && sample.release[1] <= 1 &&
+            field(h + 0x8894, sample.inhibited) && flag(h + 0x88b1, sample.allowed) &&
+            flag(h + 0x88b2, sample.attackInput) && flag(h + 0x88b6, sample.secondaryReady) &&
+            flag(h + 0x88b7, sample.triggered) && field(item + 0x19d0, sample.mode) &&
+            sample.mode >= 0 && sample.mode < 2 && field(item + 0x1a08, sample.state) &&
+            field(item + 0x1a30, sample.fireAt) && field(item + 0x1a50, sample.reloadEnd) &&
+            field(item + 0x1a60, sample.attackAt) && field(item + 0x3144, sample.charge) &&
+            field(item + 0x3168, sample.chargeAt);
+    };
+    if (!read(false) || !read(true) || !bound()) return {};
+    return sample;
+}
+}

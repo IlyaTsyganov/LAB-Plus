@@ -1,0 +1,130 @@
+"""Summarize a single captured frame and its restores from the LAB Plus dev log."""
+import argparse
+import os
+from pathlib import Path
+import re
+
+HEADER = re.compile(
+    r"^\d+ State audit op=(\d+) slot=(10|[1-9]) rev=(\d+|import-\d+|none) "
+    r"source=(-?\d+) applied=(-?\d+) stage=([\w-]+) (.*)$"
+)
+
+
+def operations(lines, slot=None):
+    result = {}
+    for line in lines:
+        match = HEADER.match(line.rstrip())
+        if not match:
+            continue
+        op, number, revision, source, applied, stage, body = match.groups()
+        if slot is not None and int(number) != slot:
+            continue
+        if stage in ("verify", "control", "before-scalars"):
+            step = re.match(r"step=(0|1|10|60) (.+)$", body)
+            if not step:
+                continue
+            stage, body = (stage, int(step[1])), step[2]
+        elif stage not in ("capture", "check", "apply", "stop"):
+            continue
+        key = (int(number), revision, int(source), int(op))
+        entry = result.setdefault(key, {})
+        if applied != "-1":
+            entry["applied"] = applied
+        entry[stage] = body
+    return result
+
+
+def field(body, name):
+    match = re.search(r"(?:^| )" + re.escape(name) + r"=([^ ]+)", body)
+    return match[1] if match else "?"
+
+
+def compact(body):
+    if not body:
+        return "no observation"
+    main, _, serializer = body.partition(" serializer=")
+    if not serializer or not main.startswith("tick="):
+        return main
+    main, _, action = main.partition(" actionSample=")
+    # The first actor example can have a different identity at the next step.
+    actor = re.search(r" ai\[(\d+)\]=([^ ]+)", main)
+    player, _, actors = main.partition(" ai[")
+    hands = player.partition(" hands=")[2].partition(" item=")[0]
+    item = player.partition(" item=")[2].partition(" world=")[0]
+
+    def first(section):
+        issue = re.search(r"(?:diff|incompatible|missing|skipped)\.[^\s}]+", section)
+        return issue[0] if issue else section or "?"
+
+    charge = field(player, "charge").split("->")[-1]
+    if re.fullmatch(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?", charge):
+        charge = f"{100 * float(charge):.3f}%"
+    text = (f"+{field(player, 'elapsed')}t node={field(player, 'node')} charge={charge} "
+            f"hands={first(hands)} item={first(item)} world={field(player, 'world')} "
+            f"events={field(player, 'events')}")
+    if actor:
+        text += f" ai[{actor[1]}]={first(actors.partition(' hpDelta=')[0].partition(']=')[2])}"
+    else:
+        text += " ai=" + (field(main, "actorGraphs") if " actorGraphs=" in main else "missing")
+    if action:
+        if action.startswith("owner="):
+            text += " " + " ".join(f"{key}={field(action, key)}" for key in
+                                   ("owner", "mode", "canShoot", "allowed", "release", "inhibited", "fireState",
+                                    "chargeState", "nextFire", "canAttack", "reloadEnd", "canCharge"))
+        else:
+            text += " action=" + action
+    return text
+
+
+def report(entries, last=3, op=None, details=False):
+    focus = next((k for k in reversed(entries) if op is None or k[-1] == op), None)
+    if focus is None:
+        return "No matching State audit operation."
+    number, revision, source, _ = focus
+    keys = [k for k in entries if k[:3] == focus[:3] and (op is None or k == focus)]
+    capture = next((k for k in keys if "capture" in entries[k]), None)
+    loads = [k for k in keys if k != capture]
+    lines = [f"Slot {number} rev={revision} source={source} | {len(loads)} load/stop record(s)"]
+    for key in ([capture] if capture else []) + loads[-last:]:
+        entry = entries[key]
+        stage = "control" if "capture" in entry else "verify"
+        lines.append(f"op={key[-1]} applied={entry.get('applied', '-')} {stage}")
+        for name in ("capture", "check", "apply", "stop"):
+            if name in entry:
+                lines.append(f"  {name} {entry[name]}")
+        if "stop" in entry:
+            continue
+        if stage == "verify":
+            before = entry.get(("before-scalars", 0), "")
+            lines.append("  before " + (before if details and before else compact(before)))
+        previous = None
+        for step in (0, 1, 10, 60):
+            body = entry.get((stage, step), "")
+            lines.append(f"  {step:>2}  " + (body if details and body else compact(body)))
+            serializer = body.partition(" serializer=")[2]
+            if not details and serializer and serializer != previous:
+                lines.append("      serializer " + serializer)
+                previous = serializer
+    return "\n".join(lines)
+
+
+def main():
+    default = Path(os.environ.get("LOCALAPPDATA", ".")) / "labplus/viewer-runtime/VulkanViewer.log"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--log", type=Path, default=default)
+    parser.add_argument("--slot", type=int, choices=range(1, 11))
+    parser.add_argument("--op", type=int)
+    parser.add_argument("--last", type=int, default=3, help="loads of the latest revision to show")
+    parser.add_argument("--details", action="store_true", help="include input, charge and all serializer fields")
+    args = parser.parse_args()
+    if args.last <= 0:
+        parser.error("--last must be positive")
+    try:
+        with args.log.open(encoding="utf-8", errors="replace") as stream:
+            print(report(operations(stream, args.slot), args.last, args.op, args.details))
+    except OSError as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

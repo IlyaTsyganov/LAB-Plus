@@ -320,6 +320,9 @@ public:
         verifyBoundIdle.reset();
         actorTrace.begin(0, 0);
         playback = {};
+        captureIds = {};
+        loadId = 0;
+        loadSlot = 0;
         chargeEntry = {};
 #endif
         slots = {};
@@ -360,6 +363,11 @@ public:
 #if defined(LABPLUS_STATE_MODULE)
     player11::ActorTrace actorTrace;
     player11::PlaybackWindow playback;
+    // Diagnostic identity is local to this module. Imported slots have no
+    // capture id in schemas 1-12. Never manufacture a source revision for them.
+    std::array<uint64_t, slotCount> captureIds{};
+    uint64_t loadId = 0;
+    unsigned loadSlot = 0;
     struct ChargeEntry {
         unsigned slot = 0;
         int64_t anchor = 0, last = 0;
@@ -409,6 +417,7 @@ public:
         if (slot == windup.slot) windup = {};
         if (slot == chargeEntry.slot) chargeEntry = {};
         if (slot == playback.slot) playback = {};
+        captureIds[slot - 1] = 0;
 #endif
         owner = state.life;
         slots[slot - 1] = state;
