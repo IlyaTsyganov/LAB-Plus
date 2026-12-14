@@ -1,5 +1,6 @@
 #pragma once
 
+#include "player_state_action_event.h"
 #include "player_state_blade.h"
 #include "player_state_idle.h"
 
@@ -54,19 +55,22 @@ inline bool windupSample(const HandPhase& h, const BladeCharge& b, bool entering
     return hand.start == item.start && hand.rate == item.rate && hand.lastEventFrame == item.lastEventFrame;
 }
 
-// A load can arrive before the engine constructs the mod's graph. Once
-// both native leaves exist, rebase only their clocks and the charge start.
-// The next native update must calculate the percentage and build its own
-// threshold data. The ordinary seek path still requires initialized arrays.
+// Wait for the engine to construct both native leaves. With empty storage
+// it builds the event itself. With existing storage require an exact match
+// to the pre-entry payload before including progress and event in the seek.
 inline bool joiningWindup(const HandPhase& saved, const BladeCharge& target,
-    const HandPhase& live, const BladeCharge& current, int64_t anchor) {
+    const HandPhase& live, const BladeCharge& current, int64_t anchor,
+    const PriorActionEvent* previous = nullptr) {
     if (!anchor || !windupSample(saved, target) || !windupSample(live, current, true) ||
         saved.sampled > anchor || anchor >= live.sampled || live.sampled - anchor > 150000 ||
         live.start < anchor || current.start < anchor || live.held != saved.held ||
-        !current.values.empty() || current.trigger != 0 || current.duration >= target.duration ||
+        current.duration >= target.duration ||
         target.duration + live.sampled - anchor >= target.nominal ||
         (!target.values.empty() && (target.values.size() != 10 || target.trigger <= 0 ||
             target.trigger > target.percent))) return false;
+    if ((!current.values.empty() || current.trigger != 0) &&
+        !canRestoreActionEvent(previous, current.token, current.percent, current.trigger, current.values,
+            target.percent, target.trigger, target.values)) return false;
     const auto& from = live.clips->leaves.front();
     const auto& to = saved.clips->leaves.front();
     return from.rate == to.rate && from.lastEventFrame <= to.lastEventFrame;
@@ -90,6 +94,10 @@ struct WindupEdit {
 struct WindupPlan {
     std::vector<WindupEdit> edits;
     int priorEvents = 0;
+    // Borrowed only for the guarded application within this callback.
+    uintptr_t eventOwner = 0, eventList = 0;
+    int eventCapacity = 0;
+
     template<class T>
     void add(uintptr_t at, T before, T after) {
         static_assert(sizeof(T) == 4 || sizeof(T) == 8);
@@ -152,8 +160,8 @@ inline bool finishableWindup(const HandPhase& saved, const BladeCharge& target,
 template<class Memory, class Resolve>
 std::optional<WindupPlan> planWindup(const Memory& memory, uintptr_t player, const HandPhase& saved,
     const BladeCharge& target, const HandPhase& live, const BladeCharge& current, Resolve resolve,
-    int64_t anchor = 0) {
-    const bool join = joiningWindup(saved, target, live, current, anchor);
+    int64_t anchor = 0, const PriorActionEvent* previous = nullptr) {
+    const bool join = joiningWindup(saved, target, live, current, anchor, previous);
     const bool finish = finishableWindup(saved, target, live, current);
     if ((anchor ? !join : (!finish && !seekableWindup(saved, target, live, current))) || !idle_detail::pointer(player) ||
         player > UINTPTR_MAX - hands - 0x9200) return {};
@@ -247,25 +255,31 @@ std::optional<WindupPlan> planWindup(const Memory& memory, uintptr_t player, con
         !r.same(handler + 8, plan.priorEvents)) return {};
 
     plan.add(c + 0x48, current.start, target.start + delta);
-    if (join) {
-        if (plan.edits.size() != 6 || !r.same(web + 0x3a0, models) ||
-            !r.same(web + 0x4cc, live.node) || !r.same(web + 0x7a0, live.sampled) ||
-            !r.same(player + rightItem + 8, w) || !r.same(player + rightItem, live.held) ||
-            !r.same(h + 0x8850, uintptr_t{}) || !r.same(h + 0x8860, uintptr_t{}) ||
-            !r.same(w + 0x19d0, 1) || !r.same(c + 0xc0, 0) || !r.same(c + 0xb0, 0.f)) return {};
-        return plan;
+    if (join && plan.edits.size() != 6) return {};
+    if (!join || !current.values.empty()) {
+        // Preserve the time elapsed since the load, including the native
+        // graph setup. The saved event threshold is historical, not a clock.
+        const auto duration = target.duration + (join ? live.sampled - anchor : 0);
+        const auto progress = join ? float(duration) / target.nominal : target.percent;
+        plan.add(c + 0x70, current.duration, duration);
+        plan.add(c + 0x78, current.lastDuration, join ? duration : target.lastDuration);
+        plan.add(c + 0x10, current.percent, progress);
+        plan.add(c + 0x80, current.last, join ? progress : target.last);
+        // Keep the live allocation. Never grow the list or replay its event.
+        for (size_t i = 0; i < target.values.size(); ++i) {
+            if (!r.same(values + 4 * i, current.values[i])) return {};
+            plan.add(values + 4 * i, current.values[i], target.values[i]);
+        }
+        plan.add(c + 0xb0, current.trigger, target.trigger);
+        plan.add(c + 0xc0, int(current.values.size()), int(target.values.size()));
+        if (join) {
+            plan.eventOwner = w;
+            plan.eventList = values;
+            plan.eventCapacity = capacity;
+        }
     }
-    plan.add(c + 0x70, current.duration, target.duration);
-    plan.add(c + 0x78, current.lastDuration, target.lastDuration);
-    plan.add(c + 0x10, current.percent, target.percent);
-    plan.add(c + 0x80, current.last, target.last);
-    plan.add(c + 0xb0, current.trigger, target.trigger);
-    // Only the value list for this charge is reversible. Never replace
-    // storage, grow a list, change animation events or synthesize input.
-    for (size_t i = 0; i < target.values.size(); ++i)
-        plan.add(values + 4 * i, current.values[i], target.values[i]);
-    plan.add(c + 0xc0, int(current.values.size()), int(target.values.size()));
-    if (!r.same(c + 0xb8, values) || !r.same(c + 0xc4, capacity) ||
+    if (!r.same(c + 0xc0, int(current.values.size())) || !r.same(c + 0xb0, current.trigger) ||
+        !r.same(c + 0xb8, values) || !r.same(c + 0xc4, capacity) ||
         !r.same(web + 0x3a0, models) || !r.same(web + 0x4cc, live.node) ||
         !r.same(web + 0x7a0, live.sampled) || !r.same(player + rightItem + 8, w) ||
         !r.same(player + rightItem, live.held) || !r.same(h + 0x8850, uintptr_t{}) ||

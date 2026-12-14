@@ -99,7 +99,7 @@ The normal native build and fixture runner include these focused checks:
 
 | Suite | Boundary protected |
 | --- | --- |
-| `PlayerStateTests.exe` | Session identity, default-off input, per-action takeover, rapid load coalescing, bounded placement retries, timer rebasing, scalar rollback, health and armor HUD, ammo, equipment, dash exit and recharge, Blood Punch and Crucible charges, hand animation phase, event cursors, mixed clips, unstable graph rejection, inventory selection, instant switch conditions, same-tick world samples, entity reuse and changes, living AI health batches and rollback, controller velocity, Havok body identity, worker queue selection and lifetime, legacy motion exclusion, preview colors, revisions and expiry |
+| `PlayerStateTests.exe` | Session identity, default-off input, per-action takeover, rapid load coalescing, bounded placement retries, timer rebasing, scalar rollback, health and armor HUD, ammo, equipment, dash exit and recharge, Blood Punch and Crucible charges, hand animation phase, event cursors, owned action parameters, stale list rejection and rollback at every edit, mixed clips, unstable graph rejection, inventory selection, instant switch conditions, same-tick world samples, entity reuse and changes, living AI health batches and rollback, controller velocity, Havok body identity, worker queue selection and lifetime, legacy motion exclusion, preview colors, revisions and expiry |
 | `PlayerStateLossTests.exe` | Same-frame controls, elapsed clocks, animation routes, clip identity, phase, weight, missing sections, entity reuse, deadline translation, guarded clock writes and rollback |
 | `PlayerStateSerializerTests.exe` | Reflected serializer metadata, map ownership, count bounds, stale and torn reads |
 | `GameTimerMathTests.exe` | Timer defaults, engine ticks, deadlines and charge queues |
@@ -224,7 +224,8 @@ separates those checks from actual gameplay acceptance.
 For the independent, read-only checkpoint code audit and the local development
 log report, use the following commands. The report filters the latest recorded
 revision of the specified slot. Add `--details` for all observations or
-`--op <number>` for one operation.
+`--op <number>` for one operation. Use `--summary` to compare the initial
+event, clocks and charge error of several attempts on the same slot.
 
 ```powershell
 python -B Tools/PatchAudit/verify_state_serializer.py '<retail-1.1-exe>' --self-test

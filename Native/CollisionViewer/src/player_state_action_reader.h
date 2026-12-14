@@ -1,6 +1,7 @@
 #pragma once
 
 #include "player_state_selection.h"
+#include "player_state_action_event.h"
 #include <array>
 #include <optional>
 #include <sstream>
@@ -38,7 +39,9 @@ inline bool actionLayoutMatches(const GraphLookup& lookup) {
         hudField(lookup, "idWeapon::chargeParms_t", "chargePercentForFireEvent", "float", 0xb0, 4) &&
         hudField(lookup, "idWeapon::chargeParms_t", "chargeValuesForFireEvent",
             "idList < float , TAG_IDLIST , false >", 0xb8, 24) &&
+        hudField(lookup, "idList < float , TAG_IDLIST , false >", "list", "float*", 0, 8) &&
         hudField(lookup, "idList < float , TAG_IDLIST , false >", "num", "int", 8, 4) &&
+        hudField(lookup, "idList < float , TAG_IDLIST , false >", "size", "int", 12, 4) &&
         hudField(lookup, "idWeapon::chargeParms_t", "chargeState", "idWeapon::chargeState_t", 4, 4);
 }
 
@@ -79,6 +82,42 @@ struct ActionSample {
         return out.str();
     }
 };
+
+// Only retain an observation from before a new action has started. The
+// backing allocation must be reacquired and checked on the later callback.
+template<class Memory, class Bound>
+std::optional<PriorActionEvent> priorActionEvent(const Memory& memory, uintptr_t item,
+    const ActionSample& sample, Bound bound) {
+    if (!item || item > UINTPTR_MAX - 0x4000 || !sample.token || sample.started != -1 ||
+        !(sample.eventPercent > 0 && sample.eventPercent <= 1) ||
+        sample.eventValues <= 0 || sample.eventValues > 32 || !bound()) return {};
+    uintptr_t list = 0;
+    int capacity = 0;
+    if (!memory.get(item + 0x31f8, list) || !list || (list & 3) ||
+        list > UINTPTR_MAX - sizeof(float) * sample.eventValues ||
+        !memory.get(item + 0x3204, capacity) || capacity < sample.eventValues || capacity > 4096) return {};
+    PriorActionEvent result{sample.token, sample.eventPercent, {}};
+    result.values.resize(sample.eventValues);
+    auto stable = [&] {
+        auto same = [&](uintptr_t at, auto expected) {
+            decltype(expected) value{};
+            return memory.get(at, value) && value == expected;
+        };
+        return bound() && same(item + 0x3188, sample.started) && same(item + 0x31f0, sample.eventPercent) &&
+            same(item + 0x31f8, list) && same(item + 0x3200, sample.eventValues) && same(item + 0x3204, capacity);
+    };
+    for (bool verify : {false, true}) {
+        if (!stable()) return {};
+        for (size_t i = 0; i < result.values.size(); ++i) {
+            float value = 0;
+            if (!memory.get(list + i * sizeof(float), value) || !std::isfinite(value) ||
+                (verify && result.values[i] != value)) return {};
+            result.values[i] = value;
+        }
+    }
+    if (!stable()) return {};
+    return result;
+}
 
 template<class Memory, class Bound>
 std::optional<ActionSample> sampleAction(const Memory& memory, uintptr_t player, uintptr_t item,

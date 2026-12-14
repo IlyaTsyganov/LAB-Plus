@@ -391,6 +391,17 @@ its own changes on failure. Uncertain rollback blocks further restores.
 Legacy slots, pending selections and unavailable sections skip this step.
 This is one optional section of the partial practice restore.
 
+After a confirmed clock restore the module may retain an owned
+[prior event sample](Native/CollisionViewer/src/player_state_action_event.h)
+for the pending action. The prior event must precede the new action. The
+binding callback checks the same item, resources, threshold and parameter
+values before restoring the saved progress and equal-sized payload together
+with its clocks. No allocation, list growth or event dispatch is requested.
+Empty storage keeps the original clock-only path. The observation expires
+with the binding request and never crosses a module boundary. The first
+consumer is the existing charge adapter. Other actions still need a validated
+capture and application path.
+
 The [serializer observer](Native/CollisionViewer/src/player_state_serializer.h)
 validates reflected types, map ownership and two header reads at a stable tick.
 It never reads profile or slot payloads, follows jobs or calls the checkpoint

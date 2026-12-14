@@ -1185,63 +1185,6 @@ static bool restoreWindup(const WallMemory& memory, uintptr_t base, const GraphL
     return write != WriteResult::Uncertain;
 }
 
-static bool bindChargeEntry(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
-    int64_t tick, PlayerStateSession& session, const PlayerStateServices& services) {
-    auto entry = std::exchange(session.chargeEntry, PlayerStateSession::ChargeEntry{});
-    const auto* saved = session.get(entry.slot);
-    if (!saved || !saved->blade || !saved->handPhase || !session.input.enabled() ||
-        session.blocked() || session.pending() || session.hasRequest() || tick < entry.last ||
-        tick - entry.anchor > 150000 || entry.attempts >= 24) return true;
-    if (tick == entry.last) {
-        session.chargeEntry = entry;
-        return true;
-    }
-    const auto& life = saved->life;
-    const auto player = life.player;
-    InputFrame frame;
-    if (!frame.read(memory, base, life) || !frame.capture() || !(frame.capture()->buttons & HeldActions::mod) ||
-        !localInputFrame(memory, base, life.level.map, player, frame.controller) || !ordinaryGameplay(memory, player))
-        return true;
-    entry.last = tick;
-    ++entry.attempts;
-    auto live = sampleHandPhase(memory, player, tick);
-    if (!live || live->held != saved->handPhase->held || live->node != 138) {
-        session.chargeEntry = entry;
-        if (entry.attempts == 1 || entry.attempts == 10)
-            services.log(("Player join: waiting for native charge node=" + std::to_string(live ? live->node : -1)).c_str());
-        return true;
-    }
-    auto resolve = [&](uintptr_t a) { return timerResourceName(memory, a, lookup); };
-    live->clips = sampleHandClips(memory, player, tick, resolve);
-    auto blade = readBlade(memory, base, lookup, player, *live);
-    auto plan = blade ? planWindup(memory, player, *saved->handPhase, *saved->blade, *live, *blade,
-        resolve, entry.anchor) : std::nullopt;
-    if (!plan) {
-        session.chargeEntry = entry;
-        if (entry.attempts <= 4 || entry.attempts == 12 || entry.attempts == 24)
-            services.log(("Player join: candidate=" + std::to_string(blade && windupSample(*live, *blade, true)) +
-                " entry=" + std::to_string(blade && joiningWindup(*saved->handPhase, *saved->blade, *live,
-                    *blade, entry.anchor)) + " age=" + std::to_string(tick - entry.anchor) + " " +
-                live->describe()).c_str());
-        return true;
-    }
-    const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
-    if (!clock.valid || clock.ticks != tick || !samePlayer(memory, base, life) || !labAppAvailable() ||
-        session.hasRequest() || !ordinaryGameplay(memory, player) || !gameplayVisible(memory, base, kProfile11))
-        return true;
-    const auto write = applyWindup(*plan, [&](const WindupEdit& x, int64_t expected) {
-        int64_t value = 0;
-        return writableScalar(x.at, x.width) && memory.read(x.at, &value, x.width) && value == expected;
-    }, exchangeWindup);
-    if (write == WriteResult::Confirmed)
-        session.windup = {entry.slot, entry.anchor, entry.anchor, plan->priorEvents};
-    services.log(("Player join: before=" + std::to_string(blade->percent) +
-        " saved=" + std::to_string(saved->blade->percent) + " latency=" + std::to_string(tick - entry.anchor) +
-        " clocks=" + std::to_string(plan->edits.size()) + " result=" +
-        (write == WriteResult::Confirmed ? "applied" : write == WriteResult::Uncertain ? "uncertain" : "skipped")).c_str());
-    return write != WriteResult::Uncertain;
-}
-
 static void observeWindup(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
     int64_t tick, PlayerStateSession& session, const PlayerStateServices& services) {
     auto& t = session.windup;
@@ -1620,6 +1563,85 @@ static std::optional<WriteResult> restoreActionDeadlines(const WallMemory& memor
             int64_t value = 0;
             return writableScalar(at, sizeof(value)) && memory.get(at, value) && value == expected;
         }, exchangeGameClock);
+}
+
+static bool bindChargeEntry(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    int64_t tick, PlayerStateSession& session, const PlayerStateServices& services) {
+    auto entry = std::exchange(session.chargeEntry, PlayerStateSession::ChargeEntry{});
+    const auto* saved = session.get(entry.slot);
+    if (!saved || !saved->blade || !saved->handPhase || !session.input.enabled() ||
+        session.blocked() || session.pending() || session.hasRequest() || tick < entry.last ||
+        tick - entry.anchor > 150000 || entry.attempts >= 24) return true;
+    if (tick == entry.last) {
+        session.chargeEntry = entry;
+        return true;
+    }
+    const auto& life = saved->life;
+    const auto player = life.player;
+    InputFrame frame;
+    if (!frame.read(memory, base, life) || !frame.capture() || !(frame.capture()->buttons & HeldActions::mod) ||
+        !localInputFrame(memory, base, life.level.map, player, frame.controller) || !ordinaryGameplay(memory, player))
+        return true;
+    entry.last = tick;
+    ++entry.attempts;
+    auto live = sampleHandPhase(memory, player, tick);
+    if (!live || live->held != saved->handPhase->held || live->node != 138) {
+        session.chargeEntry = entry;
+        if (entry.attempts == 1 || entry.attempts == 10)
+            services.log(("Player join: waiting for native charge node=" + std::to_string(live ? live->node : -1)).c_str());
+        return true;
+    }
+    auto resolve = [&](uintptr_t a) { return timerResourceName(memory, a, lookup); };
+    live->clips = sampleHandClips(memory, player, tick, resolve);
+    auto blade = readBlade(memory, base, lookup, player, *live);
+    const auto* previous = entry.priorEvent ? &*entry.priorEvent : nullptr;
+    auto plan = blade ? planWindup(memory, player, *saved->handPhase, *saved->blade, *live, *blade,
+        resolve, entry.anchor, previous) : std::nullopt;
+    if (!plan) {
+        session.chargeEntry = entry;
+        if (entry.attempts <= 4 || entry.attempts == 12 || entry.attempts == 24)
+            services.log(("Player join: candidate=" + std::to_string(blade && windupSample(*live, *blade, true)) +
+                " entry=" + std::to_string(blade && joiningWindup(*saved->handPhase, *saved->blade, *live,
+                    *blade, entry.anchor, previous)) + " priorParams=" +
+                std::to_string(previous ? previous->values.size() : 0) + " age=" + std::to_string(tick - entry.anchor) + " " +
+                live->describe()).c_str());
+        return true;
+    }
+    const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+    if (!clock.valid || clock.ticks != tick || !samePlayer(memory, base, life) || !labAppAvailable() ||
+        session.hasRequest() || !ordinaryGameplay(memory, player) || !gameplayVisible(memory, base, kProfile11))
+        return true;
+    LiveAction owner;
+    if (plan->eventOwner) {
+        if (!previous || !saved->actionDeadlines ||
+            readAction(memory, base, lookup, player, live->held, owner) ||
+            owner.address != plan->eventOwner || owner.sample.started != blade->start) return true;
+        const auto rebound = owner.deadlines(memory, lookup, tick);
+        if (!rebound || !rebound->sameItem(*saved->actionDeadlines)) return true;
+    }
+    auto bound = [&] {
+        if (!plan->eventOwner) return true;
+        uintptr_t list = 0;
+        int count = 0, capacity = 0;
+        return owner.bound(memory) && memory.get(owner.address + 0x31f8, list) && list == plan->eventList &&
+            memory.get(owner.address + 0x3200, count) && count == int(previous->values.size()) &&
+            memory.get(owner.address + 0x3204, capacity) && capacity == plan->eventCapacity;
+    };
+    const auto write = applyWindup(*plan, [&](const WindupEdit& x, int64_t expected) {
+        int64_t value = 0;
+        return bound() && writableScalar(x.at, x.width) &&
+            memory.read(x.at, &value, x.width) && value == expected;
+    }, [&](const WindupEdit& x, int64_t before, int64_t after) {
+        return bound() && exchangeWindup(x, before, after);
+    });
+    if (write == WriteResult::Confirmed)
+        session.windup = {entry.slot, entry.anchor, entry.anchor, plan->priorEvents};
+    services.log(("Player join: before=" + std::to_string(blade->percent) +
+        " saved=" + std::to_string(saved->blade->percent) + " latency=" + std::to_string(tick - entry.anchor) +
+        " edits=" + std::to_string(plan->edits.size()) + " eventParams=" +
+        std::to_string(plan->eventOwner ? previous->values.size() : 0) + " result=" +
+        (write == WriteResult::Confirmed ? "applied" : write == WriteResult::Uncertain ? "uncertain" : "skipped")).c_str());
+    return write != WriteResult::Uncertain;
 }
 
 // A control follows an uninterrupted save. A verification follows a load.
@@ -2180,8 +2202,18 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
 #if defined(LABPLUS_STATE_MODULE)
             if (resumeCharge && (session.input.active.buttons & HeldActions::mod) && !session.windup.slot &&
                 (selection == SelectionResult::Current || selection == SelectionResult::Instant ||
-                    selection == SelectionResult::Reset))
-                session.chargeEntry = {slot, current.tick, current.tick};
+                    selection == SelectionResult::Reset)) {
+                auto& entry = session.chargeEntry;
+                entry = {slot, current.tick, current.tick, 0, {}};
+                LiveAction item;
+                if (deadlines == WriteResult::Confirmed && target.actionDeadlines &&
+                    !readAction(memory, base, lookup, live.player, target.actionDeadlines->token, item)) {
+                    const auto identity = item.deadlines(memory, lookup, current.tick);
+                    if (identity && identity->sameItem(*target.actionDeadlines))
+                        entry.priorEvent = priorActionEvent(memory, item.address, item.sample,
+                            [&] { return item.bound(memory); });
+                }
+            }
 #endif
             services.log(("Player input: " + label + " " + session.input.status()).c_str());
         }

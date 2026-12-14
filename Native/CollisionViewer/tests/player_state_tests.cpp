@@ -5,6 +5,7 @@
 #include "../src/player_state_idle_apply.h"
 #include "../src/player_state_blade.h"
 #include "../src/player_state_charge_seek.h"
+#include "../src/player_state_action_reader.h"
 #include "player_state_idle_checks.h"
 #include "player_state_event_checks.h"
 #include "../src/player_state_phase.h"
@@ -1345,6 +1346,88 @@ static void freshChargeChecks(const player11::HandPhase& saved, const player11::
     for (const auto& change : plan->edits)
         expect(change.width == 8 && (change.at < charge || change.at == charge + 0x48 ||
             change.at >= models), "do not fabricate threshold values or animation events");
+    // A prior action's data can outlive that action. Exercise the same
+    // freshly bound graph with an initialized, already owned list.
+    constexpr uintptr_t storage = 0x30000;
+    auto pending = current;
+    pending.trigger = .9f;
+    pending.values.assign(target.values.size(), 2.5f);
+    image.put(charge + 0xb0, pending.trigger);
+    image.put(charge + 0xb8, storage);
+    image.put(charge + 0xc0, int(pending.values.size()));
+    image.put(charge + 0xc4, int(pending.values.size()));
+    for (size_t i = 0; i < pending.values.size(); ++i)
+        image.put(storage + i * sizeof(float), pending.values[i]);
+    ActionSample initial;
+    initial.token = live.held;
+    initial.eventPercent = pending.trigger;
+    initial.eventValues = int(pending.values.size());
+    image.put(charge + 0x48, int64_t{-1});
+    auto capture = [&] { return priorActionEvent(image, weapon, initial, [] { return true; }); };
+    const auto prior = capture();
+    expect(prior && prior->values == pending.values, "capture prior event by value");
+    image.put(charge + 0xc4, initial.eventValues - 1);
+    expect(!capture(), "reject truncated event capacity");
+    image.put(charge + 0xc4, initial.eventValues);
+    unsigned reads = 0;
+    expect(!priorActionEvent(image, weapon, initial, [&] {
+        if (++reads == 3) image.put(storage, 3.f);
+        return true;
+    }), "reject torn event read");
+    image.put(storage, pending.values.front());
+    image.put(charge + 0x48, current.start);
+    expect(!capture(), "do not reclassify active event as previous");
+    image.put(charge + 0x70, current.duration);
+    image.put(charge + 0x78, current.lastDuration);
+    image.put(charge + 0x10, current.percent);
+    image.put(charge + 0x80, current.last);
+    auto resume = [&](const PriorActionEvent* event) {
+        return planWindup(image, player, saved, target, live, pending, resolve, anchor, event);
+    };
+    expect(!resume(nullptr), "reject unproven event");
+    auto changed = *prior;
+    changed.token++;
+    expect(!resume(&changed), "reject other event owner");
+    changed = *prior;
+    changed.values.front() += 1.f;
+    expect(!resume(&changed), "reject intervening event");
+    image.put(storage, 4.f);
+    expect(!resume(&*prior), "recheck live list after sampling");
+    image.put(storage, pending.values.front());
+    const auto transfer = resume(&*prior);
+    expect(transfer && transfer->eventOwner == weapon && transfer->eventList == storage &&
+        transfer->edits.size() == 21, "include existing event payload with progress and clocks");
+    const auto untouched = image.bytes;
+    auto same = [&](const WindupEdit& edit, int64_t value) {
+        return edit.at + edit.width <= image.bytes.size() &&
+            !std::memcmp(image.bytes.data() + edit.at, &value, edit.width);
+    };
+    size_t writes = 0, fail = 0;
+    auto exchange = [&](const WindupEdit& edit, int64_t before, int64_t after) {
+        if (++writes == fail || !same(edit, before)) return false;
+        std::memcpy(image.bytes.data() + edit.at, &after, edit.width);
+        return true;
+    };
+    for (fail = 1; fail <= transfer->edits.size(); ++fail) {
+        writes = 0;
+        expect(applyWindup(*transfer, same, exchange) == (fail == 1 ? WriteResult::Refused :
+            WriteResult::RolledBack) && image.bytes == untouched, "partial event write must roll back");
+    }
+    writes = fail = 0;
+    expect(applyWindup(*transfer, same, exchange) == WriteResult::Confirmed, "apply event and time together");
+    int64_t duration = 0;
+    float percent = 0, threshold = 0;
+    uintptr_t originalList = 0;
+    expect(image.get(charge + 0x70, duration) && duration == target.duration + live.sampled - anchor &&
+        image.get(charge + 0x10, percent) && percent == float(duration) / target.nominal &&
+        image.get(charge + 0xb0, threshold) && threshold == target.trigger &&
+        image.get(charge + 0xb8, originalList) && originalList == storage &&
+        !std::memcmp(image.bytes.data() + storage, target.values.data(), target.values.size() * sizeof(float)),
+        "saved parameters, time delta and native allocation");
+    image.bytes = untouched;
+    image.put(charge + 0xb0, 0.f);
+    image.put(charge + 0xc0, 0);
+    expect(prepare().has_value(), "recover clock-only path");
     image.put(web + 0x6d4, 525);
     expect(!prepare(), "reject a different pending animation event");
 }

@@ -36,6 +36,19 @@ class ObservationReportTests(unittest.TestCase):
         self.assertIn("stop cancelled", cancelled)
         self.assertNotIn("no observation", cancelled)
 
+    def test_action_summary_preserves_missing_steps_and_signed_error(self):
+        entries = operations([
+            line(50, "before-scalars step=0 node=4->7 eventThreshold=0.25->0.5 eventParams=2->4"),
+            line(50, "apply actionClocks=confirmed", applied=60),
+            line(50, "verify step=0 charge=0.25->0 linearChargeDelta=-0.25", applied=60),
+            line(50, "verify step=10 charge=0.25->0.6 linearChargeDelta=0.01", applied=60),
+            line(51, "stop cancelled"),
+        ])
+        text = report(entries, summary=True)
+        self.assertIn("from=7 clocks=confirmed priorEvent%=50.00 params=4", text)
+        self.assertIn("charge%=0.00/-/60.00/- deltaPP=-25.00/-/1.00/-", text)
+        self.assertIn("op=51 stop cancelled", text)
+
     def test_import_does_not_reuse_capture_id(self):
         entries = operations([
             line(100, "capture original"),

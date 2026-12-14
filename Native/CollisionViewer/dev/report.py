@@ -80,7 +80,33 @@ def compact(body):
     return text
 
 
-def report(entries, last=3, op=None, details=False):
+def action_summary(entry, stage):
+    """Report observed values without treating a missing step as a failed restore."""
+    if "stop" in entry:
+        return "stop " + entry["stop"]
+    initial = entry.get(("before-scalars", 0), entry.get(("control", 0), ""))
+
+    def observed(body, key):
+        return field(body, key).split("->")[-1]
+
+    def percent(value):
+        try:
+            scaled = 100 * float(value)
+            return "0.00" if abs(scaled) < 0.005 else f"{scaled:.2f}"
+        except ValueError:
+            return "-"
+
+    steps = [entry.get((stage, step), "") for step in (0, 1, 10, 60)]
+    charges = "/".join(percent(observed(body, "charge")) for body in steps)
+    errors = "/".join(percent(field(body, "linearChargeDelta")) for body in steps)
+    threshold = percent(observed(initial, "eventThreshold"))
+    count = observed(initial, "eventParams")
+    clocks = field(entry.get("apply", ""), "actionClocks")
+    return (f"{stage} from={observed(initial, 'node')} clocks={clocks} "
+            f"priorEvent%={threshold} params={count} charge%={charges} deltaPP={errors}")
+
+
+def report(entries, last=3, op=None, details=False, summary=False):
     focus = next((k for k in reversed(entries) if op is None or k[-1] == op), None)
     if focus is None:
         return "No matching State audit operation."
@@ -89,9 +115,14 @@ def report(entries, last=3, op=None, details=False):
     capture = next((k for k in keys if "capture" in entries[k]), None)
     loads = [k for k in keys if k != capture]
     lines = [f"Slot {number} rev={revision} source={source} | {len(loads)} load/stop record(s)"]
+    if summary:
+        lines.append("Steps 0/1/10/60. deltaPP = observed minus linear expectation in percentage points.")
     for key in ([capture] if capture else []) + loads[-last:]:
         entry = entries[key]
         stage = "control" if "capture" in entry else "verify"
+        if summary:
+            lines.append(f"op={key[-1]} " + action_summary(entry, stage))
+            continue
         lines.append(f"op={key[-1]} applied={entry.get('applied', '-')} {stage}")
         for name in ("capture", "check", "apply", "stop"):
             if name in entry:
@@ -119,13 +150,15 @@ def main():
     parser.add_argument("--slot", type=int, choices=range(1, 11))
     parser.add_argument("--op", type=int)
     parser.add_argument("--last", type=int, default=3, help="loads of the latest revision to show")
-    parser.add_argument("--details", action="store_true", help="include input, charge and all serializer fields")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--details", action="store_true", help="include input, charge and all serializer fields")
+    mode.add_argument("--summary", action="store_true", help="one line per action, including clock and progress error")
     args = parser.parse_args()
     if args.last <= 0:
         parser.error("--last must be positive")
     try:
         with args.log.open(encoding="utf-8", errors="replace") as stream:
-            print(report(operations(stream, args.slot), args.last, args.op, args.details))
+            print(report(operations(stream, args.slot), args.last, args.op, args.details, args.summary))
     except OSError as error:
         parser.error(str(error))
 

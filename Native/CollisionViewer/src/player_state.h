@@ -8,6 +8,7 @@
 #include "player_state_events.h"
 #include "player_state_input.h"
 #if defined(LABPLUS_STATE_MODULE)
+#include "player_state_action_event.h"
 #include "player_state_actor_motion.h"
 #include "player_state_idle_check.h"
 #endif
@@ -369,7 +370,7 @@ public:
     player11::ActorTrace actorTrace;
     player11::PlaybackWindow playback;
     // Diagnostic identity is local to this module. Imported slots have no
-    // capture id in schemas 1-12. Never manufacture a source revision for them.
+    // capture id in schemas 1-13. Never manufacture a source revision for them.
     std::array<uint64_t, slotCount> captureIds{};
     uint64_t loadId = 0;
     unsigned loadSlot = 0;
@@ -377,6 +378,7 @@ public:
         unsigned slot = 0;
         int64_t anchor = 0, last = 0;
         unsigned attempts = 0;
+        std::optional<player11::PriorActionEvent> priorEvent;
     } chargeEntry;
     std::vector<player11::IdleCheck> idleChecks;
     struct WindupTrace {
