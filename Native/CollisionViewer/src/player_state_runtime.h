@@ -2988,12 +2988,16 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             !inputForeground() || !labAppAvailable() || !samePlayer(memory, base, life) ||
             !gameplayVisible(memory, base, kProfile11)) return reply("Sync wait interrupted. Load cancelled.");
         const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
-        const auto state = pollSyncRelease(memory, life.player, wait.controller, wait.spawned);
+        int64_t animationTick = 0;
+        const auto state = pollSyncRelease(memory, life.player, wait.controller, wait.spawned, animationTick);
         if (!clock.valid || clock.ticks < wait.tick || state == ReleasePoll::Changed ||
             (wait.released >= 0 && state == ReleasePoll::Busy)) return reply("Sync ownership changed. Load cancelled.");
         wait.polled = requestedAt;
         wait.tick = clock.ticks;
-        if (state == ReleasePoll::Busy) return;
+        if (state == ReleasePoll::Busy) {
+            session.syncProgress(animationTick, requestedAt);
+            return;
+        }
         // The references clear before the next game update queues
         // the return path. Never sample a pre-transition hand owner.
         if (wait.released < 0) wait.released = clock.ticks;

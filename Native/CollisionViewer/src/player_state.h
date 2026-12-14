@@ -12,6 +12,7 @@
 #include "player_state_action_event.h"
 #include "player_state_actor_motion.h"
 #include "player_state_idle_check.h"
+#include "player_state_sync_wait.h"
 #endif
 #include "scene_model.h"
 #include "game_timer_model.h"
@@ -419,19 +420,17 @@ public:
     bool inspectedInventory = false;
     unsigned pendingItem = 0;
     player11::PendingHold resumeAttack;
-    struct SyncWait {
-        uint32_t controller = 0;
-        int64_t spawned = 0, tick = 0;
-        uint64_t polled = 0;
-        int64_t released = -1;
-        bool active() const { return controller != 0; }
-    } syncWait;
+    player11::SyncWait syncWait;
     bool waitForSync(uint32_t token, int64_t spawned, int64_t tick, uint64_t now) {
         if (!token || !loading || placed() || waitingForDash() || syncWait.active() ||
             expired(now) || spawned < 0 || spawned > tick) return false;
         syncWait = {token, spawned, tick, now};
-        deadline = now + 5000;
+        deadline = syncWait.deadline();
         return true;
+    }
+    void syncProgress(int64_t animationTick, uint64_t now) {
+        syncWait.observe(animationTick, now);
+        deadline = syncWait.deadline();
     }
     void syncStopped(uint64_t now) {
         syncWait = {};

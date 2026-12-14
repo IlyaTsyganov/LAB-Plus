@@ -107,7 +107,8 @@ struct PlayerSyncSample {
 enum class ReleasePoll { Busy, Released, Changed };
 
 template<class Memory>
-ReleasePoll pollSyncRelease(const Memory& raw, uintptr_t player, uint32_t token, int64_t spawned) {
+ReleasePoll pollSyncRelease(const Memory& raw, uintptr_t player, uint32_t token, int64_t spawned,
+                            int64_t& animationTick) {
     StateObservation<Memory> memory{raw, {}};
     uintptr_t controller = 0;
     for (auto off : {0x70c0, 0x7460, 0x7710}) {
@@ -129,12 +130,14 @@ ReleasePoll pollSyncRelease(const Memory& raw, uintptr_t player, uint32_t token,
             (controller && id != token)) return ReleasePoll::Changed;
         if (!controller) return memory.unchanged() ? ReleasePoll::Released : ReleasePoll::Changed;
     }
-    int64_t birth = 0;
+    int64_t birth = 0, updated = 0;
     uint8_t working = 0;
     if (!event_detail::readableRange(controller, 0x2ce0) ||
         !memory.get(controller + 0x298, birth) || birth != spawned ||
-        !memory.get(controller + 0x27e8, working) || working > 1 || !memory.unchanged())
+        !memory.get(controller + 0x27e8, working) || working > 1 ||
+        (working && !memory.get(controller + 0x1da8 + 0x7a0, updated)) || !memory.unchanged())
         return ReleasePoll::Changed;
+    if (working) animationTick = updated;
     return attached || working ? ReleasePoll::Busy : ReleasePoll::Released;
 }
 

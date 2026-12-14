@@ -1,0 +1,34 @@
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+
+namespace player11 {
+// A moving scene may outlive the stall timeout. Only its own animation
+// clock can extend the wait, and even a moving scene has a hard limit.
+struct SyncWait {
+    uint32_t controller = 0;
+    int64_t spawned = 0, tick = 0;
+    uint64_t polled = 0;
+    int64_t updated = 0;
+    uint64_t started = 0, progressed = 0;
+    int64_t released = -1;
+
+    SyncWait() = default;
+    SyncWait(uint32_t token, int64_t birth, int64_t gameTick, uint64_t now)
+        : controller(token), spawned(birth), tick(gameTick), polled(now), updated(gameTick),
+          started(now), progressed(now) {}
+
+    bool active() const { return controller != 0; }
+
+    uint64_t deadline() const {
+        return (std::min)(started + 15000, progressed + 5000);
+    }
+
+    void observe(int64_t animationTick, uint64_t now) {
+        if (released >= 0 || now >= deadline() || animationTick <= updated || animationTick > tick) return;
+        updated = animationTick;
+        progressed = now;
+    }
+};
+}

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../src/player_state_sync.h"
+#include "../src/player_state_sync_wait.h"
 #include "player_state_idle_checks.h"
 #include <algorithm>
 #include <cstring>
@@ -155,7 +156,36 @@ void checks(Expect expect) {
         expect(!changed.scene && changed.blocksPlacement(), "torn participant identity or phase");
     }
     image.unstable = 0;
-    auto poll = [&] { return pollSyncRelease(image, Image::player, 18, 0); };
+    int64_t animationTick = 0;
+    auto poll = [&] { return pollSyncRelease(image, Image::player, 18, 0, animationTick); };
+    image.put(Image::webAddress + 0x7a0, Image::tick);
+    expect(poll() == ReleasePoll::Busy && animationTick == Image::tick, "read the active scene clock");
+    SyncWait wait{18, 0, Image::tick, 100};
+    wait.tick += 4000000;
+    wait.observe(animationTick, 4100);
+    expect(wait.deadline() == 5100, "game time alone cannot prolong a stalled scene");
+    wait.observe(wait.tick + 1, 4100);
+    expect(wait.deadline() == 5100, "a future scene clock cannot extend the wait");
+    image.put(Image::webAddress + 0x7a0, wait.tick);
+    expect(poll() == ReleasePoll::Busy, "sample an advancing controller");
+    wait.observe(animationTick, 4100);
+    expect(wait.deadline() == 9100, "a long progressing scene can release after five seconds");
+    wait.observe(animationTick, 8000);
+    expect(wait.deadline() == 9100, "the same animation tick cannot renew the wait");
+    SyncWait expired = wait;
+    expired.tick++;
+    expired.observe(expired.tick, 9100);
+    expect(expired.deadline() == 9100, "an expired request cannot be revived");
+    for (uint64_t now : {8100u, 12100u}) {
+        wait.tick += 4000000;
+        wait.observe(wait.tick, now);
+    }
+    expect(wait.deadline() == 15100, "continuous updates cannot exceed the absolute limit");
+    image.unstable = Image::webAddress + 0x7a0;
+    image.reads = 0;
+    expect(poll() == ReleasePoll::Changed, "a torn animation clock must cancel the wait");
+    image.unstable = 0;
+    image.bytes = before;
     expect(poll() == ReleasePoll::Busy, "bound scene cannot release a deferred load");
     image.put(Image::sync + 0x298, int64_t{13});
     expect(poll() == ReleasePoll::Changed, "a reused token must cancel the wait");
