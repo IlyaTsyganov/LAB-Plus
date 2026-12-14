@@ -154,6 +154,58 @@ inline void moduleActionChecks() {
         check(joined && joined->edits.size() == 4 && !joined->eventOwner && !joined->eventList &&
             joined->edits.back().at == item + 0x3188, "new action leaves event creation to the engine");
 
+        auto held = saved;
+        held.clocks.seekable = false;
+        held.threshold = 0;
+        held.values.clear();
+        check(timedHold(held, HeldActions::mod | HeldActions::zoom) &&
+            !timedHold(held, 0) && !timedHold(held, HeldActions::mod | HeldActions::attack) &&
+            !timedHold(held, HeldActions::mod | HeldActions::attack2), "only a held modifier can resume");
+        auto freshPlan = [&] { return planFreshCharge(m, item, held, sampled, anchor, tick, fresh, empty); };
+        const auto timer = freshPlan();
+        check(timer && timer->edits.size() == 1 && timer->edits[0].at == item + 0x3188 &&
+            timer->edits[0].before == fresh.started && timer->edits[0].after == anchor - held.duration,
+            "an active timer on a resting pose never writes the model or the payload");
+        auto refuse = [&](auto& value, auto changed) {
+            const auto priorValue = value;
+            value = changed;
+            check(!freshPlan(), "invalid or stale charge must not rebind");
+            value = priorValue;
+        };
+        refuse(fresh.mode, 1 - mode);
+        refuse(fresh.charge, 1);
+        refuse(fresh.started, anchor - 1);
+        refuse(fresh.duration, fresh.duration - 1);
+        refuse(fresh.suspended, tick);
+        refuse(fresh.attackInput, uint8_t{1});
+        refuse(fresh.triggered, uint8_t{1});
+        refuse(fresh.eventValues, 1);
+        refuse(fresh.eventPercent, .5f);
+        refuse(fresh.progress, .7f);
+        refuse(held.progress, .7f);
+        refuse(held.threshold, .2f);
+        refuse(held.duration, held.duration + 1);
+        refuse(held.chargeState, 4);
+        check(!planFreshCharge(m, item, held, sampled, anchor, tick, fresh, *params),
+            "an existing engine event cannot be replaced");
+        held.chargeState = 3;
+        held.duration = nominal;
+        held.start = sampled - nominal - 50000;
+        held.progress = held.threshold = 1;
+        held.values = {1.f};
+        const auto capped = freshPlan();
+        check(capped && capped->edits.size() == 1 && capped->edits[0].after == anchor - nominal,
+            "full charge leaves the native completion step to the engine");
+        refuse(held.duration, nominal - 1);
+        refuse(held.threshold, .5f);
+        refuse(held.progress, .99999f);
+        m.put(declaration + 0x5d0, uint8_t{1});
+        check(!freshPlan(), "automatic completion cannot receive a charge seek");
+        m.put(declaration + 0x5d0, uint8_t{});
+        m.put(mod + 0x178, nominal);
+        check(!freshPlan(), "one-shot timer override");
+        m.put(mod + 0x178, int64_t{-1});
+
         saved.chargeState = current->charge = 3;
         saved.progress = current->progress = 1;
         saved.duration = current->duration = nominal;

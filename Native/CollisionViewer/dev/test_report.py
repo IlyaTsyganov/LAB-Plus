@@ -1,7 +1,7 @@
 """Log examples contain synthetic values only."""
 import unittest
 
-from report import compact, operations, report
+from report import compact, module_comparison, operations, report
 
 
 def line(op, body, slot=2, revision="100", source=20, applied=-1):
@@ -86,6 +86,31 @@ class ObservationReportTests(unittest.TestCase):
         text = report(entries, summary=True)
         self.assertIn("item/primary/secondary=first/a/-->second/b/c", text)
         self.assertIn("owner=confirmed module%=-/-/61.00/-", text)
+
+    def test_module_progress_error_uses_source_mode_clock_and_identity(self):
+        def sample(elapsed, progress, secondary="mod", state=2):
+            return (f"tick=55 elapsed={elapsed} actionSample=owner=123 itemDecl=item primaryMod=- "
+                    f"secondaryMod={secondary} chargeState={state} moduleProgress={progress} moduleDuration=25")
+
+        entries = operations([
+            line(100, "capture temporary"),
+            line(100, "control step=0 " + sample(0, .25)),
+            line(101, "verify step=0 " + sample(0, 0)),
+            line(101, "verify step=1 " + sample(10, .35, "other")),
+            line(101, "verify step=10 " + sample(20, .45)),
+            line(101, "verify step=60 " + sample(90, 1, state=3)),
+            line(102, "verify step=0 " + sample(0, 0), revision="import-20"),
+        ])
+        self.assertIn("moduleDeltaPP=-25.00/owner/0.00/0.00", report(entries, op=101, summary=True))
+        self.assertNotIn("moduleDeltaPP=", report(entries, op=102, summary=True))
+
+    def test_full_charge_and_discharge_are_separate_measurements(self):
+        sample = ("tick=51 elapsed=0 actionSample=owner=123 itemDecl=item primaryMod=- "
+                  "secondaryMod=mod chargeState=3 moduleProgress=1 moduleDuration=25")
+        zero = sample.replace("moduleProgress=1", "moduleProgress=0")
+        self.assertEqual(module_comparison(sample, [zero, "", sample, ""]), " moduleDeltaPP=-100.00/-/0.00/-")
+        self.assertEqual(module_comparison(sample.replace("chargeState=3", "chargeState=4"), [zero]), "")
+        self.assertEqual(module_comparison(sample, [sample.replace("moduleProgress=1", "moduleProgress=nan")]), "")
 
     def test_import_does_not_reuse_capture_id(self):
         entries = operations([

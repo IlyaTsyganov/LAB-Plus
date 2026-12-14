@@ -1878,15 +1878,26 @@ static bool bindModuleEntry(const WallMemory& memory, uintptr_t base, const Grap
         log("changed-module");
         return true;
     }
-    if (now.handPhase->node != h.node || item.sample.mode != wanted.mode ||
-        item.sample.charge != wanted.chargeState) return wait("native-entry");
-    auto resolve = [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); };
-    const auto clocks = planModelClocks(memory, player, h, wanted.clocks, *now.handPhase, entry.anchor, resolve);
-    if (!clocks) return wait("trees-or-events");
+    if (now.handPhase->node != h.node || item.sample.mode != wanted.mode) return wait("native-entry");
     const auto params = actionParameters(memory, item.address, item.sample, [&] { return item.bound(memory); });
     if (!params) return wait("parameters");
-    const auto plan = planModuleAction(memory, item.address, wanted, h.sampled, entry.anchor, tick,
-        item.sample, *params, *clocks);
+    std::optional<WindupPlan> plan;
+    if (entry.timerOnly) {
+        if (immediate) return wait("native-entry");
+        if (tick - entry.anchor > 150000 || item.sample.charge == 3) {
+            log(item.sample.charge == 3 ? "native-completion" : "timer-timeout");
+            return true;
+        }
+        plan = planFreshCharge(memory, item.address, wanted, h.sampled, entry.anchor, tick,
+            item.sample, *params);
+    } else {
+        if (item.sample.charge != wanted.chargeState) return wait("native-entry");
+        auto resolve = [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); };
+        const auto clocks = planModelClocks(memory, player, h, wanted.clocks, *now.handPhase, entry.anchor, resolve);
+        if (!clocks) return wait("trees-or-events");
+        plan = planModuleAction(memory, item.address, wanted, h.sampled, entry.anchor, tick,
+            item.sample, *params, *clocks);
+    }
     if (!plan) return wait("action");
     if (plan->edits.empty()) {
         log("aligned");
@@ -1898,7 +1909,7 @@ static bool bindModuleEntry(const WallMemory& memory, uintptr_t base, const Grap
     auto bound = [&] {
         int mode = -1, charge = -1;
         return item.bound(memory) && memory.get(item.address + 0x19d0, mode) && mode == wanted.mode &&
-            memory.get(item.address + 0x3144, charge) && charge == wanted.chargeState;
+            memory.get(item.address + 0x3144, charge) && charge == item.sample.charge;
     };
     const auto write = applyWindup(*plan, [&](const WindupEdit& x, int64_t expected) {
         int64_t value = 0;
@@ -1906,7 +1917,8 @@ static bool bindModuleEntry(const WallMemory& memory, uintptr_t base, const Grap
     }, [&](const WindupEdit& x, int64_t before, int64_t after) {
         return bound() && exchangeWindup(x, before, after);
     });
-    log(write == WriteResult::Confirmed ? "applied" : write == WriteResult::Uncertain ? "uncertain" :
+    const char* success = entry.timerOnly ? "timer-applied" : "applied";
+    log(write == WriteResult::Confirmed ? success : write == WriteResult::Uncertain ? "uncertain" :
         write == WriteResult::RolledBack ? "rollback" : "refused");
     return write != WriteResult::Uncertain;
 }
@@ -2646,13 +2658,16 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         }
 #if defined(LABPLUS_STATE_MODULE)
         const auto buttons = saved->held ? saved->held->buttons & HeldActions::weapon : uint64_t{};
-        if (sameAction && saved->moduleAction && saved->moduleAction->clocks.seekable && saved->selection && saved->handPhase &&
-            saved->selection->primary == saved->handPhase->held && !session.chargeEntry.slot &&
-            !session.windup.slot && !session.bindIdle.slot && !savedIdle(*saved->selection, saved->handPhase) &&
+        const auto held = session.input.enabled() ? buttons & session.input.active.buttons : uint64_t{};
+        const bool seekModels = saved->moduleAction && saved->moduleAction->clocks.seekable &&
+            saved->selection && !session.bindIdle.slot && !savedIdle(*saved->selection, saved->handPhase);
+        const bool timerOnly = !seekModels && saved->moduleAction && timedHold(*saved->moduleAction, held);
+        if (sameAction && saved->moduleAction && saved->selection && saved->handPhase &&
+            saved->selection->primary == saved->handPhase->held && !session.chargeEntry.slot && !session.windup.slot &&
+            (timerOnly || seekModels) &&
             (selection == SelectionResult::Current || selection == SelectionResult::Instant ||
                 selection == SelectionResult::Reset)) {
-            const auto held = session.input.enabled() ? buttons & session.input.active.buttons : uint64_t{};
-            session.moduleEntry = {slot, current.tick, -1, 0, held};
+            session.moduleEntry = {slot, current.tick, -1, 0, held, timerOnly};
             if (!bindModuleEntry(memory, base, lookup, current.tick, session, services, true))
                 return reply("Module rollback uncertain. Reload the level before retrying.", true);
         }

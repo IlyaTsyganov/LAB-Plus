@@ -115,7 +115,50 @@ def initial_action(entry):
     return f"checkToApplyTicks={delay} step0={result}"
 
 
-def action_summary(entry, stage):
+def module_comparison(source, steps):
+    """Use a paired control only. Never infer a module from the load destination."""
+    def sample(body, key):
+        return field(body.partition("actionSample=")[2], key)
+
+    def identity(body):
+        return tuple(sample(body, key) for key in ("owner", "itemDecl", "primaryMod", "secondaryMod"))
+
+    target = identity(source)
+    if "?" in target or not source:
+        return ""
+
+    def delta(body):
+        if not body or "?" in identity(body):
+            return "-"
+        if identity(body) != target:
+            return "owner"
+        age = field(body, "elapsed")
+        progress = sample(source, "moduleProgress")
+        actual = sample(body, "moduleProgress")
+        duration = sample(source, "moduleDuration")
+        if not age.isdecimal() or not duration.isdecimal():
+            return "-"
+        try:
+            progress, actual = float(progress), float(actual)
+        except ValueError:
+            return "-"
+        if not (0 <= actual <= 1 and 0 <= progress <= 1):
+            return "-"
+        state = sample(source, "chargeState")
+        if state == "2" and 0 < progress < 1 and int(duration) > 0:
+            expected = min(1, progress * (1 + int(age) / int(duration)))
+        elif state == "3" and progress == 1:
+            expected = 1
+        else:
+            return "-"
+        error = 100 * (actual - expected)
+        return "0.00" if abs(error) < 0.005 else f"{error:.2f}"
+
+    errors = [delta(body) for body in steps]
+    return " moduleDeltaPP=" + "/".join(errors) if any(value != "-" for value in errors) else ""
+
+
+def action_summary(entry, stage, source=""):
     """Report observed values without treating a missing step as a failed restore."""
     if "stop" in entry:
         return "stop " + entry["stop"]
@@ -146,6 +189,8 @@ def action_summary(entry, stage):
         progress = "/".join(percent(field(body, "moduleProgress")) for body in steps)
         modules = (f" item/primary/secondary={item(initial)}->{item(steps[2])}"
                    f" owner={field(entry.get('apply', ''), 'actionOwner')} module%={progress}")
+    if stage == "verify":
+        modules += module_comparison(source, steps)
     timing = " " + initial_action(entry) if stage == "verify" else ""
     return (f"{stage}{timing} from={observed(initial, 'node')} clocks={clocks} "
             f"priorEvent%={threshold} params={count} charge%={charges} deltaPP={errors}{modules}")
@@ -160,13 +205,16 @@ def report(entries, last=3, op=None, details=False, summary=False):
     capture = next((k for k in keys if "capture" in entries[k]), None)
     loads = [k for k in keys if k != capture]
     lines = [f"Slot {number} rev={revision} source={source} | {len(loads)} load/stop record(s)"]
+    control = next((entry.get(("control", 0), "") for k, entry in entries.items()
+                    if k[:3] == focus[:3] and "capture" in entry), "") if summary else ""
     if summary:
         lines.append("Steps 0/1/10/60. deltaPP = observed minus linear expectation in percentage points.")
+        lines.append("moduleDeltaPP uses paired running/full charges. owner = item or modifier mismatch.")
     for key in ([capture] if capture else []) + loads[-last:]:
         entry = entries[key]
         stage = "control" if "capture" in entry else "verify"
         if summary:
-            lines.append(f"op={key[-1]} " + action_summary(entry, stage))
+            lines.append(f"op={key[-1]} " + action_summary(entry, stage, control))
             continue
         lines.append(f"op={key[-1]} applied={entry.get('applied', '-')} {stage}")
         for name in ("capture", "check", "apply", "stop"):

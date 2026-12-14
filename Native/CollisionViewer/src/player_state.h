@@ -413,6 +413,7 @@ public:
         int64_t anchor = 0, last = -1;
         unsigned attempts = 0;
         uint64_t buttons = 0;
+        bool timerOnly = false;
     } moduleEntry;
     std::vector<player11::IdleCheck> idleChecks;
     struct WindupTrace {
