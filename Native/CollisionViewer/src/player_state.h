@@ -329,6 +329,7 @@ public:
         captureIds = {};
         loadId = 0;
         loadSlot = 0;
+        pendingItem = 0;
         chargeEntry = {};
 #endif
         slots = {};
@@ -374,6 +375,7 @@ public:
     std::array<uint64_t, slotCount> captureIds{};
     uint64_t loadId = 0;
     unsigned loadSlot = 0;
+    unsigned pendingItem = 0;
     struct ChargeEntry {
         unsigned slot = 0;
         int64_t anchor = 0, last = 0;
@@ -422,6 +424,7 @@ public:
         if (actorTrace.slot == slot) actorTrace.begin(0, 0);
         if (slot == bindIdle.slot) bindIdle.reset();
         if (slot == windup.slot) windup = {};
+        if (slot == pendingItem) pendingItem = 0;
         if (slot == chargeEntry.slot) chargeEntry = {};
         if (slot == playback.slot) playback = {};
         captureIds[slot - 1] = 0;
@@ -458,6 +461,7 @@ public:
         windup = {};
         actorTrace.begin(0, 0);
         playback = {};
+        pendingItem = 0;
         chargeEntry = {};
 #endif
         loading = slot;

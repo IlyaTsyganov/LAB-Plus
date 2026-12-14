@@ -643,6 +643,17 @@ static SelectionResult restoreSelection(const WallMemory& memory, uintptr_t base
     }
     const auto ready = selectionReady(memory, player, current.tick, *roster, *phase, true) &&
         (player + 0x6488) % 8 == 0 && writableScalar(player + 0x6488, 8);
+#if defined(LABPLUS_STATE_MODULE)
+    // An asynchronous selection creates a second transition after the
+    // action timers have been applied. Finish a stable switch in this
+    // callback with the same verified engine reset used during a switch.
+    if (ready && source && source->held == saved.primary && saved.primary != roster->selected.primary &&
+        !source->queued && !source->switching && source->clips && !source->clips->interrupted &&
+        !phase->switching && !phase->queued && phase->pathSize == 0 && phase->pathIndex == -1) {
+        const auto result = interruptSwitch(memory, base, lookup, current, *roster, saved, {});
+        if (result != SelectionResult::Unavailable) return result;
+    }
+#endif
     auto request = [&](uintptr_t target) -> std::optional<bool> {
         const auto clock = readGameTimerClock(memory, base, kProfile11, current.life.level, flame);
         if (!labAppAvailable() || !clock.valid || clock.ticks != current.tick || !samePlayer(memory, base, current.life) ||
@@ -1535,30 +1546,38 @@ static std::string actionStatus(const WallMemory& memory, uintptr_t base, const 
     if (const auto* error = readAction(memory, base, lookup, live.life.player,
         live.handPhase ? live.handPhase->held : 0, item)) return error;
     live.actionDeadlines = item.deadlines(memory, lookup, live.tick);
-    return item.sample.describe(live.tick);
+    auto label = [&](uintptr_t resource) {
+        if (!resource) return std::string("-");
+        auto name = timerResourceName(memory, resource, lookup);
+        if (name.empty() || name.size() > 160 || name.find_first_of(" \r\n\t") != std::string::npos)
+            return std::string("unknown");
+        return name;
+    };
+    return item.sample.describe(live.tick) + " itemDecl=" + label(item.decl) +
+        " primaryMod=" + label(item.primary) + " secondaryMod=" + label(item.secondary);
 }
 
 static std::optional<WriteResult> restoreActionDeadlines(const WallMemory& memory, uintptr_t base,
-    const GraphLookup& lookup, const PlayerState& target, SelectionResult selection) {
-    if (!target.actionDeadlines || !target.handPhase || !target.selection ||
+    const GraphLookup& lookup, const PlayerState& target, SelectionResult selection, int64_t tick) {
+    if (tick < target.tick || !target.actionDeadlines || !target.handPhase || !target.selection ||
         target.selection->primary != target.actionDeadlines->token || target.handPhase->queued ||
         target.handPhase->switching ||
         (selection != SelectionResult::Current && selection != SelectionResult::Reset)) return {};
     const auto& wanted = *target.actionDeadlines;
     const auto player = target.life.player;
-    const auto phase = sampleHandPhase(memory, player, target.tick);
+    const auto phase = sampleHandPhase(memory, player, tick);
     if (!phase || phase->held != wanted.token || phase->queued || phase->switching) return {};
     LiveAction item;
     if (readAction(memory, base, lookup, player, wanted.token, item)) return WriteResult::Refused;
-    const auto now = item.deadlines(memory, lookup, target.tick);
+    const auto now = item.deadlines(memory, lookup, tick);
     if (!now) return WriteResult::Refused;
     auto bound = [&] {
         const auto clock = readGameTimerClock(memory, base, kProfile11, target.life.level, flame);
-        return clock.valid && clock.ticks == target.tick && samePlayer(memory, base, target.life) &&
+        return clock.valid && clock.ticks == tick && samePlayer(memory, base, target.life) &&
             labAppAvailable() && ordinaryGameplay(memory, player) && gameplayVisible(memory, base, kProfile11) &&
             item.bound(memory);
     };
-    return applyActionDeadlines(*now, wanted, target.tick, item.address, bound,
+    return applyActionDeadlines(*now, wanted, tick, item.address, bound,
         [&](uintptr_t at, int64_t expected) {
             int64_t value = 0;
             return writableScalar(at, sizeof(value)) && memory.get(at, value) && value == expected;
@@ -1863,6 +1882,25 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         const bool refreshAmmo = session.ammoRefreshPending();
         const auto observed = session.takeObservation(clock.valid ? clock.ticks : -1);
 #if defined(LABPLUS_STATE_MODULE)
+        if (observed && clock.valid && refreshAmmo && session.playback.slot == observed &&
+            session.playback.anchor < clock.ticks && clock.ticks - session.playback.anchor <= 150000 &&
+            !session.hasRequest() && !session.pending() && !session.blocked() && profile == &kProfile11 &&
+            api.findClass && services.idle()) {
+            const auto* snapshot = session.get(observed);
+            if (snapshot && snapshot->actionDeadlines && snapshot->selection && snapshot->handPhase &&
+                session.pendingItem == observed && selectionLayoutMatches(lookup) && selectionCodeMatches(memory, base)) {
+                const auto roster = readWeapons(memory, base, life.player, readTimerInventory(memory, life.player, lookup));
+                if (roster && roster->selected.primary == snapshot->selection->primary) {
+                    const auto action = restoreActionDeadlines(memory, base, lookup,
+                        snapshot->atTick(session.playback.anchor), SelectionResult::Current, clock.ticks);
+                    if (action == WriteResult::Uncertain)
+                        return reply("Selected action timer rollback uncertain. Reload the level before retrying.", true);
+                    services.log(action == WriteResult::Confirmed ? "Player equip: timers rebound." :
+                        "Player equip: timers not bound.");
+                }
+            }
+        }
+        if (observed) session.pendingItem = 0;
         if (session.windup.slot && api.findClass)
             observeWindup(memory, base, lookup, clock.valid ? clock.ticks : -1, session, services);
         if (session.chargeEntry.slot && api.findClass &&
@@ -2181,7 +2219,8 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             windupServices(memory, base, lookup) && inputLayoutMatches(lookup) && inputCodeMatches(memory, base);
         if (resumeCharge && selection == SelectionResult::Current)
             selection = interruptCharge(memory, base, lookup, current, *saved, services);
-        const auto deadlines = restoreActionDeadlines(memory, base, lookup, target, selection);
+        if (selection == SelectionResult::Instant && saved->actionDeadlines) session.pendingItem = slot;
+        const auto deadlines = restoreActionDeadlines(memory, base, lookup, target, selection, current.tick);
         if (deadlines == WriteResult::Uncertain)
             return reply("Player applied. Action timer rollback uncertain. Reload the level before retrying.", true);
         if (!restoreAnimations(memory, base, lookup, current, *saved, session, services, actorsReady, selection))
