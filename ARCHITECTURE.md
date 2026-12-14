@@ -444,8 +444,20 @@ abilities unchanged and reports that omission. The loader rejects lossy
 downgrades.
 
 Schema 13 carries optional equipped-item clocks. Schema 14 adds a pointer-free
-module action and model clocks to slots that have them. No clock values are inferred
-when importing earlier formats. The host embeds a local directory (by default
+module action and model clocks to slots that have them. Schema 15 adds the
+active Crucible flag and [temporary item](Native/CollisionViewer/src/player_state_quick.h)
+identity and clocks. Schema 16 records its pose variant and both model trees.
+Schema 17 distinguishes a held command accepted by the engine from a sampled
+button. No clock values or active input overrides are inferred on import.
+
+The session verifies the primary item, the temporary hand owner and the
+return item independently. A verified forward seek can stop just before
+the next marker for normal engine processing. Pending command ownership
+expires on a conflicting live press, a mode change, a clock gap or a new
+request. The [blend observer](Native/CollisionViewer/src/player_state_blend_observer.h)
+only reports MD6 decoding commands and never supplies pose data to a restore.
+
+The host embeds a local directory (by default
 under the checkout) and a public key. An atomic local
 ticket selects a digest-named module. The host verifies its signature and hash
 before loading the new image and checks the ABI before handing off slots.

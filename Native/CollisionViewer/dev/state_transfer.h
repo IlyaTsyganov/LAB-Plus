@@ -76,6 +76,12 @@ class Transfer {
         return leaves(set.leaves);
     }
 
+    bool modelClocks(player11::ModelClocks& clocks) {
+        if (!leaves(clocks.hands) || !leaves(clocks.item)) return false;
+        field(clocks.seekable);
+        return valid;
+    }
+
     bool moduleAction(PlayerState& s) {
         bool present = bool(s.moduleAction);
         field(present);
@@ -88,9 +94,38 @@ class Transfer {
         if (!valid || count > player11::ModuleAction::limit) return false;
         if (input) m.values.resize(count);
         for (auto& v : m.values) field(v);
-        if (!leaves(m.clocks.hands) || !leaves(m.clocks.item)) return false;
-        field(m.clocks.seekable);
+        return modelClocks(m.clocks);
+    }
+
+    static bool activeCrucible(const PlayerState& s) {
+        return s.abilities && s.abilities->crucible && s.abilities->crucible->active;
+    }
+
+    bool quickActions(PlayerState& s) {
+        bool active = activeCrucible(s);
+        bool sampled = s.quickAction.has_value();
+        fields(active, sampled);
+        if (!valid) return false;
+        if (input && active) {
+            if (!s.abilities || !s.abilities->crucible) return false;
+            s.abilities->crucible->active = true;
+        }
+        if (!sampled) return true;
+        if (input) s.quickAction.emplace();
+        auto& q = *s.quickAction;
+        fields(q.token, q.primary, q.next, q.missed, q.switchBack, q.wants);
         return valid;
+    }
+
+    bool temporaryPose(PlayerState& s) {
+        bool present = s.temporaryPose.has_value();
+        field(present);
+        if (!valid || !present) return valid;
+        if (!s.quickAction || !s.handPhase || s.quickAction->token != s.handPhase->held) return false;
+        if (input) s.temporaryPose.emplace();
+        auto& pose = *s.temporaryPose;
+        field(pose.variant);
+        return valid && pose.variant >= 0 && pose.variant <= 3 && modelClocks(pose.clocks);
     }
 
     bool world(PlayerState& s) {
@@ -315,6 +350,9 @@ class Transfer {
             }
         }
         if (schema >= 14 && !moduleAction(s)) return false;
+        if (schema >= 15 && !quickActions(s)) return false;
+        if (schema >= 16 && !temporaryPose(s)) return false;
+        if (schema >= 17) field(s.continuingAttack);
         return valid && s.valid();
     }
 
@@ -331,10 +369,13 @@ public:
         for (unsigned index = 1; index <= 10; ++index) {
             const auto* slot = session.get(index);
             if (!slot) continue;
-            if (slot->moduleAction) {
-                schema = 14;
+            if (slot->continuingAttack) {
+                schema = 17;
                 break;
             }
+            if (slot->temporaryPose && schema < 16) schema = 16;
+            if (schema < 15 && (slot->quickAction || activeCrucible(*slot))) schema = 15;
+            if (slot->moduleAction && schema < 14) schema = 14;
             if (slot->actionDeadlines && schema < 13) schema = 13;
             if (slot->held && schema < 12) schema = 12;
             if (schema < 11 && hasTimeline(*slot)) schema = 11;
@@ -371,7 +412,7 @@ public:
         uint32_t schema = 0;
         bool blocked = false;
         transfer.fields(schema, blocked);
-        if (!transfer.valid || (schema < 1 || schema > 14)) return false;
+        if (!transfer.valid || (schema < 1 || schema > 17)) return false;
         std::array<std::optional<PlayerState>, 10> slots{};
         const PlayerLifetime* owner = nullptr;
         for (auto& state : slots) {

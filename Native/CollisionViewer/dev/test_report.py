@@ -10,6 +10,23 @@ def line(op, body, slot=2, revision="100", source=20, applied=-1):
 
 
 class ObservationReportTests(unittest.TestCase):
+    def test_decoded_frames_stay_with_their_own_sample(self):
+        stream = [
+            line(20, "capture baseline"),
+            line(20, "control step=0 saved"),
+            line(20, "pose step=0 blendTick=20"),
+            line(21, "apply confirmed", applied=60),
+            line(21, "verify step=1 live", applied=60),
+            line(21, "pose step=1 blendTick=64", applied=60),
+            line(21, "pose step=2 ignored", applied=60),
+        ]
+        entries = operations(stream)
+        detail = report(entries, details=True)
+        self.assertIn("pose blendTick=20", detail)
+        self.assertIn("pose blendTick=64", detail)
+        self.assertNotIn("ignored", detail)
+        self.assertNotIn("blendTick", report(entries))
+
     def test_filters_slot_and_revision_and_keeps_control(self):
         stream = [
             line(51, "apply previous", revision="51"),
@@ -111,6 +128,22 @@ class ObservationReportTests(unittest.TestCase):
         self.assertEqual(module_comparison(sample, [zero, "", sample, ""]), " moduleDeltaPP=-100.00/-/0.00/-")
         self.assertEqual(module_comparison(sample.replace("chargeState=3", "chargeState=4"), [zero]), "")
         self.assertEqual(module_comparison(sample, [sample.replace("moduleProgress=1", "moduleProgress=nan")]), "")
+
+    def test_control_path_keeps_time_and_input_divergence_after_nodes_converge(self):
+        entries = operations([
+            line(100, "capture original"),
+            line(100, "control step=0 elapsed=0 input=none->none node=12->12"),
+            line(100, "control step=1 elapsed=70 input=none->attack node=12->14"),
+            line(100, "control step=10 elapsed=500 input=none->none node=12->15"),
+            line(101, "verify step=0 elapsed=0 input=none->none node=12->11"),
+            line(101, "verify step=1 elapsed=74 input=none->none node=12->11"),
+            line(101, "verify step=10 elapsed=450 input=none->none node=12->15"),
+            line(101, "verify step=60 elapsed=2000 input=none->none node=12->15"),
+            line(102, "verify step=0 elapsed=0 input=none->none node=12->11", revision="import-20"),
+        ])
+        self.assertIn("control~load=12~11/*14~11/*15~15/- tickDelta=0/4/-50/-",
+                      report(entries, op=101, summary=True))
+        self.assertNotIn("control~load=", report(entries, op=102, summary=True))
 
     def test_import_does_not_reuse_capture_id(self):
         entries = operations([

@@ -19,7 +19,7 @@ def operations(lines, slot=None):
         op, number, revision, source, applied, stage, body = match.groups()
         if slot is not None and int(number) != slot:
             continue
-        if stage in ("verify", "control", "before-scalars"):
+        if stage in ("verify", "control", "before-scalars", "pose"):
             step = re.match(r"step=(0|1|10|60) (.+)$", body)
             if not step:
                 continue
@@ -196,6 +196,29 @@ def action_summary(entry, stage, source=""):
             f"priorEvent%={threshold} params={count} charge%={charges} deltaPP={errors}{modules}")
 
 
+def paired_nodes(control, entry):
+    """Show the two actual paths. Divergent controls invalidate later comparisons too."""
+    samples, offsets = [], []
+    comparable = True
+    for step in (0, 1, 10, 60):
+        saved = control.get(("control", step), "").partition(" hands=")[0]
+        live = entry.get(("verify", step), "").partition(" hands=")[0]
+        ages = [field(body, "elapsed") for body in (saved, live)]
+        offsets.append(str(int(ages[1]) - int(ages[0])) if all(a.isdecimal() for a in ages) else "-")
+        inputs = [field(body, "input").split("->")[-1] for body in (saved, live)]
+        if inputs[0] != inputs[1] or any(value == "?" or value.startswith(("missing", "skipped"))
+                                         for value in inputs):
+            comparable = False
+        nodes = [field(body, "node").split("->")[-1] for body in (saved, live)]
+        if not all(n.isdecimal() for n in nodes):
+            samples.append("-")
+        else:
+            samples.append(("" if comparable else "*") + "~".join(nodes))
+    if all(value == "-" for value in samples):
+        return ""
+    return " control~load=" + "/".join(samples) + " tickDelta=" + "/".join(offsets)
+
+
 def report(entries, last=3, op=None, details=False, summary=False):
     focus = next((k for k in reversed(entries) if op is None or k[-1] == op), None)
     if focus is None:
@@ -205,16 +228,20 @@ def report(entries, last=3, op=None, details=False, summary=False):
     capture = next((k for k in keys if "capture" in entries[k]), None)
     loads = [k for k in keys if k != capture]
     lines = [f"Slot {number} rev={revision} source={source} | {len(loads)} load/stop record(s)"]
-    control = next((entry.get(("control", 0), "") for k, entry in entries.items()
-                    if k[:3] == focus[:3] and "capture" in entry), "") if summary else ""
+    control = next((entry for k, entry in entries.items()
+                    if k[:3] == focus[:3] and "capture" in entry and revision.isdecimal()), {}) if summary else {}
     if summary:
         lines.append("Steps 0/1/10/60. deltaPP = observed minus linear expectation in percentage points.")
         lines.append("moduleDeltaPP uses paired running/full charges. owner = item or modifier mismatch.")
+        if control:
+            lines.append("control~load shows node ids at equal step numbers. * = different or missing input "
+                         "at this or an earlier sample. tickDelta = load elapsed minus control elapsed.")
     for key in ([capture] if capture else []) + loads[-last:]:
         entry = entries[key]
         stage = "control" if "capture" in entry else "verify"
         if summary:
-            lines.append(f"op={key[-1]} " + action_summary(entry, stage, control))
+            comparison = paired_nodes(control, entry) if stage == "verify" and control and "stop" not in entry else ""
+            lines.append(f"op={key[-1]} " + action_summary(entry, stage, control.get(("control", 0), "")) + comparison)
             continue
         lines.append(f"op={key[-1]} applied={entry.get('applied', '-')} {stage}")
         for name in ("capture", "check", "apply", "stop"):
@@ -229,6 +256,8 @@ def report(entries, last=3, op=None, details=False, summary=False):
         for step in (0, 1, 10, 60):
             body = entry.get((stage, step), "")
             lines.append(f"  {step:>2}  " + (body if details and body else compact(body)))
+            if details and ("pose", step) in entry:
+                lines.append("      pose " + entry[("pose", step)])
             serializer = body.partition(" serializer=")[2]
             if not details and serializer and serializer != previous:
                 lines.append("      serializer " + serializer)

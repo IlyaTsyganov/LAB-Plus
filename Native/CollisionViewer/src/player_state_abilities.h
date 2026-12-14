@@ -66,6 +66,7 @@ struct CrucibleSnapshot {
     uint32_t token = 0;
     float current = 0, previous = 0, maximum = 0;
     int pips = 0;
+    bool active = false;
 
     bool valid() const {
         return pips >= 1 && pips <= 16 && maximum == float(pips) &&

@@ -14,6 +14,7 @@ namespace player11 {
 // Addresses are borrowed for one guarded callback. A slot only owns ModelClocks.
 struct ModelClockPlan {
     std::vector<IdleClock> clocks;
+    bool partial = false;
 };
 
 inline bool modelClockLayoutMatches(const GraphLookup& lookup) {
@@ -77,6 +78,33 @@ inline bool matchesPose(const std::vector<HandClip>& all, const HandClips& pose)
     return i == pose.leaves.size();
 }
 
+// Only shorten an otherwise verified forward seek. Stop at the last
+// simulation tick BEFORE the next marker so the normal update owns it.
+// The engine rounds elapsed time to float before computing the frame.
+inline std::optional<int64_t> beforeMarker(const HandClip& clip, int64_t tick,
+    int64_t advance, float marker) {
+    if (advance <= 0 || !clip.valid(tick) || clip.wrap || clip.rate != 1 || clip.fraction != -1 ||
+        clip.scales[0] != 1 || clip.scales[1] != 1 || clip.scales[2] != 1 ||
+        !(marker > clip.lastEventFrame && marker < clip.frames)) return {};
+    auto frame = [&](int64_t elapsed) {
+        return idle_detail::frame(elapsed, clip.frames, clip.fps, false);
+    };
+    const auto age = tick - clip.start;
+    if (advance > INT64_C(1000000000000) - age || frame(age) != clip.lastEventFrame ||
+        frame(age + advance) < marker) return {};
+    int64_t lo = 0, hi = advance;
+    while (hi - lo > 1) {
+        const auto mid = lo + (hi - lo) / 2;
+        if (frame(age + mid) < marker) lo = mid;
+        else hi = mid;
+    }
+    return lo;
+}
+
+struct SeekWindow {
+    int64_t tick = 0, desired = 0, limit = 0;
+};
+
 struct Leaf {
     uintptr_t node = 0, animation = 0, key = 0;
 };
@@ -89,6 +117,7 @@ struct Reader {
     std::vector<uintptr_t> visited;
     bool seekable = true;
     const char* stage = "begin";
+    SeekWindow* window = nullptr;
 
     bool walk(uintptr_t p, uint32_t path, std::vector<HandClip>& clips, std::vector<Leaf>& leaves) {
         uint8_t type = 0;
@@ -189,7 +218,13 @@ struct Reader {
                             !memory.get(row + 0x40, marker.id) || marker.id == UINT32_MAX) return false;
                         const bool passed = c.lastEventFrame >= marker.frame;
                         if (!item || marker.number != 179) {
-                            if (passed != (to.lastEventFrame >= marker.frame) || (!passed && delay)) return false;
+                            if (!passed && delay) return false;
+                            if (passed != (to.lastEventFrame >= marker.frame)) {
+                                if (passed || !window) return false;
+                                const auto limit = beforeMarker(c, window->tick, window->desired, marker.frame);
+                                if (!limit) return false;
+                                window->limit = (std::min)(window->limit, *limit);
+                            }
                         }
                         out.push_back(marker);
                     }
@@ -271,7 +306,7 @@ struct Reader {
 template<class Memory, class Resolve>
 bool collect(const Memory& memory, uintptr_t player, const HandPhase& h, Resolve& resolve,
     ModelClocks& result, ModelClockPlan& plan, const ModelClocks* saved = nullptr,
-    int64_t delta = 0, int64_t delay = 0, const char** diagnostic = nullptr) {
+    int64_t delta = 0, int64_t delay = 0, const char** diagnostic = nullptr, SeekWindow* window = nullptr) {
     auto explain = [&](const char* reason) {
         if (diagnostic) *diagnostic = reason;
     };
@@ -281,6 +316,7 @@ bool collect(const Memory& memory, uintptr_t player, const HandPhase& h, Resolve
     const auto hand = player + hands, web = hand + 0xfa8, item = hand + 0x2988;
     StateObservation<Memory> observed{memory, {}};
     Reader<StateObservation<Memory>, Resolve> reader{observed, resolve};
+    reader.window = window;
     auto& r = reader.r;
     uintptr_t visible = 0, inventory = 0, render = 0, joint = 0, decl = 0, models = 0;
     int count = 0;
@@ -345,7 +381,7 @@ std::optional<ModelClocks> sampleModelClocks(const Memory& memory, uintptr_t pla
 
 template<class Memory, class Resolve>
 std::optional<ModelClockPlan> planModelClocks(const Memory& memory, uintptr_t player, const HandPhase& saved,
-    const ModelClocks& clocks, const HandPhase& live, int64_t anchor, Resolve resolve) {
+    const ModelClocks& clocks, const HandPhase& live, int64_t anchor, Resolve resolve, bool approach = false) {
     using namespace model_clock_detail;
     if (!clocks.seekable || !ready(saved) || !ready(live) || saved.sampled > anchor || anchor > live.sampled ||
         saved.node != live.node || saved.held != live.held || !(*saved.route == *live.route) ||
@@ -356,7 +392,18 @@ std::optional<ModelClockPlan> planModelClocks(const Memory& memory, uintptr_t pl
     ModelClockPlan plan;
     plan.clocks.push_back({player + hands + 0xfa8 + 0x600, live.start, saved.start + delta});
     ModelClocks current;
-    if (!collect(memory, player, live, resolve, current, plan, &clocks, delta, live.sampled - anchor)) return {};
+    const auto advance = live.start - (saved.start + delta);
+    SeekWindow window{live.sampled, advance, advance};
+    const bool forward = approach && advance > 0 && live.sampled == anchor;
+    if (!collect(memory, player, live, resolve, current, plan, &clocks, delta, live.sampled - anchor,
+        nullptr, forward ? &window : nullptr)) return {};
+    if (window.limit < advance) {
+        for (auto& clock : plan.clocks) {
+            if (clock.before - clock.after != advance) return {};
+            clock.after = clock.before - window.limit;
+        }
+        plan.partial = true;
+    }
     return plan;
 }
 }

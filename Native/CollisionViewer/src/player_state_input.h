@@ -73,6 +73,29 @@ struct InputSample {
 };
 static_assert(offsetof(InputSample, buttons) == 16 && offsetof(InputSample, up) == 26);
 
+// One pending continuation, never serialized. Keep the saved game deadline
+// through normal updates, and cancel on a gap or a live press. The time
+// limit bounds unattended input even for a corrupt, far-future deadline.
+struct PendingHold {
+    unsigned slot = 0;
+    int64_t last = 0, due = 0;
+    int mode = 0;
+
+    bool take(int64_t now, int liveMode, bool permitted) {
+        if (!slot) return false;
+        if (!permitted || liveMode != mode || last < 0 || now < last || now - last > 150000 ||
+            (due > last && due - last > 2000000)) {
+            *this = {};
+            return false;
+        }
+        if (now == last) return false;
+        last = now;
+        if (now < due) return false;
+        *this = {};
+        return true;
+    }
+};
+
 struct HoldSession {
     std::optional<bool> requested;
     HeldActions active;

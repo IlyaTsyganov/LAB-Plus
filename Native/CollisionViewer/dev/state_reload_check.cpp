@@ -289,6 +289,220 @@ static void checkModuleActions(const Path& root, Loader& loader, const Ticket& o
         std::memcmp(data, expected.data(), length) == 0, "v14 upgrade changed slots or cleared gallery");
 }
 
+static constexpr uint64_t quickRevision = 74;
+
+static void checkQuickActions(const Path& root, Loader& loader, const Ticket& one, const Ticket& two,
+    unsigned char* data, uint32_t& length) {
+    // Start from the actual v14 export. The current module still owns these ten slots.
+    PlayerStateSession slots;
+    check(data[0] == 14 && Transfer::restore(slots, data, length) && slots.get(8) && slots.get(9) &&
+        slots.get(9)->handPhase && slots.get(9)->abilities && slots.get(9)->abilities->crucible &&
+        !slots.get(9)->abilities->crucible->active && slots.get(10) && !slots.get(10)->quickAction,
+        "v14 import invented a quick action or active Crucible");
+    const std::vector<unsigned char> original(data, data + length);
+    auto timer = *slots.get(8);
+    timer.selection = player11::WeaponSelection{9, 17};
+    auto sword = *slots.get(9);
+    sword.moduleAction.reset();
+    sword.actionDeadlines.reset();
+    sword.selection = player11::WeaponSelection{9, 17};
+    sword.abilities->crucible->token = sword.handPhase->held;
+    auto last = *slots.get(10);
+    last.moduleAction.reset();
+    last.actionDeadlines.reset();
+    last.blade.reset();
+    last.abilities.reset();
+    last.selection = player11::WeaponSelection{17, 9};
+    check(slots.store(8, timer) && slots.store(9, sword) && slots.store(10, last) &&
+        Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 14,
+        "inactive Crucible displaced v14 module clocks");
+
+    // Each occupied slot gains two flags. A quick action adds two IDs, three times and a bool.
+    const auto flagsOnly = length + 2 * 10;
+    constexpr uint32_t quickBytes = 2 * 4 + 3 * 8 + 1;
+    sword.abilities->crucible->active = true;
+    check(slots.store(9, sword) && Transfer::save(slots, data, maxTransferBytes, &length) &&
+        data[0] == 15 && length == flagsOnly, "active Crucible alone did not select v15");
+    sword.abilities->crucible->active = false;
+    last.quickAction = player11::QuickAction{9, 17, last.tick + 10, -1, last.tick + 20, false};
+    check(slots.store(9, sword) && slots.store(10, last) &&
+        Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 15 &&
+        length == flagsOnly + quickBytes, "late quick action alone did not select v15");
+    auto* quick = data + length - quickBytes;
+    auto reject = rejectField(two, data, length);
+    reject(quick - 2, uint8_t{1}, "active Crucible without a snapshot accepted");
+    reject(quick - 2, uint8_t{2}, "invalid Crucible flag accepted");
+    reject(quick - 1, uint8_t{2}, "invalid quick action flag accepted");
+    reject(quick, uint32_t{0}, "empty quick action token accepted");
+    reject(quick + 8, INT64_MAX, "unbounded quick action deadline accepted");
+    reject(quick + 32, uint8_t{2}, "invalid quick action request accepted");
+    check(!resolve(two).copyIn(data, length - 1), "truncated quick action accepted");
+    check(resolve(two).copyOut(data, maxTransferBytes, &length) && length == original.size() &&
+        std::memcmp(data, original.data(), length) == 0, "failed v15 import displaced v14 session");
+
+    timer.quickAction = player11::QuickAction{17, 9, timer.tick + 5, timer.tick - 1, -1, true};
+    sword.abilities->crucible->active = true;
+    check(slots.store(8, timer) && slots.store(9, sword) &&
+        Transfer::save(slots, data, maxTransferBytes, &length) && length == flagsOnly + 2 * quickBytes &&
+        resolve(two).copyIn(data, length), "mixed v15 handoff after malformed imports");
+    const std::vector<unsigned char> expected(data, data + length);
+    const auto clearsBefore = clears;
+    activate(root, one, 31);
+    loader.refresh(services, 31000);
+    const auto& kept = one.revision >= quickRevision ? one : two;
+    check(loader.revision() == kept.revision && clears == clearsBefore &&
+        resolve(kept).copyOut(data, maxTransferBytes, &length) && length == expected.size() &&
+        std::memcmp(data, expected.data(), length) == 0, "v15 rollback changed slots or cleared gallery");
+    activate(root, two, 32);
+    loader.refresh(services, 32000);
+    check(loader.revision() == two.revision && clears == clearsBefore &&
+        resolve(two).copyOut(data, maxTransferBytes, &length) && length == expected.size() &&
+        std::memcmp(data, expected.data(), length) == 0, "v15 upgrade changed slots or cleared gallery");
+
+    PlayerStateSession result;
+    check(Transfer::restore(result, data, length) && result.get(1) && result.get(1)->moduleAction &&
+        !result.get(1)->quickAction && result.get(8) && result.get(8)->quickAction &&
+        result.get(9) && !result.get(9)->quickAction && result.get(9)->abilities &&
+        result.get(9)->abilities->crucible && result.get(9)->abilities->crucible->active &&
+        result.get(10) && !result.get(10)->abilities && result.get(10)->quickAction, "mixed v15 coverage");
+    const auto& inactive = *result.get(8)->quickAction;
+    const auto& equipped = *result.get(10)->quickAction;
+    check(inactive.token == 17 && inactive.primary == 9 && inactive.next == timer.tick + 5 &&
+        inactive.missed == timer.tick - 1 && inactive.switchBack == -1 && inactive.wants &&
+        equipped.token == 9 && equipped.primary == 17 && equipped.next == last.tick + 10 &&
+        equipped.missed == -1 && equipped.switchBack == last.tick + 20 && !equipped.wants,
+        "quick action owner, timers or request changed");
+}
+
+static void checkGalleryRollback(const Path& root, Loader& loader, const Ticket& one, const Ticket& two,
+    uint64_t firstCompatible, uint64_t stamp, const std::vector<unsigned char>& expected,
+    unsigned char* data, uint32_t& length) {
+    const auto clearsBefore = clears;
+    auto swap = [&](const Ticket& request, const Ticket& kept, uint64_t step) {
+        activate(root, request, step);
+        loader.refresh(services, step * 1000);
+        check(loader.revision() == kept.revision && clears == clearsBefore &&
+            resolve(kept).copyOut(data, maxTransferBytes, &length) && length == expected.size() &&
+            std::memcmp(data, expected.data(), length) == 0, "module swap changed slots or cleared gallery");
+    };
+    swap(one, one.revision >= firstCompatible ? one : two, stamp);
+    swap(two, two, stamp + 1);
+}
+
+static constexpr uint64_t poseRevision = 78;
+
+static void checkTemporaryPoses(const Path& root, Loader& loader, const Ticket& one, const Ticket& two,
+    unsigned char* data, uint32_t& length) {
+    PlayerStateSession slots;
+    check(data[0] == 15 && Transfer::restore(slots, data, length) && slots.get(1) &&
+        slots.get(1)->moduleAction && slots.get(8) && slots.get(8)->quickAction &&
+        slots.get(10) && slots.get(10)->quickAction && !slots.get(10)->temporaryPose,
+        "v15 import invented a pose or lost its clocks");
+    const std::vector<unsigned char> original(data, data + length);
+    auto last = *slots.get(10);
+    // Every occupied slot adds a flag, and only the last slot appends a pose.
+    const auto poseOffset = original.size() + 10;
+    auto& pose = last.temporaryPose.emplace();
+    pose.clocks = slots.get(1)->moduleAction->clocks;
+    for (int variant = 0; variant <= 3; ++variant) {
+        pose.variant = variant;
+        pose.clocks.seekable = variant % 2 != 0;
+        check(slots.store(10, last) && Transfer::save(slots, data, maxTransferBytes, &length) &&
+            data[0] == 16 && length > poseOffset + 8, "late pose lost after quick actions");
+        PlayerStateSession decoded;
+        check(Transfer::restore(decoded, data, length) && decoded.get(8) && !decoded.get(8)->temporaryPose &&
+            decoded.get(10) && decoded.get(10)->temporaryPose, "mixed v16 coverage");
+        const auto& restored = *decoded.get(10)->temporaryPose;
+        check(restored.variant == variant && restored.clocks.seekable == pose.clocks.seekable &&
+            restored.clocks.hands.size() == pose.clocks.hands.size() &&
+            restored.clocks.item.size() == pose.clocks.item.size() &&
+            restored.clocks.hands.back().weight == 0 &&
+            restored.clocks.item.front().name == pose.clocks.item.front().name,
+            "temporary pose changed variant or model clocks");
+    }
+    auto inactive = *slots.get(8);
+    inactive.temporaryPose = pose;
+    check(!slots.store(8, inactive), "inactive quick item supplied a pose");
+    inactive.quickAction.reset();
+    check(!slots.store(8, inactive), "pose without quick action accepted");
+
+    auto* variant = data + poseOffset;
+    auto reject = rejectField(two, data, length);
+    reject(variant - 1, uint8_t{2}, "invalid temporary pose presence flag accepted");
+    reject(variant, int32_t{-1}, "negative variant accepted");
+    reject(variant, int32_t{4}, "unknown variant accepted");
+    reject(variant + 4, uint32_t{0}, "empty hand tree accepted");
+    reject(variant + 8, uint32_t{0}, "invalid temporary pose path accepted");
+    reject(data + length - 1, uint8_t{2}, "invalid temporary clock permission accepted");
+    check(!resolve(two).copyIn(data, length - 1), "truncated temporary pose accepted");
+    const std::vector<unsigned char> expected(data, data + length);
+    check(resolve(two).copyIn(data, length), "valid v16 import failed after rejection");
+    last.temporaryPose.reset();
+    check(slots.store(10, last) && Transfer::save(slots, data, maxTransferBytes, &length) &&
+        length == original.size() && std::memcmp(data, original.data(), length) == 0,
+        "removing the only pose changed the v15 format");
+    checkGalleryRollback(root, loader, one, two, poseRevision, 33, expected, data, length);
+}
+
+static constexpr uint64_t attackRevision = 89;
+
+static void checkContinuingAttack(const Path& root, Loader& loader, const Ticket& one, const Ticket& two,
+    unsigned char* data, uint32_t& length) {
+    using player11::HeldActions;
+    PlayerStateSession slots;
+    check(data[0] == 16 && Transfer::restore(slots, data, length) && slots.get(7) &&
+        slots.get(7)->handPhase && slots.get(7)->actionDeadlines && slots.get(10) &&
+        slots.get(10)->temporaryPose && !slots.get(7)->continuingAttack, "v16 attack baseline");
+    // Put the pose before the last slot. Held input alone must still use v16.
+    auto last = *slots.get(7);
+    last.moduleAction.reset();
+    last.selection = player11::WeaponSelection{last.handPhase->held, 0};
+    last.held = HeldActions{HeldActions::attack | HeldActions::forward};
+    check(slots.store(7, *slots.get(10)) && slots.store(10, last) &&
+        Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 16,
+        "attack input alone selected v17");
+    const std::vector<unsigned char> legacy(data, data + length);
+    last.continuingAttack = true;
+    check(slots.store(10, last) && Transfer::save(slots, data, maxTransferBytes, &length) &&
+        data[0] == 17 && length == legacy.size() + 10 && data[length - 1] == 1,
+        "late continuing attack lost after a pose");
+    const std::vector<unsigned char> expected(data, data + length);
+    auto reject = rejectField(two, data, length);
+    reject(data + length - 1, uint8_t{2}, "invalid continuing attack flag accepted");
+    check(!resolve(two).copyIn(data, length - 1), "truncated continuing attack accepted");
+
+    auto bad = last;
+    bad.held.reset();
+    check(!slots.store(10, bad), "continuation without input");
+    bad.held = HeldActions{HeldActions::attack2};
+    check(!slots.store(10, bad), "continuation without primary attack");
+    bad = last;
+    bad.selection.reset();
+    check(!slots.store(10, bad), "continuation without selection");
+    bad.selection = player11::WeaponSelection{last.handPhase->held + 1, 0};
+    check(!slots.store(10, bad), "continuation on a different primary");
+    bad = last;
+    bad.actionDeadlines->token += 1;
+    check(!slots.store(10, bad), "continuation with foreign clocks");
+    bad.actionDeadlines.reset();
+    check(!slots.store(10, bad), "continuation without clocks");
+    bad = last;
+    bad.handPhase.reset();
+    check(!slots.store(10, bad), "continuation without a hand phase");
+
+    check(resolve(two).copyIn(data, length), "valid v17 import failed after rejection");
+    last.continuingAttack = false;
+    check(slots.store(10, last) && Transfer::save(slots, data, maxTransferBytes, &length) &&
+        length == legacy.size() && std::memcmp(data, legacy.data(), length) == 0,
+        "clearing the only continuing attack changed v16");
+    checkGalleryRollback(root, loader, one, two, attackRevision, 35, expected, data, length);
+    PlayerStateSession result;
+    check(Transfer::restore(result, data, length) && result.get(7) && result.get(7)->temporaryPose &&
+        !result.get(7)->continuingAttack && result.get(10) && result.get(10)->continuingAttack &&
+        result.get(10)->held && result.get(10)->held->buttons == last.held->buttons &&
+        !result.input.enabled(), "v17 moved an attack or restored an active input override");
+}
+
 int wmain(int argc, wchar_t** argv) {
     try {
         check(argc == 4, "test requires an isolated folder and two revision tickets");
@@ -754,6 +968,15 @@ int wmain(int argc, wchar_t** argv) {
                             loader.close(services, api);
                             if (two.revision >= 54) {
                                 checkModuleActions(root, loader, one, two, withInput, data.get(), length);
+                                if (two.revision >= quickRevision) {
+                                    checkQuickActions(root, loader, one, two, data.get(), length);
+                                }
+                                if (two.revision >= poseRevision) {
+                                    checkTemporaryPoses(root, loader, one, two, data.get(), length);
+                                }
+                                if (two.revision >= attackRevision) {
+                                    checkContinuingAttack(root, loader, one, two, data.get(), length);
+                                }
                                 loader.close(services, api);
                             }
                         }

@@ -10,6 +10,7 @@
 #include "../src/player_state_charge_seek.h"
 #include "../src/player_state_action_reader.h"
 #include "player_state_idle_checks.h"
+#include "player_state_blend_observer_checks.h"
 #include "player_state_event_checks.h"
 #include "../src/player_state_phase.h"
 #include "../src/player_state_animation.h"
@@ -1247,6 +1248,46 @@ static void handPhaseChecks() {
     expect(!sample(), "wrong hands owner");
 }
 
+static void quickActionChecks() {
+    PlayerStateSession session;
+    auto first = sample();
+    first.angles.z = -.3f;
+    expect(first.valid(), "transient camera roll does not invalidate the player");
+    auto tilted = first;
+    tilted.angles.z = 181.f;
+    expect(!tilted.valid(), "reject non-normalized camera roll");
+    tilted.angles.z = std::numeric_limits<float>::quiet_NaN();
+    expect(!tilted.valid(), "reject invalid camera roll");
+    auto& phase = first.handPhase.emplace();
+    phase.node = 42;
+    phase.held = 9;
+    phase.sampled = phase.updated = first.tick;
+    phase.start = first.tick - 55000;
+    first.selection = player11::WeaponSelection{17, 18};
+    first.quickAction = player11::QuickAction{9, 17, first.tick + 5, -1, 0, false};
+    expect(session.store(1, first), "record the temporary owner separately");
+    const auto later = first.atTick(first.tick + 8765);
+    expect(later.valid() && later.quickAction && later.quickAction->next == later.tick + 5 &&
+        later.quickAction->switchBack == 0 && later.quickAction->missed == -1 &&
+        first.quickAction->next == first.tick + 5, "rebase once and preserve sentinels");
+    first.quickAction->next = first.tick + 3600000001LL;
+    expect(!first.valid(), "reject implausible deadline");
+    first.quickAction->next = 0;
+    first.quickAction->missed = -2;
+    expect(!first.valid(), "reject corrupt past sentinel");
+    first.quickAction->missed = 0;
+    phase.held = 18;
+    expect(!first.valid(), "unrelated item in hand");
+    phase.held = 17;
+    expect(first.valid(), "ordinary primary with cooldown");
+    first.quickAction->token = 17;
+    expect(!first.valid(), "ambiguous temporary item");
+    first.quickAction->token = 9;
+    first.selection->primary = 20;
+    expect(!session.store(1, first) && session.get(1)->quickAction->primary == 17,
+        "do not replace a slot on mismatched primary");
+}
+
 static void phaseSlotChecks() {
     PlayerStateSession session;
     auto first = sample();
@@ -1789,6 +1830,21 @@ static void clipReaderChecks() {
 
 static void heldChecks() {
     using player11::HeldActions;
+    using player11::PendingHold;
+    PendingHold pending{2, 1000000, 1300000, 1};
+    expect(!pending.take(1000000, 1, true) && !pending.take(1100000, 1, true) &&
+        !pending.take(1200000, 1, true) && !pending.take(1299999, 1, true) &&
+        pending.take(1300000, 1, true) && !pending.take(1300001, 1, true),
+        "continuation waits through consecutive updates and fires only once at the saved deadline");
+    for (int reason = 0; reason < 5; ++reason) {
+        pending = {2, 1000000, reason == 4 ? 4000000 : 1005000, 1};
+        const auto now = reason == 0 ? 999999 : reason == 1 ? 1200000 : 1005000;
+        expect(!pending.take(now, reason == 2 ? 0 : 1, reason != 3) && !pending.slot,
+            "clock reversal, gap, changed mode, lost permission or stale deadline cancels continuation");
+    }
+    pending = {1, 1000, -1, 0};
+    expect(!pending.take(1000, 0, true) && pending.take(1001, 0, true),
+        "even a ready action needs a new simulation step after reset");
     constexpr auto mask = HeldActions::weapon | HeldActions::forward;
     expect(HeldActions{mask}.forEquippedItem(false).buttons == HeldActions::forward &&
         HeldActions{mask}.forEquippedItem(true).buttons == mask, "never resume attack or mod on a different owner");
@@ -1860,8 +1916,10 @@ int main() {
     switchChecks();
     selectionChecks();
     handPhaseChecks();
+    blendObserverChecks();
     routeChecks();
     eventQueueChecks(expect);
+    quickActionChecks();
     phaseSlotChecks();
     rapidLoadChecks();
     dashWaitChecks();

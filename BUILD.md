@@ -261,14 +261,17 @@ in `VulkanViewer.log` or run `labplus_state_status`. Activate a previously teste
 revision to roll back. The test runs in a separate process with its own
 activation file and synthetic data. It does not update the running host.
 
-For the current save-state baseline use revisions 54 and 55 or later on a
+For the current save-state baseline use revisions 93 and 94 or later on a
 clean checkout. Older revision numbers in these examples skip newer test cases.
 See the [development handoff](docs/save-states-handoff.ru.md).
-The test exercises mixed slots through schema 14 with new module pairs.
-Use a v13 source (r49–53) and a v14 target (r54 or later) for an upgrade
-test. Two v14 modules also test a compatible rollback with all ten slots.
-The largest synthetic gallery with short names uses 104189 bytes. Long
-names can exceed the host limit. The test verifies rejection without truncation.
+The test exercises mixed slots through schema 17 with current module pairs.
+Historical r54–73 support v14 module clocks, r74 adds v15 temporary actions,
+r78 adds v16 temporary poses and r89 adds v17 accepted input. For an upgrade
+test, use a previously built module with the same host key, for example
+r70 and r93. A compatible pair also tests rollback with all ten slots.
+Long resource names can exceed the host limit. The test verifies rejection
+without truncation. Run the offline report tests from the repository root
+with `python -B -m unittest discover -s Native/CollisionViewer/dev -p test_report.py`.
 
 Optional data check for an extracted 1.1 resource tree, including patch1.
 Run `python -B Tools/PatchAudit/verify_state_modules.py <extracted-root> --self-test --summary`.

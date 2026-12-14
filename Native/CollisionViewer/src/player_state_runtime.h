@@ -16,6 +16,7 @@
 #include "player_state_event_reader.h"
 #include "player_state_report.h"
 #include "player_state_serializer.h"
+#include "player_state_blend_observer.h"
 #include "player_state_action_apply.h"
 #include "player_state_module_action.h"
 #include "player_state_perks.h"
@@ -138,7 +139,7 @@ struct LiveResources {
             const auto& c = *abilities.crucible;
             if (!owned(crucible, c.token) || !same(player + 0x3b2c0, crucible.decl) ||
                 !same(player + judgement + 0x88, player) || !same(player + judgement + 0x78, uint8_t{1}) ||
-                !same(player + judgement + 0x15c, uint8_t{}) || !same(player + judgement + 16, c.maximum) ||
+                !same(player + judgement + 0x15c, uint8_t(c.active)) || !same(player + judgement + 16, c.maximum) ||
                 !same(player + judgement + 0x24, c.pips)) return false;
         }
         if (abilities.punch) {
@@ -236,6 +237,11 @@ static bool readAbilities(const WallMemory& memory, uintptr_t base, const GraphL
             live.crucible = item;
             auto& crucible = abilities.crucible.emplace();
             crucible.token = item.token;
+#if defined(LABPLUS_STATE_MODULE)
+            uint8_t active = 0;
+            if (!memory.get(live.player + judgement + 0x15c, active) || active > 1) return false;
+            crucible.active = active != 0;
+#endif
             if (!memory.get(live.player + judgement + 16, crucible.maximum) ||
                 !memory.get(live.player + judgement + 0x24, crucible.pips)) return false;
         } else if (type == "idInventoryItem" &&
@@ -460,6 +466,11 @@ static std::string capture(const WallMemory& memory, uintptr_t base, const Graph
         !memory.get(player + health + 108, state.maxArmor) ||
         !visitScalars(state, [&](uint32_t offset, auto& value) { return memory.get(player + offset, value); }) ||
         !state.valid()) return "Invalid movement, health or equipment values.";
+    // The engine adds transient roll to physics.viewAngles. Keep the
+    // observed roll in DEV slots. setviewpos accepts only yaw and pitch.
+#if !defined(LABPLUS_STATE_MODULE)
+    if (std::abs(state.angles.z) > .25f) return "Invalid movement, health or equipment values.";
+#endif
     const auto after = readGameTimerClock(memory, base, kProfile11, life.level, flame);
     if (!after.valid || after.ticks != state.tick || !samePlayer(memory, base, life))
         return "Simulation changed during capture.";
@@ -597,13 +608,13 @@ static bool assignQuickSlot(uintptr_t base, uintptr_t item, int slot) {
     }
 }
 
-static bool resetHandsToPrimary(uintptr_t base, uintptr_t player) {
+static bool resetHandsToPrimary(uintptr_t base, uintptr_t player, uintptr_t declaration = 0) {
     // The dispatcher forwards resetToIdle, forceResetAnimWeb, useLastWeapon,
     // useWeapon, useBringup, introBringup. A null declaration uses primary.
     using Reset = void (*)(void*, bool, bool, bool, void*, bool, bool);
     __try {
         reinterpret_cast<Reset>(base + resetHands)(reinterpret_cast<void*>(player + hands),
-            true, true, false, nullptr, false, false);
+            true, true, false, reinterpret_cast<void*>(declaration), false, false);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -1125,10 +1136,10 @@ static bool windupServices(const WallMemory& memory, uintptr_t base, const Graph
         playerCodeMatches(memory, base + 0x199d7e0, 128, 0x2d87b41fbd2e0626ull);
 }
 
-// Clear the previous branch only after the current and saved weapon have
-// both been identified as the same equipped Destroyer Blade. No QuickSlot
-// changes, event-list edits or repeated release/fire commands.
-static SelectionResult interruptCharge(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+// A resting snapshot is also a transition target when the selected item
+// did not change. Resolve the equipped owner for both paths, including a
+// live secondary mode which is deliberately not selectable via quick slots.
+static SelectionResult resetEquipped(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
     const PlayerState& current, const PlayerState& saved, const PlayerStateServices& services) {
     const auto& life = current.life;
     const auto p = life.player;
@@ -1137,6 +1148,42 @@ static SelectionResult interruptCharge(const WallMemory& memory, uintptr_t base,
         decltype(expected) actual{};
         return memory.get(at, actual) && actual == expected;
     };
+    const auto live = sampleHandPhase(memory, p, current.tick);
+    if (!live || !saved.handPhase || !saved.selection || live->queued || live->switching ||
+        live->held != saved.handPhase->held || live->held != saved.selection->primary ||
+        live->updated != current.tick || !handSubwebLayoutMatches(lookup) ||
+        !sameHandSubweb(memory, h + 0xfa8, live->node, saved.handPhase->node)) return SelectionResult::Current;
+    uintptr_t weapon = 0;
+    const auto equipped = p + 0x3458 + 2 * 32;
+    const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+    if (!memory.get(p + rightItem + 8, weapon) || !weapon ||
+        !same(weapon + 0xb0, p) || !same(weapon + 0x48, 0) || !same(weapon + 0x120, uintptr_t{}) ||
+        !same(equipped, live->held) || !same(equipped + 8, weapon) || !same(h + 0x8850, uintptr_t{}) ||
+        !same(h + 0x8860, uintptr_t{}) || !same(h + 0x8c85, uint8_t{}) || !same(p + 0x6470, uintptr_t{}) ||
+        !same(p + 0x6488, -1) || !same(p + 0x648c, 0) || !same(p + 0x64d8, int64_t{-1}) ||
+        !resetCodeMatches(memory, base) || !hudExecutable(base, reinterpret_cast<void*>(base + resetHands)) ||
+        !clock.valid || clock.ticks != current.tick || !samePlayer(memory, base, life) ||
+        !ordinaryGameplay(memory, p) || !gameplayVisible(memory, base, kProfile11) || !labAppAvailable()) {
+        services.log("Player join: reset withheld.");
+        return SelectionResult::Current;
+    }
+    if (!resetHandsToPrimary(base, p)) return SelectionResult::Uncertain;
+    const auto after = sampleHandPhase(memory, p, current.tick);
+    services.log(("Player join: reset node=" + std::to_string(live->node) +
+        " to=" + std::to_string(after ? after->node : -1)).c_str());
+    if (!after || after->held != saved.selection->primary || after->switching || after->queued ||
+        !same(p + rightItem + 8, weapon) || !same(weapon + 0x48, 0) || !samePlayer(memory, base, life))
+        return SelectionResult::Uncertain;
+    return SelectionResult::Reset;
+}
+
+// Clear the previous branch only after the current and saved weapon have
+// both been identified as the same equipped Destroyer Blade. No QuickSlot
+// changes, event-list edits or repeated release/fire commands.
+static SelectionResult interruptCharge(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& current, const PlayerState& saved, const PlayerStateServices& services) {
+    const auto p = current.life.player;
+    const auto h = p + hands;
     const auto live = sampleHandPhase(memory, p, current.tick);
     if (!live || !saved.handPhase || !saved.selection || !saved.blade ||
         !handSubwebLayoutMatches(lookup) || live->held != saved.handPhase->held || live->queued || live->switching ||
@@ -1148,29 +1195,8 @@ static SelectionResult interruptCharge(const WallMemory& memory, uintptr_t base,
     const bool early = live->node == saved.handPhase->node && blade && blade->state == 2 &&
         blade->values.empty() && blade->trigger == 0 && blade->duration < saved.blade->duration;
     if (!early && !staleChargeAction(*live, *saved.handPhase, current.tick)) return SelectionResult::Current;
-    uintptr_t weapon = 0;
-    const auto equipped = p + 0x3458 + 2 * 32;
-    const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
-    if (!blade || blade->token != live->held || !memory.get(p + rightItem + 8, weapon) || !weapon ||
-        !same(weapon + 0xb0, p) || !same(weapon + 0x48, 0) || !same(weapon + 0x120, uintptr_t{}) ||
-        !same(equipped, live->held) || !same(equipped + 8, weapon) || !same(h + 0x8850, uintptr_t{}) ||
-        !same(h + 0x8860, uintptr_t{}) || !same(h + 0x8c85, uint8_t{}) || !same(p + 0x6470, uintptr_t{}) ||
-        !same(p + 0x6488, -1) || !same(p + 0x648c, 0) || !same(p + 0x64d8, int64_t{-1}) ||
-        !resetCodeMatches(memory, base) || !hudExecutable(base, reinterpret_cast<void*>(base + resetHands)) ||
-        !clock.valid || clock.ticks != current.tick || !samePlayer(memory, base, life) ||
-        !ordinaryGameplay(memory, p) || !gameplayVisible(memory, base, kProfile11) || !labAppAvailable()) {
-        services.log(("Player join: reset withheld node=" + std::to_string(live->node) +
-            " blade=" + std::to_string(bool(blade))).c_str());
-        return SelectionResult::Current;
-    }
-    if (!resetHandsToPrimary(base, p)) return SelectionResult::Uncertain;
-    const auto after = sampleHandPhase(memory, p, current.tick);
-    services.log(("Player join: reset node=" + std::to_string(live->node) +
-        " to=" + std::to_string(after ? after->node : -1)).c_str());
-    if (!after || after->held != saved.selection->primary || after->switching || after->queued ||
-        !same(p + rightItem + 8, weapon) || !same(weapon + 0x48, 0) || !samePlayer(memory, base, life))
-        return SelectionResult::Uncertain;
-    return SelectionResult::Reset;
+    if (!blade || blade->token != live->held) return SelectionResult::Current;
+    return resetEquipped(memory, base, lookup, current, saved, services);
 }
 
 static bool restoreWindup(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
@@ -1377,6 +1403,59 @@ static void observeIdle(const WallMemory& memory, uintptr_t base, const GraphLoo
 
 #endif
 
+#if defined(LABPLUS_STATE_MODULE)
+static bool quickLayout(const GraphLookup& lookup) {
+    return resetLayoutMatches(lookup) &&
+        hudField(lookup, "idPlayer", "weaponChainsaw", "idDeclWeapon*", 0x3b2e8, 8) &&
+        hudField(lookup, "idHands", "quickChainsawActiveWeapon", "idInventoryItem*", 0x8808, 8) &&
+        hudField(lookup, "idChainsaw", "syncMeleeWithChainsawStarted", "bool", 0x3c34, 1) &&
+        hudField(lookup, "idPlayer", "nextQuickChainsawTime", timeType, 0x377d8, 8) &&
+        hudField(lookup, "idPlayer", "chainsawSwipeMissedTime", timeType, 0x37800, 8) &&
+        hudField(lookup, "idPlayer", "quickChainsawSwipeSwitchBackTime", timeType, 0x3b3b0, 8) &&
+        hudField(lookup, "idPlayer", "playerWantsChainsaw", "bool", 0x377e0, 1);
+}
+
+static std::optional<QuickAction> readQuick(const WallMemory& memory, uintptr_t base, uintptr_t player,
+    const GraphLookup& lookup, const TimerInventorySnapshot& inventory, const WeaponRoster& roster,
+    const HandPhase& phase) {
+    if (!quickLayout(lookup) || phase.queued || phase.switching) return {};
+    StateObservation<WallMemory> sample{memory, {}};
+    auto same = [&](uintptr_t at, auto expected) {
+        decltype(expected) value{};
+        return sample.get(at, value) && value == expected;
+    };
+    uintptr_t declaration = 0, prior = 0;
+    const auto primary = roster.selected.primary;
+    const auto equipped = roster.resolve(primary);
+    const auto hand = player + hands;
+    if (!equipped || !same(hand + 0x338, player) || !sample.get(hand + 0x8808, prior) ||
+        (prior && prior != equipped) || !same(player + 0x3498, primary) ||
+        !same(player + 0x34a0, equipped) || !sample.get(player + 0x3b2e8, declaration) || !declaration)
+        return {};
+    const TimerInventoryItem* saw = nullptr;
+    for (const auto& item : inventory.items) {
+        if (item.decl != declaration || item.owner != player || !item.count || !item.mapAllowed) continue;
+        if (saw) return {};
+        saw = &item;
+    }
+    uintptr_t vt = 0;
+    if (!saw || saw->count <= 0 || !saw->address || !saw->slot || !same(saw->slot, saw->token) ||
+        !same(saw->slot + 8, saw->address) || !sample.get(saw->address, vt) ||
+        readEntityClass(memory, vt, base, kProfile11) != "idChainsaw" ||
+        !same(saw->address + 0x38, declaration) || !same(saw->address + 0xb0, player) ||
+        !same(saw->address + 0x3c34, uint8_t{}) || phase.held != (prior ? saw->token : primary) ||
+        !same(player + rightItem, phase.held) || !same(player + rightItem + 8, prior ? saw->address : equipped))
+        return {};
+    QuickAction out{saw->token, primary};
+    uint8_t wants = 0;
+    if (!sample.get(player + 0x377d8, out.next) || !sample.get(player + 0x37800, out.missed) ||
+        !sample.get(player + 0x3b3b0, out.switchBack) || !sample.get(player + 0x377e0, wants) ||
+        wants > 1 || !out.valid(phase.sampled) || !sample.unchanged()) return {};
+    out.wants = wants != 0;
+    return out;
+}
+#endif
+
 static void captureHands(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
     PlayerState& current) {
     // All observations borrow the live owner only for this callback.
@@ -1395,6 +1474,12 @@ static void captureHands(const WallMemory& memory, uintptr_t base, const GraphLo
             const auto inventory = readTimerInventory(memory, current.life.player, lookup);
             const auto roster = readWeapons(memory, base, current.life.player, inventory, lookup);
             if (roster && roster->matches(*phase)) current.selection = roster->selected;
+#if defined(LABPLUS_STATE_MODULE)
+            if (roster) {
+                current.quickAction = readQuick(memory, base, current.life.player, lookup, inventory, *roster, *phase);
+                if (current.quickAction) current.selection = roster->selected;
+            }
+#endif
         }
 #if defined(LABPLUS_STATE_MODULE)
         if (phase) {
@@ -1414,6 +1499,7 @@ static void captureHands(const WallMemory& memory, uintptr_t base, const GraphLo
             current.blade.reset();
             phase.reset();
             current.selection.reset();
+            current.quickAction.reset();
         }
     }
 }
@@ -1584,6 +1670,354 @@ static bool activateOwnedPerk(uintptr_t base, uintptr_t player, uintptr_t perk) 
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+static std::optional<int> temporaryVariant(const WallMemory& memory, const GraphLookup& lookup,
+    uintptr_t player, const HandPhase& h) {
+    constexpr auto subweb = "idIndex < short , idAnimWeb::invalidSubWebIndex_t , - 1 >";
+    constexpr auto state = "idIndex < short , idAnimWeb::invalidStateIndex_t , - 1 >";
+    if (!h.route || !graphRouteLayoutMatches(lookup) ||
+        !hudField(lookup, "idHands", "chainsawQuickWebIndex", subweb, 0x87d0, 2) ||
+        !hudField(lookup, "idHands", "chainsawQuickStateIndex", state, 0x87d2, 2) ||
+        !hudField(lookup, "idAnimWebHands", "chainsawFailedAnimSelect", "float", 0x940, 4))
+        return {};
+    const auto hand = player + hands;
+    int16_t web = -1, action = -1;
+    float variant = -1;
+    if (!memory.get(hand + 0x87d0, web) || web < 0 || !memory.get(hand + 0x87d2, action) || action < 0 ||
+        !memory.get(hand + 0xfa8 + 0x940, variant) || !(variant >= 0 && variant <= 3) ||
+        variant != float(int(variant))) return {};
+    for (const auto& event : h.route->events)
+        if (event.subWeb == web && event.state == action) return int(variant);
+    return {};
+}
+
+static void captureTemporaryPose(const WallMemory& memory, const GraphLookup& lookup, PlayerState& current) {
+    if (!current.quickAction || current.quickAction->wants || !current.handPhase ||
+        current.handPhase->held != current.quickAction->token || !modelClockLayoutMatches(lookup)) return;
+    const auto player = current.life.player;
+    const auto& h = *current.handPhase;
+    const auto variant = temporaryVariant(memory, lookup, player, h);
+    if (!variant) return;
+    auto resolve = [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); };
+    const auto clocks = sampleModelClocks(memory, player, h, resolve);
+    if (clocks && variant == temporaryVariant(memory, lookup, player, h))
+        current.temporaryPose = TemporaryPose{*variant, *clocks};
+}
+
+// This is the hands-only request issued AFTER the game has resolved a miss.
+// It cannot choose a target. Use the return item from this tick's inventory.
+// A refused request releases that borrowed reference just like the caller.
+static std::optional<bool> requestTemporaryPose(uintptr_t base, uintptr_t player, uintptr_t primary, int variant) {
+    using Queue = bool (*)(void*, const char*, int, int);
+    const auto hand = player + hands;
+    auto* const prior = reinterpret_cast<void* volatile*>(hand + 0x8808);
+    auto* const item = reinterpret_cast<void*>(primary);
+    __try {
+        if (InterlockedCompareExchangePointer(prior, item, nullptr) != nullptr) return false;
+        if (reinterpret_cast<Queue>(base + 0x1657d30)(reinterpret_cast<void*>(hand),
+            reinterpret_cast<const char*>(base + 0x298ec78), 0x53c, variant)) return true;
+        if (InterlockedCompareExchangePointer(prior, nullptr, item) != item) return {};
+        return false;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return {};
+    }
+}
+
+static WriteResult applyModelTimes(const WallMemory& memory, const ModelClockPlan& clocks) {
+    WindupPlan plan;
+    for (const auto& field : clocks.clocks) plan.add(field.address, field.before, field.after);
+    if (plan.edits.empty()) return WriteResult::Confirmed;
+    return applyWindup(plan, [&](const WindupEdit& edit, int64_t expected) {
+        int64_t value = 0;
+        return writableScalar(edit.at, 8) && memory.get(edit.at, value) && value == expected;
+    }, exchangeWindup);
+}
+
+static ModuleSelection prepareQuick(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& current, const PlayerState& saved, PlayerStateSession& session,
+    const PlayerStateServices& services) {
+    if (!saved.temporaryPose || !saved.quickAction || !saved.handPhase || !saved.selection)
+        return ModuleSelection::Ready;
+    const auto& pose = *saved.temporaryPose;
+    const auto& q = *saved.quickAction;
+    const auto player = current.life.player;
+    if (q.wants || !pose.valid(*saved.handPhase, q) || !quickLayout(lookup) ||
+        !modelClockLayoutMatches(lookup) || !ordinaryGameplay(memory, player) ||
+        !samePlayer(memory, base, current.life) || !gameplayVisible(memory, base, kProfile11) ||
+        !labAppAvailable() || !services.idle()) return ModuleSelection::Cancelled;
+    PlayerState now;
+    now.life = current.life;
+    now.tick = current.tick;
+    captureHands(memory, base, lookup, now);
+    if (!now.handPhase || !now.quickAction || now.quickAction->wants || now.quickAction->token != q.token)
+        return session.quickSent ? ModuleSelection::Waiting : ModuleSelection::Cancelled;
+    const auto& phase = *now.handPhase;
+    if (phase.held == q.token) {
+        if (now.quickAction->primary == q.primary && saved.handPhase->node == phase.node &&
+            temporaryVariant(memory, lookup, player, phase) == pose.variant) {
+            // The first sample can still contain the outgoing blend. Wait
+            // for the engine to finish binding both model trees.
+            if (session.quickSent) {
+                if (!model_clock_detail::ready(phase)) return ModuleSelection::Waiting;
+                auto resolve = [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); };
+                const auto clocks = planModelClocks(memory, player, *saved.handPhase, pose.clocks,
+                    phase, current.tick, resolve, true);
+                if (clocks && clocks->partial) {
+                    const auto time = readGameTimerClock(memory, base, kProfile11, current.life.level, flame);
+                    if (!time.valid || time.ticks != current.tick || !idleCodeMatches(memory, base, lookup) ||
+                        !samePlayer(memory, base, current.life)) return ModuleSelection::Cancelled;
+                    const auto result = applyModelTimes(memory, *clocks);
+                    if (result == WriteResult::Uncertain) return ModuleSelection::Uncertain;
+                    if (result != WriteResult::Confirmed) return ModuleSelection::Cancelled;
+                    return ModuleSelection::Waiting;
+                }
+                if (!clocks && phase.elapsed() <= saved.handPhase->elapsed()) return ModuleSelection::Waiting;
+            }
+            return ModuleSelection::Ready;
+        }
+        return session.quickSent ? ModuleSelection::Waiting : ModuleSelection::Cancelled;
+    }
+    if (session.quickSent) return ModuleSelection::Waiting;
+    if (!saved.handPhase->route || !pose.clocks.seekable) return ModuleSelection::Unavailable;
+    if (session.placed() ||
+        !playerCodeMatches(memory, base + 0x1719529, 31, 0x1b782a671c5a38b7ull) ||
+        !playerCodeMatches(memory, base + 0x1719665, 48, 0x94753c853d5ffc64ull) ||
+        !playerCodeMatches(memory, base + 0x1657d30, 752, 0x7653e89340edc80aull) ||
+        !playerCodeMatches(memory, base + 0x165c6dc, 220, 0x70f55a02e31d36edull) ||
+        !playerCodeMatches(memory, base + 0x1648bf9, 86, 0x54034c93f8745d60ull) ||
+        !hudExecutable(base, reinterpret_cast<void*>(base + 0x1657d30)))
+        return ModuleSelection::Cancelled;
+    const auto roster = readWeapons(memory, base, player, readTimerInventory(memory, player, lookup), lookup);
+    if (!roster || !roster->resolve(q.primary) || !selectionCodeMatches(memory, base))
+        return ModuleSelection::Cancelled;
+    if (phase.held != q.primary) {
+        const auto result = interruptSwitch(memory, base, lookup, current, *roster, *saved.selection, {});
+        if (result == SelectionResult::Uncertain) return ModuleSelection::Uncertain;
+        return result == SelectionResult::Reset ? ModuleSelection::Waiting : ModuleSelection::Cancelled;
+    }
+    const auto clock = readGameTimerClock(memory, base, kProfile11, current.life.level, flame);
+    const auto at = player + hands + 0x8808;
+    if (!clock.valid || clock.ticks != current.tick || (at & 7) || !writableScalar(at, 8))
+        return ModuleSelection::Cancelled;
+    // A temporary hand owner doesn't switch quick slots. A previous status
+    // can still impose its own nextWeaponCanChangeTime after it has left.
+    uintptr_t next = 0, queued = 0, pending = 0;
+    int slot = 0;
+    if (phase.pathSize || phase.pathIndex != -1 || phase.updated != current.tick ||
+        !memory.get(player + hands + 0x8850, next) || next || !memory.get(player + hands + 0x8860, queued) ||
+        queued || !memory.get(player + 0x6470, pending) || pending ||
+        !memory.get(player + 0x6488, slot) || slot != -1) return ModuleSelection::Waiting;
+    const auto sent = requestTemporaryPose(base, player, roster->resolve(q.primary), pose.variant);
+    if (!sent) return ModuleSelection::Uncertain;
+    if (!*sent) return ModuleSelection::Cancelled;
+    session.waitForQuick(GetTickCount64(), saved.handPhase->elapsed());
+    services.log("Player quick: queued hand motion.");
+    return ModuleSelection::Waiting;
+}
+
+static WriteResult restorePoseClocks(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& saved, int64_t tick) {
+    const auto player = saved.life.player;
+    PlayerState now;
+    now.life = saved.life;
+    now.tick = tick;
+    captureHands(memory, base, lookup, now);
+    if (!saved.temporaryPose || !saved.handPhase || !now.handPhase || !now.quickAction ||
+        !now.selection || !saved.selection || now.selection->primary != saved.selection->primary ||
+        !modelClockLayoutMatches(lookup) || !idleCodeMatches(memory, base, lookup))
+        return WriteResult::Refused;
+    auto resolve = [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); };
+    const auto clocks = planModelClocks(memory, player, *saved.handPhase,
+        saved.temporaryPose->clocks, *now.handPhase, tick, resolve);
+    if (!clocks) return WriteResult::Refused;
+    const auto clock = readGameTimerClock(memory, base, kProfile11, saved.life.level, flame);
+    if (!clock.valid || clock.ticks != tick || !labAppAvailable() || !samePlayer(memory, base, saved.life) ||
+        !ordinaryGameplay(memory, player) || !gameplayVisible(memory, base, kProfile11)) return WriteResult::Refused;
+    return applyModelTimes(memory, *clocks);
+}
+
+// Restore the primary through the engine's own temporary-item cleanup.
+// The saved token is never converted to an address without a fresh roster.
+static bool returnQuickItem(uintptr_t base, uintptr_t player) {
+    using Return = void (*)(void*);
+    __try {
+        reinterpret_cast<Return>(base + 0x165b6c0)(reinterpret_cast<void*>(player + hands));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+static ModuleSelection leaveQuick(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& current, const PlayerState& saved) {
+    const auto player = current.life.player;
+    uintptr_t prior = 0;
+    if (!quickLayout(lookup) || !memory.get(player + hands + 0x8808, prior) || !prior)
+        return ModuleSelection::Ready;
+    const auto phase = sampleHandPhase(memory, player, current.tick);
+    const auto inventory = readTimerInventory(memory, player, lookup);
+    const auto roster = readWeapons(memory, base, player, inventory, lookup);
+    if (!phase || !roster) return ModuleSelection::Cancelled;
+    const auto quick = readQuick(memory, base, player, lookup, inventory, *roster, *phase);
+    if (!quick || quick->wants || phase->held != quick->token) return ModuleSelection::Cancelled;
+    if (saved.quickAction && saved.handPhase && saved.handPhase->held == quick->token &&
+        saved.quickAction->primary == quick->primary && (!saved.temporaryPose ||
+        temporaryVariant(memory, lookup, player, *saved.handPhase) == saved.temporaryPose->variant))
+        return ModuleSelection::Ready;
+    const auto clock = readGameTimerClock(memory, base, kProfile11, current.life.level, flame);
+    if (!playerCodeMatches(memory, base + 0x165b6c0, 50, 0xb578a7a633c4afd7ull) ||
+        !playerCodeMatches(memory, base + 0x16440a0, 358, 0xb9a9a54164596eb9ull) ||
+        !playerCodeMatches(memory, base + 0x16c66f1, 20, 0x444dfd4f49152bd3ull) ||
+        !hudExecutable(base, reinterpret_cast<void*>(base + 0x165b6c0)) ||
+        !resetCodeMatches(memory, base) || !hudExecutable(base, reinterpret_cast<void*>(base + resetHands)) ||
+        !clock.valid || clock.ticks != current.tick || !labAppAvailable() || !samePlayer(memory, base, current.life) ||
+        !ordinaryGameplay(memory, player) || !gameplayVisible(memory, base, kProfile11))
+        return ModuleSelection::Cancelled;
+    if (!returnQuickItem(base, player) || !memory.get(player + hands + 0x8808, prior) || prior ||
+        !resetHandsToPrimary(base, player)) return ModuleSelection::Uncertain;
+    const auto after = sampleHandPhase(memory, player, current.tick);
+    if (!after || after->held != quick->primary || after->switching || after->queued)
+        return ModuleSelection::Uncertain;
+    return ModuleSelection::Ready;
+}
+
+static WriteResult restoreQuickTime(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& target) {
+    if (!target.quickAction || !target.handPhase || !target.selection || target.quickAction->wants)
+        return WriteResult::Refused;
+    const auto player = target.life.player;
+    const auto& wanted = *target.quickAction;
+    const auto phase = sampleHandPhase(memory, player, target.tick);
+    const auto inventory = readTimerInventory(memory, player, lookup);
+    const auto roster = readWeapons(memory, base, player, inventory, lookup);
+    if (!phase || !roster || phase->held != target.handPhase->held) return WriteResult::Refused;
+    const auto now = readQuick(memory, base, player, lookup, inventory, *roster, *phase);
+    if (!now || now->wants || now->token != wanted.token || now->primary != wanted.primary ||
+        !samePlayer(memory, base, target.life) || !ordinaryGameplay(memory, player) ||
+        !gameplayVisible(memory, base, kProfile11)) return WriteResult::Refused;
+    WindupPlan plan;
+    plan.add(player + 0x377d8, now->next, wanted.next);
+    plan.add(player + 0x37800, now->missed, wanted.missed);
+    plan.add(player + 0x3b3b0, now->switchBack, wanted.switchBack);
+    if (plan.edits.empty()) return WriteResult::Confirmed;
+    const auto clock = readGameTimerClock(memory, base, kProfile11, target.life.level, flame);
+    if (!clock.valid || clock.ticks != target.tick || !labAppAvailable()) return WriteResult::Refused;
+    return applyWindup(plan, [&](const WindupEdit& edit, int64_t expected) {
+        int64_t value = 0;
+        return writableScalar(edit.at, 8) && memory.get(edit.at, value) && value == expected;
+    }, exchangeWindup);
+}
+
+// The status effect owns both the active bit and the return item. Never
+// synthesize its meter flag, the input edge or a reference to the effect.
+static std::optional<bool> requestStatus(uintptr_t base, uintptr_t player, bool enable) {
+    using Call = bool (*)(void*);
+    auto* owner = reinterpret_cast<void*>(player);
+    __try {
+        if (!reinterpret_cast<Call>(base + 0x1736dc0)(owner)) return false;
+        return reinterpret_cast<Call>(base + (enable ? 0x17307a0 : 0x1731730))(owner);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return {};
+    }
+}
+
+static ModuleSelection prepareStatus(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& current, const PlayerState& saved, const LiveResources& live, PlayerStateSession& session,
+    const PlayerStateServices& services) {
+    const auto player = current.life.player;
+    const bool active = current.abilities && current.abilities->crucible && current.abilities->crucible->active;
+    const bool targetActive = saved.abilities && saved.abilities->crucible && saved.abilities->crucible->active;
+    if (!active && !targetActive && !session.statusWait) return ModuleSelection::Ready;
+    if (!current.abilities || !current.abilities->crucible || !saved.abilities || !saved.abilities->crucible ||
+        !resetLayoutMatches(lookup) || !selectionCodeMatches(memory, base) ||
+        !live.abilitiesBound(memory, *current.abilities) || !samePlayer(memory, base, current.life) ||
+        !labAppAvailable() || !ordinaryGameplay(memory, player) || !gameplayVisible(memory, base, kProfile11))
+        return ModuleSelection::Cancelled;
+    const auto token = current.abilities->crucible->token;
+    const auto phase = sampleHandPhase(memory, player, current.tick);
+    const auto roster = readWeapons(memory, base, player, readTimerInventory(memory, player, lookup), lookup);
+    if (!phase || !roster) return ModuleSelection::Cancelled;
+    const auto& slot = roster->selected;
+    const bool aligned = !phase->queued && !phase->switching && slot.primary == phase->held &&
+        (phase->held == token) == active;
+    if (active && targetActive && aligned && !session.statusWait && saved.selection &&
+        saved.selection->primary == token && slot.previous != saved.selection->previous) {
+        if (!roster->resolve(saved.selection->previous)) return ModuleSelection::Cancelled;
+        session.changeReturn = true;
+    }
+    const bool wanted = targetActive && !session.changeReturn;
+    uintptr_t nextHand = 0;
+    const bool incoming = wanted && phase->switching && slot.primary != token &&
+        saved.selection && slot.primary == saved.selection->previous &&
+        memory.get(player + hands + 0x8850, nextHand) && nextHand == live.crucible.address;
+    if (session.statusSent && active == wanted && !phase->queued &&
+        (wanted ? slot.primary == token || incoming : slot.primary != token && roster->resolve(slot.primary)) &&
+        (phase->switching || (wanted && phase->pathSize)) && resetCodeMatches(memory, base) &&
+        hudExecutable(base, reinterpret_cast<void*>(base + resetHands))) {
+        if (!resetHandsToPrimary(base, player, incoming ? live.crucible.decl : 0)) return ModuleSelection::Uncertain;
+        session.statusSent = false;
+        services.log("Player status: rebound primary.");
+        return ModuleSelection::Waiting;
+    }
+    if (active == wanted && aligned) {
+        if (session.statusWait) {
+            const bool reenter = session.changeReturn;
+            session.statusConfirmed(GetTickCount64());
+            services.log("Player status: confirmed.");
+            if (reenter) return ModuleSelection::Waiting;
+        }
+        return ModuleSelection::Ready;
+    }
+    if (session.placed()) return ModuleSelection::Cancelled;
+    session.waitForStatus(GetTickCount64());
+    if (!aligned || session.statusSent || current.tick < session.retryStatusAt) return ModuleSelection::Waiting;
+    if (wanted && (!saved.selection || saved.selection->primary != token || !saved.selection->previous ||
+        !roster->resolve(saved.selection->previous) || saved.abilities->crucible->current <= 0))
+        return ModuleSelection::Cancelled;
+    if (!playerCodeMatches(memory, base + 0x173ce03, 79, 0x12ecc2f7f28ea0e5ull) ||
+        !playerCodeMatches(memory, base + 0x1736dc0, 107, 0xd2bdcc5bf058327eull) ||
+        !playerCodeMatches(memory, base + 0x17307a0, 526, 0xedbeb7172737023eull) ||
+        !playerCodeMatches(memory, base + 0x1731730, 144, 0x380753a9f0158df2ull) ||
+        !hudExecutable(base, reinterpret_cast<void*>(base + 0x1736dc0)) ||
+        !hudExecutable(base, reinterpret_cast<void*>(base + (wanted ? 0x17307a0 : 0x1731730))))
+        return ModuleSelection::Cancelled;
+    if (wanted && slot.primary != saved.selection->previous) {
+        const auto result = interruptSwitch(memory, base, lookup, current, *roster,
+            {saved.selection->previous, slot.primary}, {});
+        if (result == SelectionResult::Uncertain) return ModuleSelection::Uncertain;
+        if (result != SelectionResult::Reset) return ModuleSelection::Cancelled;
+        return ModuleSelection::Waiting;
+    }
+    const auto clock = readGameTimerClock(memory, base, kProfile11, current.life.level, flame);
+    if (!clock.valid || clock.ticks != current.tick || !services.idle()) return ModuleSelection::Cancelled;
+    // Activation consults the current meter. Stage just this one scalar if
+    // the last charge was spent. Revert it if the engine refuses entry.
+    const auto at = player + judgement + 8;
+    const auto before = current.abilities->crucible->current;
+    const auto charge = saved.abilities->crucible->current;
+    const bool refill = wanted && before == 0;
+    auto exchange = [&](float from, float to) {
+        WindupEdit edit{at, 0, 0, sizeof(float)};
+        std::memcpy(&edit.before, &from, sizeof(from));
+        std::memcpy(&edit.after, &to, sizeof(to));
+        return !(at & 3) && writableScalar(at, 4) && exchangeWindup(edit, edit.before, edit.after);
+    };
+    if (refill && !exchange(before, charge)) return ModuleSelection::Cancelled;
+    const auto requested = requestStatus(base, player, wanted);
+    if (!requested || !*requested) {
+        if (refill && !exchange(charge, before)) return ModuleSelection::Uncertain;
+        if (!requested) return ModuleSelection::Uncertain;
+        uint8_t observed = 0;
+        if (!wanted || !memory.get(player + judgement + 0x15c, observed) || observed)
+            return ModuleSelection::Cancelled;
+        if (!session.retryStatusAt) services.log("Player status: waiting for native reactivation.");
+        session.retryStatusAt = current.tick + 32000;
+        return ModuleSelection::Waiting;
+    }
+    session.statusSent = true;
+    services.log(wanted ? "Player status: requested entry." : "Player status: requested exit.");
+    return ModuleSelection::Waiting;
 }
 
 // Read the family back independently on the next simulation update. Restore
@@ -2036,6 +2470,9 @@ static void auditFrame(const WallMemory& memory, uintptr_t base, const GraphLook
     const auto anchor = before ? tick : op.applied < 0 ? saved.tick : op.applied;
     services.log((prefix + loss::compare(saved, live, anchor) + " actionSample=" + action +
         " serializer=" + serializer).c_str());
+    if (!before && (step <= 1 || step == 10 || step == 60))
+        services.log((op.prefix("pose") + "step=" + std::to_string(step) + " " +
+            describeBlend(memory, live.life.player, lookup, tick)).c_str());
     if (!step || op.applied < 0) return;
 
     // Retain the original clock-only summary for comparisons with older logs.
@@ -2229,6 +2666,32 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         const bool refreshAmmo = session.ammoRefreshPending();
         const auto observed = session.takeObservation(clock.valid ? clock.ticks : -1);
 #if defined(LABPLUS_STATE_MODULE)
+        auto& pendingHold = session.resumeAttack;
+        if (pendingHold.slot && (!clock.valid || clock.ticks != pendingHold.last ||
+            session.hasRequest() || !session.input.enabled())) {
+            const auto* snapshot = session.get(pendingHold.slot);
+            LiveAction item;
+            InputFrame frame;
+            bool permitted = false;
+            if (clock.valid && profile == &kProfile11 && api.findClass && services.idle() &&
+                !session.hasRequest() && !session.pending() && !session.blocked() && session.input.enabled() &&
+                session.playback.slot == pendingHold.slot && snapshot && snapshot->continuingAttack &&
+                snapshot->actionDeadlines && ordinaryGameplay(memory, life.player) &&
+                gameplayVisible(memory, base, kProfile11) && frame.read(memory, base, life) && frame.capture() &&
+                !((frame.raw.buttons | frame.processed.buttons | frame.generated.buttons) & HeldActions::attack) &&
+                !readAction(memory, base, lookup, life.player, snapshot->actionDeadlines->token, item)) {
+                const auto identity = item.identity(memory, lookup);
+                permitted = identity && identity->sameItem(*snapshot->actionDeadlines) && item.sample.allowed &&
+                    item.sample.canShoot && !item.sample.inhibited[0] && !item.sample.release[0] &&
+                    !item.sample.attackInput;
+            }
+            if (pendingHold.take(clock.ticks, item.sample.mode, permitted)) {
+                session.input.active.buttons |= HeldActions::attack;
+                session.input.first = true;
+                session.input.outcome = "pending";
+                services.log("Player input: resumed saved hold after native release.");
+            }
+        }
         if (observed && clock.valid && refreshAmmo && session.playback.slot == observed &&
             session.playback.anchor < clock.ticks && clock.ticks - session.playback.anchor <= 150000 &&
             !session.hasRequest() && !session.pending() && !session.blocked() && profile == &kProfile11 &&
@@ -2346,6 +2809,8 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     if (session.blocked()) return reply("Previous restore uncertain. Reload the level first.");
     if (session.expired(GetTickCount64())) {
 #if defined(LABPLUS_STATE_MODULE)
+        if (session.quickSent) return reply("Temporary hand pose timed out.");
+        if (session.statusWait) return reply("Temporary item transition timed out.");
         if (session.perkSwitch.active())
             return reply("Module change unconfirmed. Position and held actions not applied.");
 #endif
@@ -2406,6 +2871,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         captureHands(memory, base, lookup, current);
         current.world = sampleWorld(memory, base, lookup, current.life.level, current.tick);
 #if defined(LABPLUS_STATE_MODULE)
+        captureTemporaryPose(memory, lookup, current);
         const auto& phase = current.handPhase;
         const char* moduleStatus = "missing.selection";
         if (phase && current.selection && current.selection->primary == phase->held &&
@@ -2415,6 +2881,10 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                 moduleStatus = error;
             } else {
                 current.actionDeadlines = item.deadlines(memory, lookup, current.tick);
+                current.continuingAttack = current.actionDeadlines && current.held &&
+                    (current.held->buttons & HeldActions::attack) && item.sample.attackInput &&
+                    item.sample.canShoot && item.sample.allowed && !item.sample.release[0] &&
+                    !item.sample.inhibited[0];
                 moduleStatus = captureModule(memory, lookup, item, current);
             }
         }
@@ -2476,7 +2946,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     }
     const bool compatible = saved->compatible(current);
 #if defined(LABPLUS_STATE_MODULE)
-    if (!compatible || (!session.placed() && !session.waitingForDash() && !session.perkSwitch.active())) {
+    if (!compatible || (!session.placed() && !session.waitingForDash() && !session.perkSwitch.active() && !session.statusWait && !session.quickSent)) {
         services.log((audit.prefix("check") + "tick=" + std::to_string(current.tick) +
             (compatible ? " player=compatible " : " player=incompatible ") +
             "coverage=" + loss::coverage(*saved)).c_str());
@@ -2503,6 +2973,20 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         services.log(("Player state: " + label + " dash exit confirmed.").c_str());
     }
 #if defined(LABPLUS_STATE_MODULE)
+    const auto quick = session.quickSent ? ModuleSelection::Ready : leaveQuick(memory, base, lookup, current, *saved);
+    if (quick == ModuleSelection::Uncertain)
+        return reply("Temporary item return uncertain. Reload the level before retrying.", true);
+    if (quick == ModuleSelection::Cancelled) return reply("Temporary item owner unavailable. Load cancelled.");
+    const auto status = prepareStatus(memory, base, lookup, current, *saved, live, session, services);
+    if (status == ModuleSelection::Waiting) return;
+    if (status == ModuleSelection::Uncertain)
+        return reply("Status change uncertain. Reload the level before retrying.", true);
+    if (status == ModuleSelection::Cancelled) return reply("Cannot verify temporary item. Load cancelled.");
+    const auto transient = prepareQuick(memory, base, lookup, current, *saved, session, services);
+    if (transient == ModuleSelection::Uncertain)
+        return reply("Hand binding uncertain. Reload the level before retrying.", true);
+    if (transient == ModuleSelection::Waiting) return;
+    if (transient == ModuleSelection::Cancelled) return reply("Cannot verify temporary pose. Load cancelled.");
     const auto module = prepareModule(memory, base, lookup, current, *saved, session, services);
     if (module == ModuleSelection::Uncertain)
         return reply("Module change uncertain. Reload the level before retrying.", true);
@@ -2614,7 +3098,35 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             windupServices(memory, base, lookup) && inputLayoutMatches(lookup) && inputCodeMatches(memory, base);
         if (resumeCharge && selection == SelectionResult::Current)
             selection = interruptCharge(memory, base, lookup, current, *saved, services);
+        if (selection == SelectionResult::Current && sameAction && !resumeCharge && saved->selection &&
+            savedIdle(*saved->selection, saved->handPhase) && saved->actionDeadlines && equipped.bound(memory) &&
+            (!saved->held || !(saved->held->buttons & HeldActions::weapon))) {
+            const auto prior = sampleHandPhase(memory, live.player, current.tick);
+            if (prior && prior->node != saved->handPhase->node)
+                selection = resetEquipped(memory, base, lookup, current, *saved, services);
+        }
         if (selection == SelectionResult::Instant && saved->actionDeadlines) session.pendingItem = slot;
+        const bool temporary = target.quickAction && target.handPhase &&
+            target.handPhase->held == target.quickAction->token;
+        bool poseConfirmed = false, quickConfirmed = false;
+        if (target.quickAction && selection != SelectionResult::Uncertain) {
+            const auto pose = saved->temporaryPose
+                ? restorePoseClocks(memory, base, lookup, *saved, current.tick) : WriteResult::Confirmed;
+            if (saved->temporaryPose) {
+                if (pose == WriteResult::Uncertain)
+                    return reply("Pose clock rollback uncertain. Reload the level before retrying.", true);
+                poseConfirmed = pose == WriteResult::Confirmed;
+                services.log(poseConfirmed ? "Player quick: pose aligned." :
+                    "Player quick: pose clocks skipped.");
+            }
+            const auto time = pose == WriteResult::Confirmed
+                ? restoreQuickTime(memory, base, lookup, target) : WriteResult::Refused;
+            if (time == WriteResult::Uncertain)
+                return reply("Quick action timer rollback uncertain. Reload the level before retrying.", true);
+            quickConfirmed = time == WriteResult::Confirmed;
+            services.log(quickConfirmed ? "Player quick: clocks confirmed." :
+                "Player quick: clocks skipped.");
+        }
         const auto deadlines = restoreActionDeadlines(memory, base, lookup, target, selection, current.tick);
         if (deadlines == WriteResult::Uncertain)
             return reply("Player applied. Action timer rollback uncertain. Reload the level before retrying.", true);
@@ -2635,9 +3147,23 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             auto held = saved->held;
 #if defined(LABPLUS_STATE_MODULE)
             if (held) held = held->forEquippedItem(sameAction);
+            if (held && (held->buttons & HeldActions::attack) && equipped.sample.release[0]) {
+                // A reset may need one natural button-up step before the
+                // engine accepts the saved hold. Never clear the live latch.
+                held->buttons &= ~HeldActions::attack;
+                if (saved->continuingAttack && deadlines == WriteResult::Confirmed && target.actionDeadlines) {
+                    const auto mode = equipped.sample.mode;
+                    session.resumeAttack = {slot, current.tick, target.actionDeadlines->fireAt[mode], mode};
+                }
+            }
 #endif
             if (inputLayoutMatches(lookup) && inputCodeMatches(memory, base)) session.input.begin(held);
-            else session.input.clear("unsupported layout");
+            else {
+                session.input.clear("unsupported layout");
+#if defined(LABPLUS_STATE_MODULE)
+                session.resumeAttack = {};
+#endif
+            }
 #if defined(LABPLUS_STATE_MODULE)
             if (resumeCharge && (session.input.active.buttons & HeldActions::mod) && !session.windup.slot &&
                 (selection == SelectionResult::Current || selection == SelectionResult::Instant ||
@@ -2674,13 +3200,17 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         const auto clockResult = !deadlines ? "skipped" : *deadlines == WriteResult::Confirmed ? "confirmed" :
             *deadlines == WriteResult::RolledBack ? "rollback" : "refused";
         services.log((audit.prefix("apply") + appliedSections(session, selection, healthResult, actors) +
-            " actionClocks=" + clockResult + " actionOwner=" + (sameAction ? "confirmed" : "unavailable")).c_str());
+            " actionClocks=" + clockResult + " actionOwner=" + (sameAction ? "confirmed" : "unavailable") +
+            " continuingAttack=" + (saved->continuingAttack ? "1" : "0") +
+            " temporaryPose=" + (temporary ? (poseConfirmed ? "aligned" : "skipped") : "none") +
+            " quickClocks=" + (quickConfirmed ? "confirmed" : target.quickAction ? "skipped" : "none")).c_str());
         reported = true;
         auditFrame(memory, base, lookup, *saved, audit, services, "verify", 0, current.tick);
 #endif
         return reply(label + " applied and read back" + scope + saved->resourceSummary() +
             (saved->selection ? selectionMessage(selection) : "") +
 #if defined(LABPLUS_STATE_MODULE)
+            (temporary && !poseConfirmed ? " Temporary pose unconfirmed." : "") +
             (saved->actionDeadlines && !sameAction ? " Module mismatch. Weapon input skipped." : "") +
 #endif
             (saved->support ? "" : " Legacy slot, no saved ledge position.") +

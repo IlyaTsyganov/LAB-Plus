@@ -100,6 +100,32 @@ inline void modelClockChecks() {
     m.put(models + 128, uintptr_t{});
     const auto live = pose(now, 140000, 2, 73, 5.f);
     auto plan = [&] { return planModelClocks(m, player, saved, *clocks, live, anchor, resolve); };
+    {
+        auto c = live.itemClips->leaves.front();
+        c.rate = 1;
+        c.fps = 30;
+        c.fraction = -1;
+        c.wrap = 0;
+        c.scales[0] = c.scales[1] = c.scales[2] = 1;
+        c.lastEventFrame = float(idle_detail::frame(now - c.start, c.frames, c.fps, false));
+        auto limit = [&](float frame) {
+            return model_clock_detail::beforeMarker(c, now, 300000, frame);
+        };
+        auto boundary = limit(7.5f);
+        check(boundary && *boundary > 0 &&
+            idle_detail::frame(now - c.start + *boundary, c.frames, c.fps, false) == 7 &&
+            idle_detail::frame(now - c.start + *boundary + 1, c.frames, c.fps, false) == 8,
+            "stop before the first simulation tick which would consume a fractional marker");
+        check(!limit(2.f) && !limit(20.f), "no reverse seek or invented marker");
+        c.wrap = 1;
+        check(!limit(7.5f), "loop has no unambiguous next marker");
+        c.wrap = 0;
+        c.rate = 1.25f;
+        check(!limit(7.5f), "custom playback rate");
+        c.rate = 1;
+        ++c.lastEventFrame;
+        check(!limit(7.5f), "inconsistent event cursor");
+    }
     const auto before = m.bytes;
     auto result = plan();
     check(result && result->clocks.size() == 5 && result->clocks[0].address == web + 0x600 &&

@@ -4,6 +4,7 @@
 #include "player_state_abilities.h"
 #include "player_state_deadlines.h"
 #include "player_state_phase.h"
+#include "player_state_quick.h"
 #include "player_state_world.h"
 #include "player_state_events.h"
 #include "player_state_input.h"
@@ -131,6 +132,9 @@ struct PlayerState {
     std::optional<player11::HeldActions> held;
     std::optional<player11::ActionDeadlines> actionDeadlines;
     std::optional<player11::ModuleAction> moduleAction;
+    std::optional<player11::QuickAction> quickAction;
+    std::optional<player11::TemporaryPose> temporaryPose;
+    bool continuingAttack = false;
 
     bool compatible(const PlayerState& current) const {
         if (!(life == current.life) || tick > current.tick || shape != current.shape ||
@@ -154,7 +158,7 @@ struct PlayerState {
         auto validTime = [&](int64_t t) { return t >= -hour && t <= tick + hour; };
         if (!life.level || !life.player || !life.record || life.campaignSlot.empty() ||
             tick < 0 || tick > hour * 24 * 365 || !bounded(origin, 1000000) || !bounded(angles, 361) ||
-            std::abs(angles.z) > .25f || !bounded(velocity, 10000) || !bounded(nonPushed, 10000) ||
+            std::abs(angles.z) > 180.f || !bounded(velocity, 10000) || !bounded(nonPushed, 10000) ||
             !bounded(relativeVelocity, 10000) || !bounded(acceleration, 1e7f) ||
             !bounded(previousVelocity, 10000) || !bounded(previousRelative, 10000) ||
             !bounded(previousNonPushed, 10000) || !bounded(playerPrevious, 10000) ||
@@ -169,10 +173,19 @@ struct PlayerState {
         if (abilities && !abilities->valid(tick)) return false;
         if (handPhase && !handPhase->valid(tick)) return false;
         if (selection && !selection->valid()) return false;
+        if (quickAction && (!quickAction->valid(tick) ||
+            (selection && selection->primary != quickAction->primary) ||
+            (handPhase && handPhase->held != quickAction->token && handPhase->held != quickAction->primary)))
+            return false;
+        if (temporaryPose && (!handPhase || !quickAction || !temporaryPose->valid(*handPhase, *quickAction)))
+            return false;
         if (blade && (!handPhase || blade->token != handPhase->held || !blade->valid(handPhase->sampled)))
             return false;
         if (world && (world->tick > tick || !world->valid())) return false;
         if (held && !held->valid()) return false;
+        if (continuingAttack && (!held || !(held->buttons & player11::HeldActions::attack) ||
+            !actionDeadlines || !selection || !handPhase || handPhase->held != selection->primary))
+            return false;
         if (actionDeadlines && (!handPhase || actionDeadlines->token != handPhase->held ||
             !actionDeadlines->valid(tick))) return false;
         if (moduleAction && (!handPhase || !actionDeadlines || !moduleAction->valid(handPhase->sampled)))
@@ -212,6 +225,7 @@ struct PlayerState {
         move(copy.lastJump);
         move(copy.lastDouble);
         move(copy.lastGround);
+        if (copy.quickAction) copy.quickAction->rebase(move);
         move(copy.launcher);
         move(copy.flame);
         if (copy.actionDeadlines) copy.actionDeadlines->rebase(move);
@@ -240,6 +254,9 @@ struct PlayerState {
             if (item.pool != "crucible") result << " " << item.pool << " " << item.count;
         }
         if (abilities && abilities->crucible) result << " crucible=" << int(abilities->crucible->current);
+        if (abilities && abilities->crucible && abilities->crucible->active) result << "(active)";
+        if (quickAction) result << " quick=" << quickAction->token << "/" << quickAction->primary
+            << " next=" << quickAction->next << " return=" << quickAction->switchBack;
         constexpr const char* names[] = {"frag", "ice", "flame"};
         for (size_t i = 0; i < equipment.size(); ++i) {
             const auto& item = equipment[i];
@@ -334,7 +351,10 @@ public:
         captureIds = {};
         loadId = 0;
         loadSlot = 0;
+        statusWait = statusSent = changeReturn = false;
+        quickSent = false;
         pendingItem = 0;
+        resumeAttack = {};
         moduleEntry = {};
         chargeEntry = {};
 #endif
@@ -359,6 +379,8 @@ public:
     std::string finish(const std::string& message, bool block = false) {
         last = message;
 #if defined(LABPLUS_STATE_MODULE)
+        statusWait = statusSent = changeReturn = false;
+        quickSent = false;
         perkSwitch = {};
 #endif
         disabled = disabled || block;
@@ -380,12 +402,32 @@ public:
     player11::ActorTrace actorTrace;
     player11::PlaybackWindow playback;
     // Diagnostic identity is local to this module. Imported slots have no
-    // capture id in schemas 1-14. Never manufacture a source revision for them.
+    // capture id in schemas 1-17. Never manufacture a source revision for them.
     std::array<uint64_t, slotCount> captureIds{};
     uint64_t loadId = 0;
     unsigned loadSlot = 0;
     bool inspectedInventory = false;
     unsigned pendingItem = 0;
+    player11::PendingHold resumeAttack;
+    bool quickSent = false;
+    void waitForQuick(uint64_t now, int64_t age) {
+        if (quickSent) return;
+        quickSent = true;
+        deadline = now + 250 + (std::min)(uint64_t(age / 1000), uint64_t{1000});
+    }
+    int64_t retryStatusAt = 0;
+    bool statusWait = false, statusSent = false, changeReturn = false;
+    void waitForStatus(uint64_t now) {
+        if (statusWait) return;
+        statusWait = true;
+        retryStatusAt = 0;
+        deadline = now + 2000;
+    }
+    void statusConfirmed(uint64_t now) {
+        statusWait = statusSent = changeReturn = false;
+        quickSent = false;
+        deadline = now + 250;
+    }
     struct PerkSwitch {
         int wanted = -1;
         uint64_t previous = 0;
@@ -439,7 +481,8 @@ public:
     }
     bool observing() const {
 #if defined(LABPLUS_STATE_MODULE)
-        if (moduleEntry.slot || chargeEntry.slot || bindIdle.slot || windup.slot || verifyBoundIdle || actorTrace.active() || playback.active()) return true;
+        if (resumeAttack.slot || moduleEntry.slot || chargeEntry.slot || bindIdle.slot || windup.slot ||
+            verifyBoundIdle || actorTrace.active() || playback.active()) return true;
 #endif
         return observeSlot != 0;
     }
@@ -454,6 +497,7 @@ public:
         if (state.handPhase && state.handPhase->sampled != state.tick) return false;
         if (state.world && state.world->tick != state.tick) return false;
 #if defined(LABPLUS_STATE_MODULE)
+        if (resumeAttack.slot == slot) resumeAttack = {};
         if (actorTrace.slot == slot) actorTrace.begin(0, 0);
         if (slot == bindIdle.slot) bindIdle.reset();
         if (slot == windup.slot) windup = {};
@@ -495,7 +539,10 @@ public:
         windup = {};
         actorTrace.begin(0, 0);
         playback = {};
+        statusWait = statusSent = changeReturn = false;
+        quickSent = false;
         pendingItem = 0;
+        resumeAttack = {};
         moduleEntry = {};
         chargeEntry = {};
 #endif
