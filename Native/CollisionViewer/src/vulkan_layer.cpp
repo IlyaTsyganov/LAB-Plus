@@ -43,7 +43,14 @@ extern "C" {
 #include "viewer_settings_parser.h"
 #include "spatial_index.h"
 
+#if (defined(LABPLUS_STATE_NO_GRAPHICS) || defined(LABPLUS_STATE_PREVIEWS_ONLY)) && !defined(LABPLUS_STATE_HOST)
+#error Graphics isolation is restricted to the local player-state host.
+#endif
+#if defined(LABPLUS_STATE_MODULE)
+#define EXPORT extern "C"
+#else
 #define EXPORT extern "C" __declspec(dllexport)
+#endif
 static constexpr char kLayerName[]="VK_LAYER_LABPLUS_collision";
 static std::recursive_mutex guard;
 static std::filesystem::path folder;
@@ -89,8 +96,12 @@ static std::string researchMarkerLabel;
 static bool showPlayerCollider=false,showMotionPaths=true,motionFollowTarget=true;
 static std::atomic<bool> showSupportHud{false},showPlayerPositionHud{false},showPlayerAnglesHud{false};
 static bool nativeOverlayNeeded() {
+#if defined(LABPLUS_STATE_PREVIEWS_ONLY)
+    return false;
+#else
     return enabled||showEnemyHealthBars.load()||showEnemyHealthHud.load()||showGameTimersHud.load()||
         showSpeedrunTechsHud.load()||showSyncTarget.load()||showPlayerPositionHud.load()||showPlayerAnglesHud.load()||showSupportHud.load()||showActiveEncountersHud.load();
+#endif
 }
 static DWORD motionProcess=0;
 static uint32_t collisionMode=1;
@@ -205,6 +216,7 @@ struct Swapchain {
     VkBuffer fontStaging{}; VkDeviceMemory fontStagingMemory{}; bool fontUploaded=false;
     VkRenderPass probePass{}; VkPipeline probePipeline{}; VkExtent2D probeExtent{}; uint32_t lastProbe=0;
     VkSharingMode sharing=VK_SHARING_MODE_EXCLUSIVE; std::vector<uint32_t> sharingFamilies;
+    bool readable = false, overlayReady = false;
     VkResult submitFailure=VK_SUCCESS;
 };
 #include "vulkan_font_atlas.h"
@@ -253,6 +265,7 @@ static void cleanup(Swapchain& swap) {
     swap.pool={}; swap.lines={}; swap.fill={}; swap.healthFill={}; swap.layout={}; swap.pass={}; swap.ready=false;
     swap.depthPool={}; swap.depthSampler={}; swap.depthLayout={};
     swap.probePipeline={}; swap.probePass={};
+    swap.overlayReady = false;
 }
 
 static VkPipeline createPipeline(Swapchain& swap,VkShaderModule vertex,VkShaderModule fragment,VkPrimitiveTopology topology,bool blending=true,bool healthPanel=false) {
@@ -325,9 +338,39 @@ static void ensureVertexCapacity(Swapchain& swap,Frame& frame,size_t required) {
     char message[180]; sprintf_s(message,"Viewer vertex buffer grew to %llu vertices for visible geometry.",static_cast<unsigned long long>(capacity)); note(message);
 }
 
-static void initialize(Swapchain& swap,uint32_t family) {
-    Device& d=*swap.device;
-    swap.family=family;
+static void initializePresentation(Swapchain& swap, uint32_t family) {
+    auto& d = *swap.device;
+    swap.family = family;
+    if (!swap.extent.width || !swap.extent.height || swap.frames.empty())
+        throw std::runtime_error("Invalid presentation extent or image count");
+    VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    pool.queueFamilyIndex = family;
+    require(d.CreateCommandPool(d.handle, &pool, nullptr, &swap.pool), "CreateCommandPool failed");
+    std::vector<VkCommandBuffer> buffers(swap.frames.size());
+    VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    allocate.commandPool = swap.pool;
+    allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    allocate.commandBufferCount = static_cast<uint32_t>(buffers.size());
+    require(d.AllocateCommandBuffers(d.handle, &allocate, buffers.data()), "AllocateCommandBuffers failed");
+    swap.probeExtent = {256, std::max(1u, static_cast<uint32_t>(256ull * swap.extent.height / swap.extent.width))};
+    for (size_t i = 0; i < swap.frames.size(); ++i) {
+        auto& frame = swap.frames[i];
+        frame.commands = buffers[i];
+        if (d.setLoaderData) require(d.setLoaderData(d.handle, frame.commands), "SetDeviceLoaderData failed");
+        VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        require(d.CreateSemaphore(d.handle, &semaphore, nullptr, &frame.complete), "CreateSemaphore failed");
+        VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+        require(d.CreateFence(d.handle, &fence, nullptr, &frame.fence), "CreateFence failed");
+    }
+    swap.ready = true;
+}
+
+// A saved preview only copies pixels. Create graphics pipelines, depth targets
+// and the font atlas lazily, once a frame actually requests the overlay.
+static void initializeOverlay(Swapchain& swap) {
+    auto& d = *swap.device;
     auto getFormatProperties=reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(d.instance->gipa(d.instance->handle,"vkGetPhysicalDeviceFormatProperties"));
     if(!getFormatProperties) throw std::runtime_error("Cannot query viewer depth format support");
     for(VkFormat candidate:{VK_FORMAT_D32_SFLOAT,VK_FORMAT_D24_UNORM_S8_UINT,VK_FORMAT_D16_UNORM}) {
@@ -380,20 +423,13 @@ static void initialize(Swapchain& swap,uint32_t family) {
     try { swap.lines=createPipeline(swap,vertex,fragment,VK_PRIMITIVE_TOPOLOGY_LINE_LIST); swap.fill=createPipeline(swap,vertex,fragment,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST); swap.healthFill=createPipeline(swap,vertex,fragment,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,true); }
     catch(...) { d.DestroyShaderModule(d.handle,vertex,nullptr); d.DestroyShaderModule(d.handle,fragment,nullptr); throw; }
     d.DestroyShaderModule(d.handle,vertex,nullptr); d.DestroyShaderModule(d.handle,fragment,nullptr);
-    VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; pool.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT; pool.queueFamilyIndex=family;
-    require(d.CreateCommandPool(d.handle,&pool,nullptr,&swap.pool),"CreateCommandPool failed");
     createFontAtlas(swap);
-    std::vector<VkCommandBuffer> buffers(swap.frames.size());
-    VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO}; allocate.commandPool=swap.pool; allocate.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY; allocate.commandBufferCount=static_cast<uint32_t>(buffers.size());
-    require(d.AllocateCommandBuffers(d.handle,&allocate,buffers.data()),"AllocateCommandBuffers failed");
-    swap.probeExtent={256,std::max(1u,static_cast<uint32_t>(256ull*swap.extent.height/swap.extent.width))};
     for(size_t i=0;i<swap.frames.size();++i) {
-        Frame& frame=swap.frames[i]; frame.commands=buffers[i]; frame.depthSet=sets[i];
+        Frame& frame=swap.frames[i]; frame.depthSet=sets[i];
         VkDescriptorImageInfo fontInfo{swap.fontSampler,swap.fontView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkWriteDescriptorSet fontWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; fontWrite.dstSet=frame.depthSet; fontWrite.dstBinding=1;
         fontWrite.descriptorCount=1; fontWrite.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; fontWrite.pImageInfo=&fontInfo;
         d.UpdateDescriptorSets(d.handle,1,&fontWrite,0,nullptr);
-        if(d.setLoaderData) require(d.setLoaderData(d.handle,frame.commands),"SetDeviceLoaderData failed");
         VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; view.image=frame.image; view.viewType=VK_IMAGE_VIEW_TYPE_2D; view.format=swap.format;
         view.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
         require(d.CreateImageView(d.handle,&view,nullptr,&frame.view),"CreateImageView failed");
@@ -416,12 +452,8 @@ static void initialize(Swapchain& swap,uint32_t family) {
         VkFramebufferCreateInfo framebuffer{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO}; framebuffer.renderPass=swap.pass; framebuffer.attachmentCount=2; framebuffer.pAttachments=framebufferViews;
         framebuffer.width=swap.extent.width; framebuffer.height=swap.extent.height; framebuffer.layers=1;
         require(d.CreateFramebuffer(d.handle,&framebuffer,nullptr,&frame.framebuffer),"CreateFramebuffer failed");
-        createVertexBuffer(swap,frame,kInitialVertexCapacity);
-        VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; require(d.CreateSemaphore(d.handle,&semaphore,nullptr,&frame.complete),"CreateSemaphore failed");
-        VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; fence.flags=VK_FENCE_CREATE_SIGNALED_BIT;
-        require(d.CreateFence(d.handle,&fence,nullptr,&frame.fence),"CreateFence failed");
     }
-    swap.ready=true;
+    swap.overlayReady = true;
     if(!smokeTest()&&!sceneTest()) {
         debugHudStack().setVisibilityProbe(debugHudEngineVisible);
     }
@@ -560,6 +592,10 @@ static bool debugHudEngineVisible(const MeathookHudApi* api) {
 #include "speedrun_techs.h"
 #include "sync_target_preview.h"
 #include "ai_freeze.h"
+#include "player_state_runtime.h"
+#if defined(LABPLUS_STATE_HOST)
+#include "../dev/state_host.h"
+#endif
 #include "sync_target_presentation.h"
 #include "invisible_numbers.h"
 #include "invisible_numbers_capture.h"
@@ -827,91 +863,108 @@ static bool draw(Swapchain& swap,VkQueue queue,uint32_t imageIndex,const VkPrese
         if(previous!=int(playing)) { note(playing?"Gameplay resumed: overlay visible.":"Menu/pause/loading: overlay hidden."); previous=int(playing); }
         if(!playing) return false;
     }
-    DepthImage* screenDepth=chooseDepth(swap);
-    if(!screenDepth) return false;
-    if(!smokeTest()&&!sceneTest()&&!occlusionCase()&&enabled&&!runtimeLevel) return false;
-    float consoleFraction=smokeTest()||sceneTest()||occlusionCase()?0.0f:readConsoleFraction(WallMemory{},gameBase,*profile);
-    if(smokeTest()) { wchar_t value[32]{}; if(GetEnvironmentVariableW(L"LABPLUS_TEST_CONSOLE_FRACTION",value,32)) consoleFraction=static_cast<float>(_wtof(value)); }
-    uint32_t consoleTop=consoleClipTop(consoleFraction,swap.extent.height);
-    if(consoleTop==swap.extent.height&&!smokeTest()) return false;
+    auto& previews = statePreview::publisher();
+    const auto ticket = previews.wanted() ? previews.claim(GetTickCount64()) : statePreview::CaptureBatch{};
+    const auto pixelCount = uint64_t(swap.extent.width) * swap.extent.height;
+    const bool capture = ticket && swap.readable && statePreview::supported(swap.format) &&
+        pixelCount && pixelCount <= 16777216 && swap.extent.width <= 8192 && swap.extent.height <= 8192;
     static std::vector<Vertex> vertices;
-    HealthBarVertexCounts health;
-    uint32_t triangleVertices=collectVertices(camera,vertices,swap.extent.height,&health);
-    const auto& hud=debugHudVertices(swap.extent.width,swap.extent.height,consoleFraction>0);
-    const auto hudOffset=static_cast<uint32_t>(vertices.size()),hudVertices=static_cast<uint32_t>(hud.size());
-    vertices.insert(vertices.end(),hud.begin(),hud.end());
-    if(vertices.empty()) return false;
+    HealthBarVertexCounts health{};
+    uint32_t triangleVertices = 0, lineVertices = 0, hudOffset = 0, hudVertices = 0, consoleTop = 0;
+    DepthImage* screenDepth = nullptr;
+    if (!capture) {
+        if (!nativeOverlayNeeded()) return false;
+        if (!swap.overlayReady) initializeOverlay(swap);
+        screenDepth=chooseDepth(swap);
+        if(!screenDepth) return false;
+        if(!smokeTest()&&!sceneTest()&&!occlusionCase()&&enabled&&!runtimeLevel) return false;
+        float consoleFraction=smokeTest()||sceneTest()||occlusionCase()?0.0f:readConsoleFraction(WallMemory{},gameBase,*profile);
+        if(smokeTest()) { wchar_t value[32]{}; if(GetEnvironmentVariableW(L"LABPLUS_TEST_CONSOLE_FRACTION",value,32)) consoleFraction=static_cast<float>(_wtof(value)); }
+        consoleTop=consoleClipTop(consoleFraction,swap.extent.height);
+        if(consoleTop==swap.extent.height&&!smokeTest()) return false;
+        triangleVertices=collectVertices(camera,vertices,swap.extent.height,&health);
+        const auto& hud=debugHudVertices(swap.extent.width,swap.extent.height,consoleFraction>0);
+        hudOffset=static_cast<uint32_t>(vertices.size());
+        hudVertices=static_cast<uint32_t>(hud.size());
+        vertices.insert(vertices.end(),hud.begin(),hud.end());
+        if(vertices.empty()) return false;
+    }
     Frame& frame=swap.frames[imageIndex];
-    if(d.WaitForFences(d.handle,1,&frame.fence,VK_TRUE,1000000000ull)!=VK_SUCCESS) { note("Overlay frame fence timeout; frame skipped."); return false; }
+    if (!waitForOverlayFrame(swap, frame, false)) return false;
     const bool ownershipHandoff=presentFamily!=swap.family&&swap.sharing==VK_SHARING_MODE_EXCLUSIVE;
     if(ownershipHandoff) preparePresentHandoff(swap,frame,presentFamily);
     finishDepthProbe(swap,frame);
-    ensureVertexCapacity(swap,frame,vertices.size());
-    memcpy(frame.mapped,vertices.data(),vertices.size()*sizeof(Vertex));
-    if(frame.boundDepth!=screenDepth->handle) {
-        VkDescriptorImageInfo image{swap.depthSampler,screenDepth->sampleView,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; write.dstSet=frame.depthSet; write.descriptorCount=1; write.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; write.pImageInfo=&image;
-        d.UpdateDescriptorSets(d.handle,1,&write,0,nullptr); frame.boundDepth=screenDepth->handle;
+    if (capture) {
+        ensureVertexCapacity(swap, frame, (pixelCount * 4 + sizeof(Vertex) - 1) / sizeof(Vertex));
     }
     require(d.ResetCommandBuffer(frame.commands,0),"ResetCommandBuffer failed");
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     require(d.BeginCommandBuffer(frame.commands,&begin),"BeginCommandBuffer failed");
-    recordFontAtlasUpload(swap,frame.commands);
     if(ownershipHandoff) swapOwnershipBarrier(d,frame.commands,frame.image,presentFamily,swap.family,true,true);
-    depthSamplingBarrier(d,frame.commands,*screenDepth,false);
-    struct PushConstants { float matrix[16]; float options[4]; float depth[4]; float uv[4]; float debug[4]; } push{};
-    memcpy(push.matrix,camera.matrix,64); push.options[0]=1.0e30f; // shader far plane; radius filters whole mesh bounds on CPU
-    float forwardSquared=0,dot=0; for(int k=0;k<3;++k) { forwardSquared+=camera.matrix[12+k]*camera.matrix[12+k]; dot+=camera.matrix[8+k]*camera.matrix[12+k]; }
-    push.options[1]=forwardSquared>0?dot/forwardSquared:1; push.options[2]=camera.matrix[11]-push.options[1]*camera.matrix[15];
-    push.options[3]=smokeTest()&&!sceneTest()&&!occlusionCase()&&!healthBarSmokeTest()?0.0f:1.0f;
-    push.depth[0]=screenDepth->viewport.minDepth; push.depth[1]=screenDepth->viewport.maxDepth; push.depth[2]=static_cast<float>(visibilitySettings.mode); push.depth[3]=visibilitySettings.bias;
-    if(occlusionCase()>=5) push.depth[2]=2;
-    push.uv[0]=fabsf(screenDepth->viewport.width)/screenDepth->extent.width/swap.extent.width;
-    push.uv[1]=fabsf(screenDepth->viewport.height)/screenDepth->extent.height/swap.extent.height;
-    push.uv[2]=std::min(screenDepth->viewport.x,screenDepth->viewport.x+screenDepth->viewport.width)/screenDepth->extent.width;
-    push.uv[3]=std::min(screenDepth->viewport.y,screenDepth->viewport.y+screenDepth->viewport.height)/screenDepth->extent.height;
-    if(visibilitySettings.probe>swap.lastProbe) recordDepthProbe(swap,frame,*screenDepth,camera,push);
-    VkClearValue clearValues[2]{}; clearValues[1].depthStencil={1.0f,0};
-    VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO}; pass.renderPass=swap.pass; pass.framebuffer=frame.framebuffer; pass.renderArea.extent=swap.extent;
-    pass.clearValueCount=2; pass.pClearValues=clearValues;
-    d.CmdBeginRenderPass(frame.commands,&pass,VK_SUBPASS_CONTENTS_INLINE);
-    VkViewport viewport{0,0,static_cast<float>(swap.extent.width),static_cast<float>(swap.extent.height),0,1};
-    VkRect2D scissor{{0,static_cast<int32_t>(consoleTop)},{swap.extent.width,swap.extent.height-consoleTop}}; d.CmdSetViewport(frame.commands,0,1,&viewport); d.CmdSetScissor(frame.commands,0,1,&scissor);
-    VkDeviceSize offset=0; d.CmdBindVertexBuffers(frame.commands,0,1,&frame.vertices,&offset);
-    d.CmdPushConstants(frame.commands,swap.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(push),&push);
-    d.CmdBindDescriptorSets(frame.commands,VK_PIPELINE_BIND_POINT_GRAPHICS,swap.layout,0,1,&frame.depthSet,0,nullptr);
-    const uint32_t worldTriangleVertices=triangleVertices-health.regular-health.icon;
-    if(worldTriangleVertices) {
-        auto fillPush=push; fillPush.depth[3]=fillDepthBias(push.depth[3]);
-        d.CmdPushConstants(frame.commands,swap.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(fillPush),&fillPush);
-        d.CmdBindPipeline(frame.commands,VK_PIPELINE_BIND_POINT_GRAPHICS,swap.fill); d.CmdDraw(frame.commands,worldTriangleVertices,1,0,0);
+    if (!capture) {
+        ensureVertexCapacity(swap,frame,vertices.size());
+        memcpy(frame.mapped,vertices.data(),vertices.size()*sizeof(Vertex));
+        if(frame.boundDepth!=screenDepth->handle) {
+            VkDescriptorImageInfo image{swap.depthSampler,screenDepth->sampleView,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; write.dstSet=frame.depthSet; write.descriptorCount=1; write.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; write.pImageInfo=&image;
+            d.UpdateDescriptorSets(d.handle,1,&write,0,nullptr); frame.boundDepth=screenDepth->handle;
+        }
+        recordFontAtlasUpload(swap,frame.commands);
+        depthSamplingBarrier(d,frame.commands,*screenDepth,false);
+        struct PushConstants { float matrix[16]; float options[4]; float depth[4]; float uv[4]; float debug[4]; } push{};
+        memcpy(push.matrix,camera.matrix,64); push.options[0]=1.0e30f; // shader far plane; radius filters whole mesh bounds on CPU
+        float forwardSquared=0,dot=0; for(int k=0;k<3;++k) { forwardSquared+=camera.matrix[12+k]*camera.matrix[12+k]; dot+=camera.matrix[8+k]*camera.matrix[12+k]; }
+        push.options[1]=forwardSquared>0?dot/forwardSquared:1; push.options[2]=camera.matrix[11]-push.options[1]*camera.matrix[15];
+        push.options[3]=smokeTest()&&!sceneTest()&&!occlusionCase()&&!healthBarSmokeTest()?0.0f:1.0f;
+        push.depth[0]=screenDepth->viewport.minDepth; push.depth[1]=screenDepth->viewport.maxDepth; push.depth[2]=static_cast<float>(visibilitySettings.mode); push.depth[3]=visibilitySettings.bias;
+        if(occlusionCase()>=5) push.depth[2]=2;
+        push.uv[0]=fabsf(screenDepth->viewport.width)/screenDepth->extent.width/swap.extent.width;
+        push.uv[1]=fabsf(screenDepth->viewport.height)/screenDepth->extent.height/swap.extent.height;
+        push.uv[2]=std::min(screenDepth->viewport.x,screenDepth->viewport.x+screenDepth->viewport.width)/screenDepth->extent.width;
+        push.uv[3]=std::min(screenDepth->viewport.y,screenDepth->viewport.y+screenDepth->viewport.height)/screenDepth->extent.height;
+        if(visibilitySettings.probe>swap.lastProbe) recordDepthProbe(swap,frame,*screenDepth,camera,push);
+        VkClearValue clearValues[2]{}; clearValues[1].depthStencil={1.0f,0};
+        VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO}; pass.renderPass=swap.pass; pass.framebuffer=frame.framebuffer; pass.renderArea.extent=swap.extent;
+        pass.clearValueCount=2; pass.pClearValues=clearValues;
+        d.CmdBeginRenderPass(frame.commands,&pass,VK_SUBPASS_CONTENTS_INLINE);
+        VkViewport viewport{0,0,static_cast<float>(swap.extent.width),static_cast<float>(swap.extent.height),0,1};
+        VkRect2D scissor{{0,static_cast<int32_t>(consoleTop)},{swap.extent.width,swap.extent.height-consoleTop}}; d.CmdSetViewport(frame.commands,0,1,&viewport); d.CmdSetScissor(frame.commands,0,1,&scissor);
+        VkDeviceSize offset=0; d.CmdBindVertexBuffers(frame.commands,0,1,&frame.vertices,&offset);
         d.CmdPushConstants(frame.commands,swap.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(push),&push);
+        d.CmdBindDescriptorSets(frame.commands,VK_PIPELINE_BIND_POINT_GRAPHICS,swap.layout,0,1,&frame.depthSet,0,nullptr);
+        const uint32_t worldTriangleVertices=triangleVertices-health.regular-health.icon;
+        if(worldTriangleVertices) {
+            auto fillPush=push; fillPush.depth[3]=fillDepthBias(push.depth[3]);
+            d.CmdPushConstants(frame.commands,swap.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(fillPush),&fillPush);
+            d.CmdBindPipeline(frame.commands,VK_PIPELINE_BIND_POINT_GRAPHICS,swap.fill); d.CmdDraw(frame.commands,worldTriangleVertices,1,0,0);
+            d.CmdPushConstants(frame.commands,swap.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(push),&push);
+        }
+        lineVertices=hudOffset-triangleVertices;
+        if(lineVertices) { d.CmdBindPipeline(frame.commands,VK_PIPELINE_BIND_POINT_GRAPHICS,swap.lines); d.CmdDraw(frame.commands,lineVertices,1,triangleVertices,0); }
+        if(health.regular||health.icon)
+            d.CmdBindPipeline(frame.commands,VK_PIPELINE_BIND_POINT_GRAPHICS,swap.healthFill);
+        if(health.regular) d.CmdDraw(frame.commands,health.regular,1,worldTriangleVertices,0);
+        if(health.icon) {
+            // The game's depth buffer cannot distinguish the Icon's body from other surfaces.
+            auto iconPush=push; iconPush.options[3]=0;
+            d.CmdPushConstants(frame.commands,swap.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(iconPush),&iconPush);
+            d.CmdDraw(frame.commands,health.icon,1,worldTriangleVertices+health.regular,0);
+        }
+        if(hudVertices) {
+            PushConstants screen{}; screen.matrix[0]=screen.matrix[5]=screen.matrix[10]=screen.matrix[15]=1;
+            d.CmdPushConstants(frame.commands,swap.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(screen),&screen);
+            d.CmdBindPipeline(frame.commands,VK_PIPELINE_BIND_POINT_GRAPHICS,swap.healthFill);
+            if(hudVertices) d.CmdDraw(frame.commands,hudVertices,1,hudOffset,0);
+        }
+        d.CmdEndRenderPass(frame.commands);
+        depthSamplingBarrier(d,frame.commands,*screenDepth,true);
     }
-    uint32_t lineVertices=hudOffset-triangleVertices;
-    if(lineVertices) { d.CmdBindPipeline(frame.commands,VK_PIPELINE_BIND_POINT_GRAPHICS,swap.lines); d.CmdDraw(frame.commands,lineVertices,1,triangleVertices,0); }
-    if(health.regular||health.icon)
-        d.CmdBindPipeline(frame.commands,VK_PIPELINE_BIND_POINT_GRAPHICS,swap.healthFill);
-    if(health.regular) d.CmdDraw(frame.commands,health.regular,1,worldTriangleVertices,0);
-    if(health.icon) {
-        // The game's depth buffer cannot distinguish the Icon's body from other surfaces.
-        auto iconPush=push; iconPush.options[3]=0;
-        d.CmdPushConstants(frame.commands,swap.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(iconPush),&iconPush);
-        d.CmdDraw(frame.commands,health.icon,1,worldTriangleVertices+health.regular,0);
-    }
-    if(hudVertices) {
-        PushConstants screen{}; screen.matrix[0]=screen.matrix[5]=screen.matrix[10]=screen.matrix[15]=1;
-        d.CmdPushConstants(frame.commands,swap.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(screen),&screen);
-        d.CmdBindPipeline(frame.commands,VK_PIPELINE_BIND_POINT_GRAPHICS,swap.healthFill);
-        if(hudVertices) d.CmdDraw(frame.commands,hudVertices,1,hudOffset,0);
-    }
-    d.CmdEndRenderPass(frame.commands);
-    depthSamplingBarrier(d,frame.commands,*screenDepth,true);
-    const VkDeviceSize readbackOffset=frame.vertexCapacity*sizeof(Vertex);
-    if(smokeTest()) {
-        VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER}; barrier.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT; barrier.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+    const VkDeviceSize readbackOffset = capture ? 0 : frame.vertexCapacity * sizeof(Vertex);
+    if (capture || smokeTest()) {
+        VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER}; barrier.srcAccessMask = capture ? VK_ACCESS_MEMORY_WRITE_BIT : VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT; barrier.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
         barrier.oldLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR; barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED; barrier.image=frame.image; barrier.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-        d.CmdPipelineBarrier(frame.commands,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
+        d.CmdPipelineBarrier(frame.commands,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
         VkBufferImageCopy region{}; region.bufferOffset=readbackOffset; region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1}; region.imageExtent={swap.extent.width,swap.extent.height,1};
         d.CmdCopyImageToBuffer(frame.commands,frame.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,frame.vertices,1,&region);
         barrier.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT; barrier.dstAccessMask=0; barrier.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL; barrier.newLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
@@ -934,12 +987,20 @@ static bool draw(Swapchain& swap,VkQueue queue,uint32_t imageIndex,const VkPrese
     if(ownershipHandoff) { submit.waitSemaphoreCount=1; submit.pWaitSemaphores=&frame.graphicsReady; submit.pWaitDstStageMask=&graphicsWait; }
     VkResult result=d.QueueSubmit(queue,1,&submit,ownershipHandoff?VK_NULL_HANDLE:frame.fence);
     if(result!=VK_SUCCESS) { swap.submitFailure=result; enabled=false; note("Overlay QueueSubmit failed; overlay disabled."); return false; }
-    swap.fontUploaded=true;
+    if (!capture) swap.fontUploaded=true;
     if(ownershipHandoff) {
         VkSubmitInfo handoff{VK_STRUCTURE_TYPE_SUBMIT_INFO}; handoff.waitSemaphoreCount=1; handoff.pWaitSemaphores=&frame.complete; handoff.pWaitDstStageMask=&graphicsWait;
         handoff.commandBufferCount=1; handoff.pCommandBuffers=&frame.acquireForPresent; handoff.signalSemaphoreCount=1; handoff.pSignalSemaphores=&frame.presentReady;
         swap.submitFailure=d.QueueSubmit(presentQueue,1,&handoff,frame.fence);
         if(swap.submitFailure!=VK_SUCCESS) { note("Presentation acquire submission failed."); return false; }
+    }
+    if (capture) {
+        if (!waitForOverlayFrame(swap, frame, true)) return swap.submitFailure == VK_SUCCESS;
+        auto pixels = std::unique_ptr<statePreview::Pixels>(new (std::nothrow) statePreview::Pixels);
+        if (pixels && statePreview::thumbnail(static_cast<const unsigned char*>(frame.mapped), swap.format,
+            swap.extent.width, swap.extent.height, *pixels)) {
+            previews.publish(ticket, *pixels);
+        }
     }
     if(smokeTest()&&d.WaitForFences(d.handle,1,&frame.fence,VK_TRUE,1000000000ull)==VK_SUCCESS) {
         const unsigned char* pixels=static_cast<const unsigned char*>(frame.mapped)+readbackOffset;
@@ -987,6 +1048,7 @@ static bool draw(Swapchain& swap,VkQueue queue,uint32_t imageIndex,const VkPrese
         }
         note(passed?"GPU readback passed: overlay pixels are present.":"GPU readback failed: overlay pixel is black.");
     }
+    if (capture) return true;
     ++swap.rendered;
     if(!smokeTest()&&!sceneTest()) debugHudStack().setVulkanRendering(true);
     if(swap.rendered==1 || swap.rendered%600==0) {
@@ -1047,7 +1109,13 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physical,c
         DEVICE_FUNCTIONS(LOAD)
         DEPTH_FUNCTIONS(LOAD)
 #undef LOAD
+#if defined(LABPLUS_STATE_NO_GRAPHICS)
+        note("Player states DEV: graphics passthrough active. No layer rendering, lighting fix or screenshot capture.");
+#else
         data->instance->memoryProperties(physical,&data->memory);
+#if defined(LABPLUS_STATE_PREVIEWS_ONLY)
+        note("Player states DEV: previews only. No layer rendering, depth tracking or lighting fix.");
+#else
         auto properties=reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(data->instance->gipa(data->instance->handle,"vkGetPhysicalDeviceProperties"));
         VkPhysicalDeviceProperties gpu{}; properties(physical,&gpu);
         const GameProfile* profile=currentGameProfile();
@@ -1055,7 +1123,9 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physical,c
         data->lightingFix=lightingFixEligible(profile,gpu.vendorID,lightingFixRequested())||lightingTest;
         char lightingMessage[400]; sprintf_s(lightingMessage,"Lighting fix: %s; profile=%s vendor=0x%x pid=%lu%s.",
             data->lightingFix?"on":"off",profile?profile->name:"unsupported",gpu.vendorID,GetCurrentProcessId(),lightingTest?" (isolated GPU test)":""); note(lightingMessage);
+#endif
         uint32_t count=0; data->instance->queueProperties(physical,&count,nullptr); data->families.resize(count); data->instance->queueProperties(physical,&count,data->families.data());
+#endif
         devices[key(*device)]=std::move(data); note("Vulkan device connected.");
     }
     return result;
@@ -1063,10 +1133,12 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physical,c
 
 EXPORT VKAPI_ATTR void VKAPI_CALL vkDestroyDevice(VkDevice device,const VkAllocationCallbacks* allocator) {
     std::lock_guard<std::recursive_mutex> lock(guard); void* handleKey=key(device); Device* data=findDevice(device); if(!data) return;
+#if !defined(LABPLUS_STATE_NO_GRAPHICS)
     data->DeviceWaitIdle(device);
     for(auto i=swaps.begin();i!=swaps.end();) if(i->second->device==data) { cleanup(*i->second); i=swaps.erase(i); } else ++i;
     for(auto i=queues.begin();i!=queues.end();) if(i->second.device==data) i=queues.erase(i); else ++i;
     for(auto& item:data->depth.images) if(item.second.sampleView) data->DestroyImageView(device,item.second.sampleView,nullptr);
+#endif
     data->DestroyDevice(device,allocator); devices.erase(handleKey);
 }
 
@@ -1082,11 +1154,20 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device,const
     VkSwapchainCreateInfoKHR modified=*info;
     auto capabilities=reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>(data->instance->gipa(data->instance->handle,"vkGetPhysicalDeviceSurfaceCapabilitiesKHR"));
     VkSurfaceCapabilitiesKHR caps{};
-    if(capabilities&&capabilities(data->physical,info->surface,&caps)==VK_SUCCESS&&(caps.supportedUsageFlags&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) modified.imageUsage|=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    if(smokeTest()&&(caps.supportedUsageFlags&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) modified.imageUsage|=VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    if (capabilities && capabilities(data->physical, info->surface, &caps) != VK_SUCCESS) caps = {};
+#if !defined(LABPLUS_STATE_PREVIEWS_ONLY)
+    if (caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+        modified.imageUsage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+#endif
+    if ((smokeTest() || currentGameProfile() == &kProfile11) &&
+        (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) && !(info->flags & VK_SWAPCHAIN_CREATE_PROTECTED_BIT_KHR)) {
+        modified.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    }
     VkResult result=data->CreateSwapchainKHR(device,&modified,allocator,swapchain);
     if(result==VK_SUCCESS) {
         auto swap=std::make_unique<Swapchain>(); swap->device=data; swap->handle=*swapchain; swap->extent=info->imageExtent; swap->format=info->imageFormat;
+        swap->readable = (modified.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0 &&
+            !(info->flags & VK_SWAPCHAIN_CREATE_PROTECTED_BIT_KHR);
         swap->sharing=info->imageSharingMode;
         if(info->imageSharingMode==VK_SHARING_MODE_CONCURRENT&&info->pQueueFamilyIndices) swap->sharingFamilies.assign(info->pQueueFamilyIndices,info->pQueueFamilyIndices+info->queueFamilyIndexCount);
         uint32_t count=0; data->GetSwapchainImagesKHR(device,*swapchain,&count,nullptr); std::vector<VkImage> images(count); data->GetSwapchainImagesKHR(device,*swapchain,&count,images.data());
@@ -1120,7 +1201,6 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue,const VkPr
     // callback is suspended. Do not hold Vulkan state locks across file/Steam IO.
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()) practiceLiveBridge.update(currentGameProfile(),false);
     std::unique_lock<std::recursive_mutex> lock(guard);
-    auto foundQueue=queues.find(queue);
     auto foundDevice=devices.find(key(queue));
     if(foundDevice==devices.end()) return VK_ERROR_DEVICE_LOST;
     Device& data=*foundDevice->second;
@@ -1144,6 +1224,13 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue,const VkPr
     if(testMode) updateViewerSettings();
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()) labConsole().connect();
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()) activeEncounters().connect();
+#if defined(LABPLUS_STATE_NO_GRAPHICS)
+    // Keep game-thread commands and the practice bridge. No overlay work,
+    // rendering resources or additional GPU synchronization in this host.
+    return forwardPresent(present);
+#else
+    auto foundQueue=queues.find(queue);
+#if !defined(LABPLUS_STATE_PREVIEWS_ONLY)
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()) invisibleNumbers().connect();
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()&&showSupportHud.load()) supportPlaneHud().report();
     if(!smokeTest()&&!sceneTest()&&!occlusionCase()) entityGraph().connect();
@@ -1161,16 +1248,21 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue,const VkPr
         }
         else inspectorHud().report();
     }
-    if(nativeOverlayNeeded()&&foundQueue!=queues.end()&&present->swapchainCount==1) {
+#endif
+    if ((nativeOverlayNeeded() || statePreview::publisher().wanted()) && foundQueue != queues.end() && present->swapchainCount == 1) {
         auto found=swaps.find(present->pSwapchains[0]);
         uint32_t family=foundQueue->second.family;
         if(found!=swaps.end()&&family<data.families.size()) {
             Swapchain& swap=*found->second;
-            if(swap.failed) { debugHudStack().setVulkanRendering(false); return forwardPresent(present); }
+            if (swap.failed) {
+                debugHudStack().setVulkanRendering(false);
+                if (swap.submitFailure == VK_ERROR_DEVICE_LOST) return swap.submitFailure;
+                return forwardPresent(present);
+            }
             uint32_t renderFamily=~0u; VkQueue renderQueue=overlayQueue(swap,queue,family,renderFamily);
             if(!renderQueue) { static ULONGLONG last=0; if(GetTickCount64()-last>5000) { note("Overlay withheld: no registered graphics queue can access this swapchain."); last=GetTickCount64(); } debugHudStack().setVulkanRendering(false); return forwardPresent(present); }
             try {
-                if(!swap.ready) { initialize(swap,renderFamily); char message[200]; sprintf_s(message,"Overlay queues: graphics=%u present=%u sharing=%s.",renderFamily,family,swap.sharing==VK_SHARING_MODE_EXCLUSIVE?"exclusive":"concurrent"); note(message); }
+                if(!swap.ready) { initializePresentation(swap,renderFamily); char message[200]; sprintf_s(message,"Overlay queues: graphics=%u present=%u sharing=%s.",renderFamily,family,swap.sharing==VK_SHARING_MODE_EXCLUSIVE?"exclusive":"concurrent"); note(message); }
                 if(swap.family==renderFamily&&draw(swap,renderQueue,present->pImageIndices[0],*present,queue,family)) {
                     Frame& frame=swap.frames[present->pImageIndices[0]];
                     VkSemaphore* ready=family!=swap.family&&swap.sharing==VK_SHARING_MODE_EXCLUSIVE?&frame.presentReady:&frame.complete;
@@ -1183,6 +1275,7 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue,const VkPr
     }
     debugHudStack().setVulkanRendering(false);
     return forwardPresent(present);
+#endif
 }
 
 #include "depth_hooks.h"
@@ -1190,7 +1283,11 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue,const VkPr
 static PFN_vkVoidFunction interception(const char* name) {
 #define ENTRY(function) if(strcmp(name,#function)==0) return reinterpret_cast<PFN_vkVoidFunction>(function);
     ENTRY(vkGetInstanceProcAddr) ENTRY(vkGetDeviceProcAddr) ENTRY(vkCreateInstance) ENTRY(vkDestroyInstance) ENTRY(vkCreateDevice) ENTRY(vkDestroyDevice)
-    ENTRY(vkGetDeviceQueue) ENTRY(vkGetDeviceQueue2) ENTRY(vkCreateSwapchainKHR) ENTRY(vkDestroySwapchainKHR) ENTRY(vkQueuePresentKHR)
+    ENTRY(vkQueuePresentKHR)
+#if !defined(LABPLUS_STATE_NO_GRAPHICS)
+    ENTRY(vkGetDeviceQueue) ENTRY(vkGetDeviceQueue2) ENTRY(vkCreateSwapchainKHR) ENTRY(vkDestroySwapchainKHR)
+#endif
+#if !defined(LABPLUS_STATE_NO_GRAPHICS) && !defined(LABPLUS_STATE_PREVIEWS_ONLY)
     ENTRY(vkCreateImage) ENTRY(vkDestroyImage) ENTRY(vkCreateImageView) ENTRY(vkDestroyImageView)
     ENTRY(vkCreateRenderPass) ENTRY(vkCreateRenderPass2) ENTRY(vkCreateRenderPass2KHR) ENTRY(vkDestroyRenderPass) ENTRY(vkCreateFramebuffer) ENTRY(vkDestroyFramebuffer)
     ENTRY(vkBeginCommandBuffer) ENTRY(vkResetCommandBuffer) ENTRY(vkFreeCommandBuffers) ENTRY(vkCmdSetViewport)
@@ -1199,6 +1296,7 @@ static PFN_vkVoidFunction interception(const char* name) {
     ENTRY(vkCmdPipelineBarrier) ENTRY(vkCmdPipelineBarrier2) ENTRY(vkCmdPipelineBarrier2KHR) ENTRY(vkQueueSubmit) ENTRY(vkQueueSubmit2) ENTRY(vkQueueSubmit2KHR)
     ENTRY(vkCmdWaitEvents)
     ENTRY(vkCmdBeginRendering) ENTRY(vkCmdBeginRenderingKHR) ENTRY(vkCmdEndRendering) ENTRY(vkCmdEndRenderingKHR)
+#endif
 #undef ENTRY
     return nullptr;
 }

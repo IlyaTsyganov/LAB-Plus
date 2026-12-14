@@ -1,0 +1,475 @@
+#pragma once
+
+#include "level_identity.h"
+#include "player_state_abilities.h"
+#include "player_state_phase.h"
+#include "player_state_world.h"
+#include "player_state_events.h"
+#include "player_state_input.h"
+#if defined(LABPLUS_STATE_MODULE)
+#include "player_state_actor_motion.h"
+#include "player_state_idle_check.h"
+#endif
+#include "scene_model.h"
+#include "game_timer_model.h"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <iomanip>
+#include <locale>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <vector>
+
+enum class PlayerAction { Save, Load, Status };
+struct PlayerRequest {
+    PlayerAction action;
+    unsigned slot;
+};
+
+inline bool isPlayerStateAction(const std::string& name) {
+    return name == "labplus_state_save" || name == "labplus_state_load" || name == "labplus_state_status";
+}
+
+inline unsigned parsePlayerSlot(const std::string& text) {
+    if (text == "10") return 10;
+    if (text.size() == 1 && text[0] >= '1' && text[0] <= '9') return unsigned(text[0] - '0');
+    return 0;
+}
+
+// A transient navigation action. Numbered binds ignore the selection. Resolve
+// the active slot before enqueueing so a later selection cannot retarget a save.
+inline unsigned selectedPlayerSlot(const std::string& text, unsigned active) {
+    if (text == "next") return active == 10 ? 1 : active + 1;
+    if (text == "prev") return active == 1 ? 10 : active - 1;
+    return parsePlayerSlot(text);
+}
+
+inline std::optional<PlayerRequest> parsePlayerStateAction(const std::vector<std::string>& args, unsigned active = 1) {
+    if (args.empty() || !isPlayerStateAction(args[0])) return {};
+    if (args[0] == "labplus_state_status") {
+        if (args.size() == 1) return PlayerRequest{PlayerAction::Status, 0};
+        return {};
+    }
+    if (args.size() != 2) return {};
+    const unsigned slot = args[1] == "active" ? active : parsePlayerSlot(args[1]);
+    if (slot < 1 || slot > 10) return {};
+    return PlayerRequest{args[0] == "labplus_state_save" ? PlayerAction::Save : PlayerAction::Load, slot};
+}
+
+// Addresses are equality guards for a single live world. They never supply a write destination.
+struct PlayerLifetime {
+    LevelIdentity level;
+    uintptr_t player = 0, record = 0;
+    uint32_t user = 0, id = 0, generation = 0;
+    int respawns = 0;
+    int64_t spawned = 0;
+    std::string campaignSlot;
+
+    bool operator==(const PlayerLifetime& other) const {
+        return level == other.level && player == other.player && record == other.record &&
+            user == other.user && campaignSlot == other.campaignSlot && id == other.id &&
+            generation == other.generation && respawns == other.respawns && spawned == other.spawned;
+    }
+};
+
+struct EquipmentState {
+    bool owned = false;
+    int charges = 0;
+    int64_t start = 0, duration = 0, recharge = 0, reuse = 0;
+};
+
+struct AmmoState {
+    std::string pool;
+    uint32_t token = 0;
+    int capacity = 0, extra = 0, count = 0;
+
+    bool samePool(const AmmoState& other) const {
+        return pool == other.pool && token == other.token && capacity == other.capacity && extra == other.extra;
+    }
+
+    bool valid() const {
+        return !pool.empty() && pool.size() <= 96 && pool != "fist" &&
+            pool.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") == std::string::npos &&
+            capacity > 0 && capacity <= 10000 && extra >= 0 && extra <= 10000 &&
+            count >= 0 && count <= capacity + extra;
+    }
+};
+
+// Position used by player physics when the player walks off a ledge.
+// Older development slots have jump counters but no support sample.
+struct JumpSupport {
+    Vec3 lastOnGround{};
+    uint8_t groundPlane = 0;
+};
+
+struct PlayerState {
+    PlayerLifetime life;
+    int64_t tick = 0;
+    Vec3 origin{}, angles{}, velocity{}, nonPushed{};
+    Vec3 relativeVelocity{}, acceleration{}, previousVelocity{}, previousRelative{}, previousNonPushed{}, playerPrevious{};
+    int jumps = 0, usedJump = 0, usedDouble = 0, extra = 0, shape = 0;
+    uint8_t needsRelease = 0;
+    std::optional<JumpSupport> support;
+    int64_t lastJump = 0, lastDouble = 0, lastGround = 0;
+    float health = 0, armor = 0, maxHealth = 0, maxArmor = 0;
+    int64_t launcher = 0, flame = 0;
+    std::array<EquipmentState, 3> equipment{};
+    std::vector<AmmoState> ammo;
+    std::optional<PlayerAbilities> abilities;
+    std::optional<player11::HandPhase> handPhase;
+    std::optional<player11::WeaponSelection> selection;
+    std::optional<player11::BladeCharge> blade;
+    std::shared_ptr<const player11::WorldFrame> world;
+    std::vector<player11::ActorAnimation> actorAnimations;
+    std::optional<player11::EventQueue> events;
+    std::optional<player11::HeldActions> held;
+
+    bool compatible(const PlayerState& current) const {
+        if (!(life == current.life) || tick > current.tick || shape != current.shape ||
+            maxHealth != current.maxHealth || maxArmor != current.maxArmor) return false;
+        if (abilities && (!current.abilities || !abilities->compatible(*current.abilities))) return false;
+        if (ammo.size() != current.ammo.size()) return false;
+        for (size_t i = 0; i < ammo.size(); ++i) {
+            if (!ammo[i].samePool(current.ammo[i])) return false;
+        }
+        for (size_t i = 0; i < equipment.size(); ++i) {
+            if (equipment[i].owned != current.equipment[i].owned) return false;
+        }
+        return true;
+    }
+
+    bool valid() const {
+        constexpr int64_t hour = 3600LL * int64_t(gameTimerTicksPerSecond);
+        auto bounded = [](Vec3 value, float limit) {
+            return std::abs(value.x) < limit && std::abs(value.y) < limit && std::abs(value.z) < limit;
+        };
+        auto validTime = [&](int64_t t) { return t >= -hour && t <= tick + hour; };
+        if (!life.level || !life.player || !life.record || life.campaignSlot.empty() ||
+            tick < 0 || tick > hour * 24 * 365 || !bounded(origin, 1000000) || !bounded(angles, 361) ||
+            std::abs(angles.z) > .25f || !bounded(velocity, 10000) || !bounded(nonPushed, 10000) ||
+            !bounded(relativeVelocity, 10000) || !bounded(acceleration, 1e7f) ||
+            !bounded(previousVelocity, 10000) || !bounded(previousRelative, 10000) ||
+            !bounded(previousNonPushed, 10000) || !bounded(playerPrevious, 10000) ||
+            !(health > 0 && health <= maxHealth && maxHealth <= 10000 &&
+              armor >= 0 && armor <= maxArmor && maxArmor <= 10000) ||
+            (support && (support->groundPlane > 1 || !bounded(support->lastOnGround, 1000000))) ||
+            shape < 0 || shape > 8 || needsRelease > 1 || !validTime(lastJump) || !validTime(lastDouble) ||
+            !validTime(lastGround) || !validTime(launcher) || !validTime(flame)) return false;
+        for (int count : {jumps, usedJump, usedDouble, extra}) {
+            if (count < 0 || count > 10000) return false;
+        }
+        if (abilities && !abilities->valid(tick)) return false;
+        if (handPhase && !handPhase->valid(tick)) return false;
+        if (selection && !selection->valid()) return false;
+        if (blade && (!handPhase || blade->token != handPhase->held || !blade->valid(handPhase->sampled)))
+            return false;
+        if (world && (world->tick > tick || !world->valid())) return false;
+        if (held && !held->valid()) return false;
+        if (events && (!world || !events->valid(*world))) return false;
+        if (actorAnimations.size() > player11::ActorAnimation::limit) return false;
+        size_t detail = 0;
+        for (const auto& animation : actorAnimations) {
+            if (!world || !animation.valid(world->tick)) return false;
+            while (detail < world->details.size() && world->details[detail].index < animation.index) ++detail;
+            if (detail == world->details.size() || world->details[detail].index != animation.index ||
+                world->details[detail].kind != player11::WorldKind::Actor || world->details[detail].health <= 0)
+                return false;
+            ++detail;
+        }
+        if (ammo.size() > 32) return false;
+        for (size_t i = 0; i < ammo.size(); ++i) {
+            if (!ammo[i].valid()) return false;
+            for (size_t j = 0; j < i; ++j) {
+                if (ammo[j].pool == ammo[i].pool || ammo[j].token == ammo[i].token) return false;
+            }
+        }
+        for (const auto& item : equipment) {
+            if (item.owned && (item.charges < 0 || item.charges > 16 || item.duration < 0 ||
+                item.duration > hour || !validTime(item.start) || !validTime(item.recharge) ||
+                !validTime(item.reuse))) return false;
+        }
+        return true;
+    }
+
+    // Only positive absolute game times move. Zero/negative sentinels and durations stay intact.
+    PlayerState atTick(int64_t now) const {
+        auto copy = *this;
+        auto move = [&](int64_t& value) {
+            if (value > 0) value += now - tick;
+        };
+        move(copy.lastJump);
+        move(copy.lastDouble);
+        move(copy.lastGround);
+        move(copy.launcher);
+        move(copy.flame);
+        for (auto& item : copy.equipment) {
+            if (!item.owned) continue;
+            move(item.start);
+            move(item.recharge);
+            move(item.reuse);
+        }
+        if (copy.abilities) {
+            if (copy.abilities->dash) copy.abilities->dash->rebase(move);
+            if (copy.abilities->punch) move(copy.abilities->punch->lastUsed);
+        }
+        copy.tick = now;
+        return copy;
+    }
+
+    std::string resourceSummary() const {
+        std::ostringstream result;
+        result.imbue(std::locale::classic());
+        result << "HP " << health << " armor " << armor << " v(" << std::fixed << std::setprecision(2)
+            << velocity.x << "," << velocity.y << "," << velocity.z << ") jumps=" << jumps;
+        if (support) result << " ground=" << unsigned(support->groundPlane)
+            << " dz=" << origin.z - support->lastOnGround.z;
+        for (const auto& item : ammo) {
+            if (item.pool != "crucible") result << " " << item.pool << " " << item.count;
+        }
+        if (abilities && abilities->crucible) result << " crucible=" << int(abilities->crucible->current);
+        constexpr const char* names[] = {"frag", "ice", "flame"};
+        for (size_t i = 0; i < equipment.size(); ++i) {
+            const auto& item = equipment[i];
+            if (!item.owned) continue;
+            const auto end = i == 2 ? std::max(item.recharge, item.reuse) : item.recharge;
+            result << " " << names[i] << "=" << item.charges;
+            if (end > tick) result << "/" << double(end - tick) / gameTimerTicksPerSecond << "s";
+        }
+        if (abilities && abilities->dash) {
+            const auto& dash = *abilities->dash;
+            result << " dash=" << dash.current << "/" << double(dash.remaining) / gameTimerTicksPerSecond << "s";
+        }
+        if (abilities && abilities->punch) result << " BP=" << abilities->punch->charge;
+        return result.str();
+    }
+
+    std::string viewCommand(float height, float epsilon) const {
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
+        out << std::fixed << std::setprecision(9) << "setviewpos " << origin.x << " " << origin.y
+            << " " << origin.z + (height - epsilon) << " " << angles.y << " " << angles.x;
+        return out.str();
+    }
+
+    bool atPose(const PlayerState& other) const {
+        auto degrees = [](float delta) { return std::abs(std::remainder(delta, 360.f)) <= .25f; };
+        return std::abs(origin.x - other.origin.x) <= .02f && std::abs(origin.y - other.origin.y) <= .02f &&
+            std::abs(origin.z - other.origin.z) <= .02f && degrees(angles.x - other.angles.x) &&
+            degrees(angles.y - other.angles.y);
+    }
+};
+
+// Keep at most one follow-up load. Only the game callback owns the snapshots
+// and may advance a queued request to running or retire the running request.
+class PlayerStateSession {
+    static constexpr uint8_t slotCount = 10;
+    static constexpr uint8_t statusCode = 2 * slotCount + 1;
+    static bool isLoad(uint8_t code) { return code > slotCount && code < statusCode; }
+    struct Requests {
+        uint8_t running = 0;
+        uint8_t queued = 0;
+    };
+    static_assert(sizeof(Requests) == 2 && std::atomic<Requests>::is_always_lock_free);
+    std::atomic<Requests> mailbox{Requests{}};
+    std::array<std::optional<PlayerState>, slotCount> slots{};
+    std::optional<PlayerLifetime> owner;
+    std::string last = "No requests yet.";
+    uint64_t deadline = 0;
+    uint64_t dashDeadline = 0;
+    unsigned loading = 0;
+    unsigned placements = 0;
+    uint64_t retryAt = 0;
+    int64_t placementTick = 0;
+    bool disabled = false;
+    unsigned observeSlot = 0;
+    int64_t observedTick = 0;
+    bool refreshAmmo = false;
+public:
+    player11::HoldSession input;
+    bool request(PlayerRequest action) {
+        if (action.action != PlayerAction::Status && (action.slot < 1 || action.slot > slots.size())) return false;
+        const uint8_t code = action.action == PlayerAction::Status ? statusCode :
+            static_cast<uint8_t>(action.slot + (action.action == PlayerAction::Load ? slotCount : 0));
+        auto state = mailbox.load();
+        do {
+            // Save and status are exclusive in both directions. A later load
+            // can replace a queued load, never the one awaiting placement.
+            if ((state.running || state.queued) && !isLoad(code)) return false;
+            if (state.running && !isLoad(state.running)) return false;
+            if (state.queued && !isLoad(state.queued)) return false;
+        } while (!mailbox.compare_exchange_weak(state, Requests{state.running, code}));
+        return true;
+    }
+    bool hasRequest() const {
+        const auto state = mailbox.load();
+        return state.running || state.queued;
+    }
+    bool active() const { return owner.has_value() || hasRequest(); }
+    const PlayerLifetime* lifetime() const { return owner ? &*owner : nullptr; }
+    void reset() {
+        input = {};
+        observeSlot = 0;
+#if defined(LABPLUS_STATE_MODULE)
+        windup = {};
+        idleChecks.clear();
+        bindIdle.reset();
+        verifyBoundIdle.reset();
+        actorTrace.begin(0, 0);
+        playback = {};
+        chargeEntry = {};
+#endif
+        slots = {};
+        owner.reset();
+        dashDeadline = 0;
+        mailbox.store({});
+        loading = 0;
+        disabled = false;
+        last = "Session ended.";
+    }
+    std::optional<PlayerRequest> take() {
+        auto state = mailbox.load();
+        do {
+            if (state.running || !state.queued) return {};
+        } while (!mailbox.compare_exchange_weak(state, Requests{state.queued, 0}));
+        const auto code = state.queued;
+        if (code == statusCode) return PlayerRequest{PlayerAction::Status, 0};
+        if (isLoad(code)) return PlayerRequest{PlayerAction::Load, unsigned(code - slotCount)};
+        return PlayerRequest{PlayerAction::Save, code};
+    }
+    std::string finish(const std::string& message, bool block = false) {
+        last = message;
+        disabled = disabled || block;
+        dashDeadline = 0;
+        loading = 0;
+        if (disabled) {
+            input.clear("blocked");
+            mailbox.store({});
+        } else {
+            auto state = mailbox.load();
+            while (!mailbox.compare_exchange_weak(state, Requests{0, state.queued})) {}
+        }
+        return last;
+    }
+    bool blocked() const { return disabled; }
+    void requestAmmoRefresh() { refreshAmmo = observeSlot != 0; }
+    bool ammoRefreshPending() const { return observeSlot && refreshAmmo; }
+#if defined(LABPLUS_STATE_MODULE)
+    player11::ActorTrace actorTrace;
+    player11::PlaybackWindow playback;
+    struct ChargeEntry {
+        unsigned slot = 0;
+        int64_t anchor = 0, last = 0;
+        unsigned attempts = 0;
+    } chargeEntry;
+    std::vector<player11::IdleCheck> idleChecks;
+    struct WindupTrace {
+        unsigned slot = 0;
+        int64_t tick = 0, last = 0;
+        int events = -1;
+    } windup;
+    player11::IdleBinding bindIdle;
+    std::optional<player11::IdleCheck> verifyBoundIdle;
+#endif
+    void recordApplied(unsigned slot, int64_t tick) {
+#if defined(LABPLUS_STATE_MODULE)
+        idleChecks.clear();
+        bindIdle.reset();
+        verifyBoundIdle.reset();
+        windup = {};
+        actorTrace.begin(slot, tick);
+        playback = {slot, 0, tick, tick};
+#endif
+        refreshAmmo = false;
+        observeSlot = slot;
+        observedTick = tick;
+    }
+    bool observing() const {
+#if defined(LABPLUS_STATE_MODULE)
+        if (chargeEntry.slot || bindIdle.slot || windup.slot || verifyBoundIdle || actorTrace.active() || playback.active()) return true;
+#endif
+        return observeSlot != 0;
+    }
+    unsigned takeObservation(int64_t tick) {
+        if (!observeSlot || tick == observedTick) return 0;
+        const auto slot = observeSlot;
+        observeSlot = 0;
+        return tick > observedTick ? slot : 0;
+    }
+    bool store(unsigned slot, const PlayerState& state) {
+        if (slot < 1 || slot > slots.size() || !state.valid() || (owner && !(*owner == state.life))) return false;
+        if (state.handPhase && state.handPhase->sampled != state.tick) return false;
+        if (state.world && state.world->tick != state.tick) return false;
+#if defined(LABPLUS_STATE_MODULE)
+        if (actorTrace.slot == slot) actorTrace.begin(0, 0);
+        if (slot == bindIdle.slot) bindIdle.reset();
+        if (slot == windup.slot) windup = {};
+        if (slot == chargeEntry.slot) chargeEntry = {};
+        if (slot == playback.slot) playback = {};
+#endif
+        owner = state.life;
+        slots[slot - 1] = state;
+        return true;
+    }
+    const PlayerState* get(unsigned slot) const {
+        if (slot < 1 || slot > slots.size() || !slots[slot - 1]) return nullptr;
+        return &*slots[slot - 1];
+    }
+    // After requesting the normal dash exit, confirm the engine consumed
+    // it before placement. Do not send it again or extend the deadline.
+    bool waitingForDash() const { return dashDeadline != 0; }
+    bool dashWaitExpired(uint64_t now) const { return waitingForDash() && now >= dashDeadline; }
+    bool deferForDash(uint64_t now) {
+        if (!loading || placed() || dashWaitExpired(now)) return false;
+        auto state = mailbox.load();
+        do {
+            if (!isLoad(state.running)) return false;
+        } while (!mailbox.compare_exchange_weak(state,
+            Requests{0, state.queued ? state.queued : state.running}));
+        if (!waitingForDash()) dashDeadline = now + 100;
+        loading = 0;
+        return true;
+    }
+    void dashStopped() { dashDeadline = 0; }
+    void beginLoad(unsigned slot, uint64_t now) {
+        input.clear("idle");
+#if defined(LABPLUS_STATE_MODULE)
+        bindIdle.reset();
+        verifyBoundIdle.reset();
+        windup = {};
+        actorTrace.begin(0, 0);
+        playback = {};
+        chargeEntry = {};
+#endif
+        loading = slot;
+        if (!waitingForDash()) deadline = now + 250;
+        placements = 0;
+    }
+    bool placed() const { return loading && placements > 0; }
+    // A buffered command can complete between two callbacks and be followed
+    // by a physics step before we see its exact pose. Retry only on a later
+    // simulation tick, within the original request's single deadline.
+    bool tryPlacement(uint64_t now, int64_t tick) {
+        if (!loading || waitingForDash() || expired(now) || placements >= 3) return false;
+        if (placements && (now < retryAt || tick <= placementTick)) return false;
+        placementTick = tick;
+        retryAt = now + 16;
+        ++placements;
+        return true;
+    }
+    unsigned pending() const { return loading; }
+    bool expired(uint64_t now) const { return loading && now >= deadline; }
+    std::string status() {
+        std::string result = "Player only | Slots:";
+        for (unsigned i = 1; i <= slots.size(); ++i) {
+            if (get(i)) result += " " + std::to_string(i);
+        }
+        result += owner ? " | " + owner->level.name : " empty";
+        result += " | " + input.status() + " | " + last;
+        mailbox.store({});
+        return result;
+    }
+};

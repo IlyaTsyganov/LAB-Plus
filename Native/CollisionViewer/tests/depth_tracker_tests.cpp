@@ -1,6 +1,53 @@
 #include "../src/vulkan_layer.cpp"
 
 static void check(bool value,const char* label) { if(!value) throw std::runtime_error(label); }
+static void testRecycledDepthImage() {
+    Device device{}, other{};
+    auto image = reinterpret_cast<VkImage>(uintptr_t(41));
+    auto another = reinterpret_cast<VkImage>(uintptr_t(42));
+    auto& local = swaps[reinterpret_cast<VkSwapchainKHR>(uintptr_t(1))];
+    auto& foreign = swaps[reinterpret_cast<VkSwapchainKHR>(uintptr_t(2))];
+    local = std::make_unique<Swapchain>();
+    foreign = std::make_unique<Swapchain>();
+    local->device = &device;
+    foreign->device = &other;
+    local->frames.resize(3);
+    foreign->frames.resize(1);
+    local->frames[0].boundDepth = local->frames[2].boundDepth = foreign->frames[0].boundDepth = image;
+    local->frames[1].boundDepth = another;
+    invalidateDepthBindings(device, image);
+    check(!local->frames[0].boundDepth && !local->frames[2].boundDepth, "Destroyed depth descriptor still cached");
+    check(local->frames[1].boundDepth == another && foreign->frames[0].boundDepth == image,
+        "Unrelated image or device lost its descriptor");
+    swaps.clear();
+}
+
+static VkResult waitStatus = VK_SUCCESS;
+static VKAPI_ATTR VkResult VKAPI_CALL simulatedWait(VkDevice, uint32_t, const VkFence*, VkBool32, uint64_t) {
+    return waitStatus;
+}
+
+static void testFrameWait() {
+    Device device{};
+    device.WaitForFences = simulatedWait;
+    Swapchain swap{};
+    swap.device = &device;
+    Frame frame{};
+    check(waitForOverlayFrame(swap, frame, false) && !swap.failed, "Signaled fence withheld rendering");
+    waitStatus = VK_TIMEOUT;
+    check(!waitForOverlayFrame(swap, frame, true) && !swap.failed && swap.submitFailure == VK_SUCCESS,
+        "Slow thumbnail prevented normal presentation");
+    check(!waitForOverlayFrame(swap, frame, false) && swap.failed && swap.submitFailure == VK_SUCCESS,
+        "Frame timeout should suspend the overlay without a false device loss");
+    for (bool readback : {false, true}) {
+        swap.failed = false;
+        swap.submitFailure = VK_SUCCESS;
+        waitStatus = VK_ERROR_DEVICE_LOST;
+        check(!waitForOverlayFrame(swap, frame, readback) && swap.failed && swap.submitFailure == VK_ERROR_DEVICE_LOST,
+            "Device loss must propagate before or after a preview submission");
+    }
+}
+
 int main() {
     try {
         check(visibilitySettings.bias==.05f,"Default depth tolerance did not include stability margin");
@@ -8,6 +55,8 @@ int main() {
         wchar_t temporary[MAX_PATH]{}; check(GetTempPathW(MAX_PATH,temporary)>0,"Temporary directory unavailable");
         folder=std::filesystem::path(temporary)/(L"labplusDepthTest_"+std::to_wstring(GetCurrentProcessId()));
         std::filesystem::create_directories(folder);
+        testFrameWait();
+        testRecycledDepthImage();
         const auto requestPath=folder/L"Visibility.request";
         Device device{};
         // A valid but stale mode=0 request caused all gameplay fragments to

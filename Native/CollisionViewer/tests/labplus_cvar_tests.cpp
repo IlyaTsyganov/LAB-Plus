@@ -91,6 +91,50 @@ static LabCvarBackend transientFreezeBackend(EngineFixture& engine) {
     };
     return backend;
 }
+static void checkStateHold() {
+    using namespace player11;
+    HoldRegistration example;
+    auto definition = example.definition();
+    LabCvarSystem system{0x1234, 1};
+    LabCvarFactory factory{reinterpret_cast<uintptr_t>(&captureCvarConstructor),
+        reinterpret_cast<uintptr_t>(&captureCvarRegistration), 1};
+    nativeLabCvarBackend(system, factory).create(example.owned, definition);
+    expect(constructorCall.flags == 0x11 && !constructorCall.callback && constructorCall.minimum == 0 &&
+        constructorCall.maximum == 1 && !findLabCvarDefinition(holdName), "transient hold BOOL, no archive");
+    for (bool fallback : {true, false})
+        visitLabConsoleCommands(fallback, [](const char* name, const char*) {
+            expect(strcmp(name, holdName) != 0, "hold has no command alias or fallback collision");
+        });
+    EngineFixture engine;
+    {
+        HoldSwitch first;
+        expect(first.initialize(transientFreezeBackend(engine)) && first.sample(true) == false &&
+            engine.number(holdName) == 0 && engine.defaults.at(holdName) == 0, "input defaults to OFF");
+        engine.change(holdName, 1);
+        expect(first.sample(true) == true && engine.writes == 0, "observe user toggle only");
+    }
+    HoldSwitch next;
+    expect(next.initialize(transientFreezeBackend(engine)) && next.sample(true) == true &&
+        engine.creates == 1 && engine.defaults.at(holdName) == 0, "survives module replacement without duplication");
+    const auto address = engine.names.at(holdName);
+    uintptr_t description = 0, reset = 0;
+    const char* const* values = nullptr;
+    WallMemory memory;
+    expect(memory.get(address + 64, description) && readEntityText(memory, description, 512) == holdHelp &&
+        strstr(holdHelp, "0 uses") && strstr(holdHelp, "1 resumes") && strstr(holdHelp, "labplus_state_status") &&
+        memory.get(address + 56, reset) && readEntityText(memory, reset, 16) == "0" &&
+        memory.get(address + 88, values) && values && !strcmp(values[0], "0") &&
+        !strcmp(values[1], "1") && !values[2], "bare hold query keeps help, factory default and 0/1 completion");
+    expect(next.sample(false) == false && engine.writes == 1 && engine.number(holdName) == 0, "release on exit");
+    engine.change(holdName, 1, "0");
+    expect(!next.sample(true).has_value() && !next.registered(), "torn hold value disabled");
+    engine.names[holdName] = engine.names.at("com_debugHUD");
+    HoldSwitch foreign;
+    expect(!foreign.initialize(transientFreezeBackend(engine)) && !foreign.sample(false).has_value() &&
+        engine.writes == 1 && engine.creates == 1, "do not adopt foreign hold cvar");
+    VirtualFree(reinterpret_cast<void*>(address), 0, MEM_RELEASE);
+}
+
 static void checkAiFreezeSwitchCvar(const MeathookHudApi& api) {
     expect(!findLabCvarDefinition("labplus_ai_freeze"),"freeze stays outside persisted setting definitions and aliases");
     LabCvarSystem system{0x1234,1};
@@ -307,6 +351,27 @@ static void checkCommandArgumentHelp(const MeathookHudApi& api) {
             consoleOutput.find("0=hide, 1=show")!=std::string::npos&&consoleOutput.find("invalid arguments")==std::string::npos,
             "missing/invalid trigger arguments show the exact command description and parameter syntax");
     }
+    consoleOutput.clear();
+    dispatch({"labplus_state_select"});
+    expect(consoleOutput.find("next") != std::string::npos && consoleOutput.find("prev") != std::string::npos &&
+        consoleOutput.find("<1..10>") != std::string::npos, "slot selection usage without action");
+    for (auto arg : {"0", "00", "01", "11", "active", "next;quit", "-1"})
+        expect(!validLabArguments({"labplus_state_select", arg}), "selection rejects malformed input");
+    for (auto arg : {"next", "prev", "1", "10"})
+        expect(validLabArguments({"labplus_state_select", arg}), "navigation action");
+    expect(!validLabArguments({"labplus_state_select", "next", "1"}), "single selection argument");
+    for (const char* name : {"labplus_state_save", "labplus_state_load"}) {
+        consoleOutput.clear();
+        dispatch({name});
+        expect(consoleOutput.find("<1..10>") != std::string::npos && consoleOutput.find("player") != std::string::npos,
+            "player state action explains its limited scope and syntax");
+        dispatch({name, "1;quit"});
+        expect(validLabArguments({name, "active"}) && !validLabArguments({name, "next"}) &&
+            validLabArguments({name, "1"}) && validLabArguments({name, "10"}) &&
+            !validLabArguments({name, "11"}) && !validLabArguments({name, "1", "2"}), "exact state slot syntax");
+    }
+    expect(validLabArguments({"labplus_state_status"}) && !validLabArguments({"labplus_state_status", "1"}),
+        "player state status is a zero argument query");
     expect(executableRequests==0,"argument help never reaches executable dispatch");
     for(const auto& definition:labCommandDefinitions) {
         std::vector<std::string> args{definition.name};
@@ -499,11 +564,39 @@ static void checkAiFreezeCvarAdapter() {
     expect(!aiFreezeClockOffset(schema), "missing clock field cannot be replaced with a guessed offset");
     puts("PASS: native AI adapter on all supported profiles and bounded reflected acquisition-clock selection (synthetic memory only)");
 }
+static void checkSlotNavigation(const MeathookHudApi& api) {
+    PlayerSlotNavigation nav;
+    PlayerStateSession session;
+    expect(nav.active() == 1 && nav.select("prev", 100) == 10, "select wraps backwards from slot one");
+    auto save = parsePlayerStateAction({"labplus_state_save", "active"}, nav.active());
+    expect(save && session.request(*save) && nav.select("next", 101) == 1, "next wraps to one");
+    const auto fixed = session.take();
+    expect(fixed && fixed->slot == 10 && fixed->action == PlayerAction::Save,
+        "change after enqueue never redirects a save");
+    session.finish("");
+    expect(nav.select("7", 102) == 7 && !nav.select("0", 103) && nav.active() == 7, "invalid target preserved");
+    auto load = parsePlayerStateAction({"labplus_state_load", "active"}, nav.active());
+    auto direct = parsePlayerStateAction({"labplus_state_load", "2"}, nav.active());
+    expect(load && load->slot == 7 && direct && direct->slot == 2 && nav.active() == 7,
+        "direct binds independent of the selected slot");
+    nav.frame(&api, true, 104);
+    auto frame = debugHudStack().snapshot();
+    expect(frame && frame->rows.size() == 1 && frame->rows.front().text.find("7 / 10") != std::string::npos,
+        "show selected slot briefly");
+    nav.frame(&api, true, 1902);
+    expect(debugHudStack().snapshot()->rows.empty() && nav.active() == 7, "notice expires without changing selection");
+    nav.select("next", 2000);
+    nav.frame(&api, true, 2001);
+    nav.frame(&api, false, 2002);
+    expect(debugHudStack().snapshot()->rows.empty() && nav.active() == 1, "shutdown clears transient selection");
+}
 int main() {
     checkAiFreezeCvarAdapter();
     MeathookHudApi api{}; api.consolePrint=print; api.executeCommand=execute;
+    checkSlotNavigation(api);
     checkNativeCvarDescriptionsAndCompletion();
     checkAiFreezeSwitchCvar(api);
+    checkStateHold();
     auto temporary=std::filesystem::temp_directory_path()/(L"labplus-Cvar-Test-"+std::to_wstring(GetCurrentProcessId()));
     std::filesystem::create_directories(temporary); auto ini=(temporary/L"viewer.ini").wstring();
     auto setSaved=[&](const wchar_t* key,const wchar_t* value) { expect(WritePrivateProfileStringW(L"Viewer",key,value,ini.c_str())!=0,"isolated saved setting"); };

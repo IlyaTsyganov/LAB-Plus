@@ -1,0 +1,566 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include "state_loader.h"
+#include "state_transfer.h"
+#include <state_dev_config.h>
+#include <cstdio>
+#include <fstream>
+#include <stdexcept>
+
+using namespace devStates;
+using Path = std::filesystem::path;
+static int clears = 0;
+static bool statusSeen = false;
+static void check(bool passed, const char* message) {
+    if (!passed) throw std::runtime_error(message);
+}
+static void print(const char* fmt, ...) {
+    char text[1024]{};
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(text, sizeof(text), fmt, args);
+    va_end(args);
+    statusSeen = std::strstr(text, "Slots: empty") != nullptr;
+}
+static const Services services{
+    [] { return true; },
+    [](unsigned, float, uint64_t) { return true; },
+    [] { ++clears; },
+    [](const char* text) { puts(text); }
+};
+static Ticket readTicket(const Path& path) {
+    Ticket result{};
+    check(PackageFile(path).read(&result, sizeof(result)), "ticket");
+    return result;
+}
+static void activate(const Path& root, const Ticket& request, uint64_t stamp) {
+    auto path = root / L"active.bin";
+    std::ofstream file(path, std::ios::binary);
+    file.write(reinterpret_cast<const char*>(&request), sizeof(request));
+    file.close();
+    check(bool(file), "write test ticket");
+    std::filesystem::last_write_time(path,
+        std::filesystem::file_time_type::clock::now() + std::chrono::seconds(stamp));
+}
+static const Module& resolve(const Ticket& ticket) {
+    auto handle = GetModuleHandleW(moduleName(ticket.digest).c_str());
+    check(handle != nullptr, "expected loaded image");
+    auto query = reinterpret_cast<GetModule>(GetProcAddress(handle, "LabPlusPlayerStateModule"));
+    check(query != nullptr, "missing module ABI");
+    return *query();
+}
+
+static std::shared_ptr<const player11::WorldFrame> sampleWorld(int64_t tick, unsigned slot) {
+    auto frame = std::make_shared<player11::WorldFrame>();
+    frame->tick = tick;
+    frame->capacity = 7054 + slot % 2;
+    for (uint32_t i = 0; i < 6806; ++i) {
+        uint32_t index = i + i * 248 / 6805;
+        if (i == 6805) index += slot % 2;
+        auto id = 100000u + i + (i % 173 == 0 ? slot : 0u);
+        auto generation = i % 53 ? id : 0xffffffffu - slot;
+        auto type = 0x3000000u + ((i * 13) % 107) * 96;
+        frame->entities.push_back({index, id, generation, type, int32_t(i % 3) - 1, int32_t(i % 3)});
+        if (i % 27 || i >= 6750) continue;
+        auto kind = static_cast<player11::WorldKind>(i % 5 + 1);
+        float x = float(i) + (i % 7 == 0 ? float(slot) : 0.f);
+        frame->details.push_back({index, kind, {x, -x, 13.25f}, {0, 0, -.125f}, 37.5f,
+            -int32_t(i), i ? (int64_t(i) << 34) + slot : -1, i ? (0x80000000u | i) : 0x104u});
+    }
+    return frame;
+}
+
+static void addActorAnimations(PlayerState& state) {
+    player11::ActorAnimation actor;
+    actor.index = state.world->details.at(5).index;
+    actor.node = 35;
+    actor.previous = 31;
+    actor.start = state.tick - 25000;
+    actor.updated = state.tick - 100;
+    actor.pending = 1;
+    actor.events = {4, state.tick - 500, state.tick - 300, 1, 0};
+    actor.clips.blending = 1;
+    actor.clips.leaves.push_back({2, "turn", 50000, 999960, .25f, {1, 1, 1}, -1, 1, 1, 20, 30, 0, 3});
+    actor.clips.leaves.push_back({3, "run", 75000, 999960, .75f, {1, 1, 1}, -1, 1, 0, 30, 30, 1, 7});
+    actor.sync = {{-1, 0, 0}, {12, 1, 1}};
+    state.actorAnimations.push_back(actor);
+    actor.index = state.world->details.at(10).index;
+    actor.node = 51;
+    actor.clips.blending = 0;
+    actor.clips.leaves.resize(1);
+    actor.sync.resize(1);
+    state.actorAnimations.push_back(actor);
+}
+
+int wmain(int argc, wchar_t** argv) {
+    try {
+        check(argc == 4, "test requires an isolated folder and two revision tickets");
+        const Path root(argv[1]);
+        auto one = readTicket(argv[2]);
+        auto two = readTicket(argv[3]);
+        check(one.digest != two.digest, "distinct builds required");
+        Loader loader(root, stateDevPublicKey, sizeof(stateDevPublicKey));
+        MeathookHudApi api{};
+        api.consolePrint = print;
+        auto corrupt = two;
+        corrupt.signature[1] ^= 1;
+        activate(root, corrupt, 1);
+        loader.refresh(services, 1000);
+        check(!loader.revision(), "bad signature");
+        activate(root, one, 2);
+        loader.refresh(services, 2000);
+        check(loader.revision() == one.revision, "initial activation");
+        check(loader.step(services, api, Command::Status, 0) == Result::Idle && statusSeen, "console status");
+        PlayerStateSession source;
+        PlayerState saved;
+        saved.life.level = {1, 2, "game/sp/test/test"};
+        saved.life.player = 3;
+        saved.life.record = 4;
+        saved.life.campaignSlot = "GAME-AUTOSAVE0";
+        saved.tick = 100000;
+        saved.maxHealth = saved.maxArmor = 100;
+        saved.health = 87;
+        saved.armor = 60;
+        saved.velocity = {3, 5, 6};
+        saved.jumps = 2;
+        saved.lastDouble = 91000;
+        saved.ammo = {{"shells", 77, 16, 0, 9}};
+        saved.equipment[0] = {true, 1, 1000, 250000, 251000, 0};
+        check(source.store(1, saved), "slot 1");
+        saved.jumps = 1;
+        saved.lastDouble = -1;
+        saved.velocity.x = -20;
+        saved.ammo[0].count = 6;
+        check(source.store(10, saved), "slot 10");
+        auto data = std::make_unique<unsigned char[]>(maxTransferBytes);
+        uint32_t length = 0;
+        check(Transfer::save(source, data.get(), maxTransferBytes, &length), "save transfer");
+        check(data[0] == 1, "v1 handoff retained for slots without support");
+        check(!resolve(one).copyIn(data.get(), length - 1), "truncated handoff accepted");
+        data[0] ^= 1;
+        check(!resolve(one).copyIn(data.get(), length), "unknown schema accepted");
+        data[0] ^= 1;
+        check(resolve(one).copyIn(data.get(), length), "import source");
+        activate(root, corrupt, 3);
+        loader.refresh(services, 3000);
+        check(loader.revision() == one.revision, "failed reload displaced previous module");
+        const auto candidate = root / moduleName(two.digest);
+        check(!std::filesystem::exists(candidate), "expected absent second module");
+        std::filesystem::copy_file(root / moduleName(one.digest), candidate);
+        activate(root, two, 4);
+        loader.refresh(services, 4000);
+        check(loader.revision() == one.revision, "incorrect DLL hash accepted");
+        std::filesystem::copy_file(Path(stateDevDirectory) / moduleName(two.digest), candidate,
+            std::filesystem::copy_options::overwrite_existing);
+        activate(root, two, 5);
+        loader.refresh(services, 5000);
+        check(loader.revision() == two.revision && !clears, "update should preserve the gallery");
+        check(!GetModuleHandleW(moduleName(one.digest).c_str()), "first module still resident");
+        check(resolve(two).copyOut(data.get(), maxTransferBytes, &length), "export restored state");
+        PlayerStateSession waiting;
+        check(waiting.request({PlayerAction::Load, 1}) && waiting.take(), "load in dash");
+        waiting.beginLoad(1, 1000);
+        check(waiting.deferForDash(1000), "deferred load");
+        uint32_t rejectedLength = 0;
+        check(!Transfer::save(waiting, data.get(), maxTransferBytes, &rejectedLength),
+            "module update dropped a deferred load");
+        PlayerStateSession restored;
+        check(Transfer::restore(restored, data.get(), length), "decode slots");
+        check(restored.get(1) && restored.get(10) && !restored.get(2) &&
+            restored.get(1)->velocity.x == 3 && restored.get(10)->velocity.x == -20 &&
+            restored.get(1)->ammo.at(0).count == 9 && restored.get(10)->ammo.at(0).count == 6 &&
+            restored.get(1)->equipment[0].recharge == 251000 && !restored.get(1)->support &&
+            restored.get(1)->jumps == 2 && restored.get(1)->lastDouble == 91000 &&
+            restored.get(10)->jumps == 1 && restored.get(10)->lastDouble == -1, "different slot data after replacement");
+        activate(root, one, 6);
+        loader.refresh(services, 6000);
+        check(loader.revision() == one.revision && !clears, "rollback");
+        loader.close(services, api);
+        check(!loader.revision() && clears == 1, "shutdown");
+        // A mixed session may have imported a v1 slot before making a new save.
+        saved.support = JumpSupport{{3, 6, 9}, 0};
+        check(source.store(10, saved) && Transfer::save(source, data.get(), maxTransferBytes, &length) &&
+            data[0] == 2, "mixed v2 handoff");
+        activate(root, two, 7);
+        loader.refresh(services, 7000);
+        check(loader.revision() == two.revision, "fresh candidate");
+        check(!resolve(two).copyIn(data.get(), length - 1), "truncated support accepted");
+        data[length - 1] = 2;
+        check(!resolve(two).copyIn(data.get(), length), "invalid contact accepted");
+        data[length - 1] = 0;
+        check(resolve(two).copyIn(data.get(), length) && resolve(two).copyOut(data.get(), maxTransferBytes, &length),
+            "candidate cannot preserve support");
+        PlayerStateSession mixed;
+        check(Transfer::restore(mixed, data.get(), length) && mixed.get(1) && !mixed.get(1)->support &&
+            mixed.get(10) && mixed.get(10)->support && mixed.get(10)->support->lastOnGround.z == 9 &&
+            mixed.get(10)->support->groundPlane == 0, "support lost or assigned to legacy slot");
+        loader.close(services, api);
+        saved.abilities.emplace();
+        auto& dash = saved.abilities->dash.emplace();
+        dash.token = 7;
+        dash.maximum = 100;
+        dash.pips = 2;
+        dash.pause = 1999920;
+        dash.remaining = 1799920;
+        dash.fromEmpty = 1;
+        dash.gainDisabled = 1;
+        dash.next = 110000;
+        saved.abilities->punch = BloodPunchSnapshot{9, .5f, false, 5000};
+        saved.abilities->crucible = CrucibleSnapshot{11, 2, 3, 3, 3};
+        PlayerStateSession old;
+        check(old.store(10, saved) && Transfer::save(old, data.get(), maxTransferBytes, &length) &&
+            data[0] == 4, "dash gain lock handoff");
+        // In the last slot of a v4 session the trailing byte is the gain lock.
+        // Removing it produces the v3 data emitted by development revision 8.
+        data[0] = 3;
+        PlayerStateSession imported;
+        check(Transfer::restore(imported, data.get(), length - 1) && imported.get(10) &&
+            imported.get(10)->abilities->dash->gainDisabled == 1, "v3 lost dash cooldown lock");
+        data[0] = 4;
+        data[length - 1] = 2;
+        PlayerStateSession invalid;
+        check(!Transfer::restore(invalid, data.get(), length), "nonbinary dash lock accepted");
+        check(source.store(5, saved) && Transfer::save(source, data.get(), maxTransferBytes, &length) &&
+            data[0] == 4, "mixed v4 handoff");
+        activate(root, two, 8);
+        loader.refresh(services, 8000);
+        check(loader.revision() == two.revision, "fresh v4 candidate");
+        check(!resolve(two).copyIn(data.get(), length - 1), "truncated ability handoff accepted");
+        check(resolve(two).copyIn(data.get(), length) && resolve(two).copyOut(data.get(), maxTransferBytes, &length),
+            "candidate cannot preserve abilities");
+        PlayerStateSession withAbilities;
+        check(Transfer::restore(withAbilities, data.get(), length) && withAbilities.get(1) &&
+            !withAbilities.get(1)->abilities && withAbilities.get(10) && !withAbilities.get(10)->abilities &&
+            withAbilities.get(5) && withAbilities.get(5)->abilities, "mixed slot generation lost");
+        const auto& a = *withAbilities.get(5)->abilities;
+        check(a.dash && a.dash->remaining == 1799920 && a.dash->fromEmpty == 1 && a.dash->gainDisabled == 1 && a.dash->next == 110000 &&
+            a.punch && a.punch->charge == .5f && a.crucible && a.crucible->current == 2, "ability handoff changed");
+        loader.close(services, api);
+        auto& phase = saved.handPhase.emplace();
+        phase.sampled = saved.tick;
+        phase.node = 137;
+        phase.previous = 140;
+        phase.held = 9;
+        phase.pathIndex = 1;
+        phase.pathSize = 4;
+        phase.start = saved.tick - 20000;
+        phase.handsEvents.cursor = 3;
+        phase.itemEvents.ignoreEventTime = 1;
+        check(source.store(10, saved) && Transfer::save(source, data.get(), maxTransferBytes, &length) &&
+            data[0] == 5, "phase omitted after earlier v4 slot");
+        activate(root, two, 9);
+        loader.refresh(services, 9000);
+        check(loader.revision() == two.revision, "fresh v5 candidate");
+        check(!resolve(two).copyIn(data.get(), length - 1), "truncated hand phase accepted");
+        data[length - 1] = 2;
+        check(!resolve(two).copyIn(data.get(), length), "nonbinary event flag accepted");
+        data[length - 1] = 1;
+        check(resolve(two).copyIn(data.get(), length) && resolve(two).copyOut(data.get(), maxTransferBytes, &length),
+            "candidate cannot preserve phase");
+        PlayerStateSession resumed;
+        check(Transfer::restore(resumed, data.get(), length) && resumed.get(5) && !resumed.get(5)->handPhase &&
+            resumed.get(10) && resumed.get(10)->handPhase &&
+            resumed.get(10)->handPhase->describe() == phase.describe(), "phase moved or changed");
+        loader.close(services, api);
+        auto& clips = phase.clips.emplace();
+        clips.blending = 1;
+        clips.leaves.push_back({8, "down", 100, 999960, .84f, {1, 1, 1}, -1, 1, 12, 16, 30, 0, 9});
+        clips.leaves.push_back({24, "up", 99000, 999960, .12f, {1, 1, 1}, -1, 1, 0, 36, 30, 0, 10});
+        check(source.store(9, saved) && Transfer::save(source, data.get(), maxTransferBytes, &length) &&
+            data[0] == 6, "clip format");
+        activate(root, two, 10);
+        loader.refresh(services, 10000);
+        check(loader.revision() == two.revision && !resolve(two).copyIn(data.get(), length - 1),
+            "truncated clip handoff accepted");
+        check(resolve(two).copyIn(data.get(), length) && resolve(two).copyOut(data.get(), maxTransferBytes, &length),
+            "candidate cannot preserve clips");
+        PlayerStateSession withClips;
+        check(Transfer::restore(withClips, data.get(), length) && withClips.get(9) && withClips.get(9)->handPhase &&
+            withClips.get(9)->handPhase->describe() == phase.describe() && withClips.get(10) &&
+            withClips.get(10)->handPhase && !withClips.get(10)->handPhase->clips, "wrong slot clip data");
+        const auto& up = withClips.get(9)->handPhase->clips->leaves[1];
+        check(up.name == "up" && up.path == 24 && up.counter == 10 && up.scales[1] == 1 &&
+            up.start == 99000 && up.fps == 30 && up.frames == 36 && up.weight == .12f, "changed clip");
+        loader.close(services, api);
+        // Revision 16 exports clips without any selection field. A real update
+        // must preserve that format until a selection is actually captured.
+        if (one.revision == 16) {
+            activate(root, one, 11);
+            loader.refresh(services, 11000);
+            check(loader.revision() == one.revision && resolve(one).copyIn(data.get(), length), "v6 source import");
+            activate(root, two, 12);
+            loader.refresh(services, 12000);
+            check(loader.revision() == two.revision && resolve(two).copyOut(data.get(), maxTransferBytes, &length) &&
+                data[0] == 6, "v6 upgrade changed schema");
+            PlayerStateSession upgraded;
+            check(Transfer::restore(upgraded, data.get(), length) && upgraded.get(9) && !upgraded.get(9)->selection &&
+                upgraded.get(9)->handPhase && upgraded.get(9)->handPhase->describe() == phase.describe(),
+                "legacy clip or selection changed");
+            loader.close(services, api);
+        }
+        saved.selection = player11::WeaponSelection{9, 17};
+        check(source.store(10, saved) && Transfer::save(source, data.get(), maxTransferBytes, &length) &&
+            data[0] == 7, "selection lost after earlier clip slot");
+        auto noPrevious = *source.get(1);
+        noPrevious.selection = player11::WeaponSelection{17, 0};
+        check(source.store(2, noPrevious) && Transfer::save(source, data.get(), maxTransferBytes, &length) &&
+            data[0] == 7, "selection without phase lost");
+        activate(root, two, 13);
+        loader.refresh(services, 13000);
+        check(loader.revision() == two.revision && !resolve(two).copyIn(data.get(), length - 1),
+            "truncated selection accepted");
+        // Slot 10 ends with the presence flag and two uint32_t item tokens.
+        auto* selection = data.get() + length - 2 * sizeof(uint32_t);
+        selection[-1] = 2;
+        check(!resolve(two).copyIn(data.get(), length), "invalid selection flag accepted");
+        selection[-1] = 1;
+        std::memset(selection, 0, sizeof(uint32_t));
+        check(!resolve(two).copyIn(data.get(), length), "missing primary accepted");
+        std::memcpy(selection, &saved.selection->previous, sizeof(uint32_t));
+        check(!resolve(two).copyIn(data.get(), length), "duplicate selection accepted");
+        std::memcpy(selection, &saved.selection->primary, sizeof(uint32_t));
+        check(resolve(two).copyIn(data.get(), length), "candidate cannot import selection");
+        if (one.revision == 16) {
+            activate(root, one, 14);
+            loader.refresh(services, 14000);
+            check(loader.revision() == two.revision, "rollback discarded selection");
+        }
+        check(resolve(two).copyOut(data.get(), maxTransferBytes, &length) && data[0] == 7,
+            "candidate cannot export selection");
+        PlayerStateSession selected;
+        check(Transfer::restore(selected, data.get(), length) && selected.get(1) && !selected.get(1)->selection &&
+            selected.get(2) && selected.get(2)->selection && !selected.get(2)->handPhase &&
+            selected.get(2)->selection->primary == 17 && selected.get(2)->selection->previous == 0 &&
+            selected.get(9) && !selected.get(9)->selection && selected.get(9)->handPhase &&
+            selected.get(9)->handPhase->describe() == phase.describe() && selected.get(10) &&
+            selected.get(10)->selection && selected.get(10)->selection->primary == 9 &&
+            selected.get(10)->selection->previous == 17, "selection moved or changed");
+        loader.close(services, api);
+        // The last occupied slot ends with its new optional world field.
+        // Locate it using the actual size of the v7 payload.
+        auto worldOffset = length;
+        for (unsigned i = 1; i <= 10; ++i) if (selected.get(i)) ++worldOffset;
+        saved.world = sampleWorld(saved.tick, 10);
+        check(selected.store(10, saved) && Transfer::save(selected, data.get(), maxTransferBytes, &length) &&
+            data[0] == 8 && length > worldOffset + 25, "world lost after earlier selection");
+        activate(root, two, 15);
+        loader.refresh(services, 15000);
+        check(loader.revision() == two.revision, "fresh v8 candidate");
+        auto* header = data.get() + worldOffset;
+        header[0] ^= 1;
+        check(!resolve(two).copyIn(data.get(), length), "world from a different tick accepted");
+        header[0] ^= 1;
+        auto rejectValue = [&](unsigned char* destination, uint32_t value, const char* message) {
+            uint32_t original = 0;
+            std::memcpy(&original, destination, sizeof(original));
+            std::memcpy(destination, &value, sizeof(value));
+            check(!resolve(two).copyIn(data.get(), length), message);
+            std::memcpy(destination, &original, sizeof(original));
+        };
+        rejectValue(header + 8, 32769, "invalid world capacity accepted");
+        const uint32_t entities = 6806;
+        const uint32_t details = 250;
+        rejectValue(header + 12, saved.world->capacity + 1, "invalid entity count accepted");
+        rejectValue(header + 16, entities + 1, "invalid detail count accepted");
+        std::memset(header + 20, 0, 2);
+        check(!resolve(two).copyIn(data.get(), length), "empty world run accepted");
+        header[21] = 0xff;
+        header[22] = 0x7f;
+        check(!resolve(two).copyIn(data.get(), length), "world run beyond column accepted");
+        std::memset(header + 20, 0xff, 5);
+        check(!resolve(two).copyIn(data.get(), length), "overflowing world value accepted");
+        // A legacy slot in the middle must neither inherit nor discard a frame.
+        for (unsigned i = 1; i < 10; ++i) {
+            if (i == 5) continue;
+            auto state = selected.get(i) ? *selected.get(i) : noPrevious;
+            state.world = sampleWorld(state.tick, i);
+            check(selected.store(i, state), "mixed world slot");
+        }
+        check(Transfer::save(selected, data.get(), maxTransferBytes, &length) && data[0] == 8,
+            "mixed worlds exceed host handoff");
+        uint32_t shortLength = 0;
+        auto shortBuffer = std::make_unique<unsigned char[]>(length - 1);
+        check(!Transfer::save(selected, shortBuffer.get(), length - 1, &shortLength) &&
+            !resolve(two).copyIn(data.get(), length - 1), "truncated world handoff accepted");
+        check(resolve(two).copyIn(data.get(), length) && resolve(two).copyOut(data.get(), maxTransferBytes, &length) &&
+            data[0] == 8, "candidate cannot preserve world");
+        PlayerStateSession withWorld;
+        check(Transfer::restore(withWorld, data.get(), length) && withWorld.get(5) &&
+            withWorld.get(5)->abilities && !withWorld.get(5)->world && withWorld.get(10) &&
+            withWorld.get(10)->selection && withWorld.get(10)->handPhase, "world changed legacy slot");
+        for (unsigned i = 1; i <= 10; ++i) {
+            if (i == 5) continue;
+            const auto* state = withWorld.get(i);
+            const auto& expected = *selected.get(i)->world;
+            check(state && state->world && state->actorAnimations.empty() && state->world->capacity == expected.capacity &&
+                state->world->tick == expected.tick && state->world->entities.size() == entities &&
+                state->world->details.size() == details, "lost world records");
+            auto diff = player11::compareWorld(expected, *state->world);
+            check(!diff.missing && !diff.added && !diff.replaced && !diff.activity && !diff.changed,
+                "changed world records");
+        }
+        loader.close(services, api);
+        constexpr uint64_t actorRevision = 30;
+        if (two.revision >= actorRevision) {
+            // Only slot 10 has animations. Each preceding slot adds one empty count to v8.
+            const auto countOffset = length + 9 * sizeof(uint32_t);
+            addActorAnimations(saved);
+            check(withWorld.store(10, saved) && Transfer::save(withWorld, data.get(), maxTransferBytes, &length) &&
+                data[0] == 9 && length > countOffset + 2 * sizeof(uint32_t), "animations lost after earlier world");
+            auto unpaired = saved;
+            unpaired.actorAnimations.front().sync.pop_back();
+            check(!withWorld.store(10, unpaired), "missing clip sync accepted");
+            activate(root, two, 16);
+            loader.refresh(services, 16000);
+            check(loader.revision() == two.revision, "fresh v9 candidate");
+            auto* count = data.get() + countOffset;
+            rejectValue(count, 129, "invalid actor animation count accepted");
+            rejectValue(count + sizeof(uint32_t), saved.world->details.at(1).index, "non-actor animation accepted");
+            check(!resolve(two).copyIn(data.get(), length - 1), "truncated clip sync accepted");
+            check(resolve(two).copyIn(data.get(), length), "candidate cannot import actor animations");
+            activate(root, one, 17);
+            loader.refresh(services, 17000);
+            const auto& expected = one.revision >= actorRevision ? one : two;
+            check(loader.revision() == expected.revision, "rollback discarded actor animations");
+            check(resolve(expected).copyOut(data.get(), maxTransferBytes, &length) && data[0] == 9,
+                "candidate cannot export actor animations");
+            PlayerStateSession resumedActors;
+            check(Transfer::restore(resumedActors, data.get(), length) && resumedActors.get(1) &&
+                resumedActors.get(1)->actorAnimations.empty() && resumedActors.get(5) &&
+                !resumedActors.get(5)->world && resumedActors.get(5)->actorAnimations.empty() &&
+                resumedActors.get(10) && resumedActors.get(10)->actorAnimations.size() == 2,
+                "actor animations moved to another slot");
+            const auto& actors = resumedActors.get(10)->actorAnimations;
+            const auto& actor = actors.front();
+            check(actor.index == saved.actorAnimations.front().index && actor.node == 35 && actor.previous == 31 &&
+                actor.start == 75000 && actor.updated == 99900 && actor.pending == 1 && actor.events.cursor == 4 &&
+                actor.events.processed == 99500 && actor.events.built == 99700 && actor.events.local == 1 &&
+                actor.clips.blending && actor.clips.leaves.size() == 2 && actor.clips.leaves[1].name == "run" &&
+                actor.clips.leaves[1].weight == .75f && actor.sync.size() == 2 && actor.sync[0].data == -1 &&
+                actor.sync[1].data == 12 && actor.sync[1].group == 1 && actor.sync[1].flags == 1 &&
+                actors.back().index == saved.actorAnimations.back().index && actors.back().node == 51 &&
+                actors.back().sync.size() == 1, "actor timeline or clip sync changed");
+            loader.close(services, api);
+            if (two.revision >= 31) {
+                auto& charge = saved.blade.emplace();
+                charge.token = saved.handPhase->held;
+                charge.nominal = 1999920;
+                charge.mode = 1;
+                charge.state = 2;
+                charge.start = 50000;
+                charge.duration = 50000;
+                charge.percent = .025f;
+                charge.values = {800.667f, 16.6667f, 1.66667f, 1, .333333f, .333333f, .333333f, .292038f, 1, 0};
+                if (two.revision == 31) charge.values = {.1f, .6f, .9f};
+                charge.model = saved.handPhase->clips;
+                check(resumedActors.store(10, saved) &&
+                    Transfer::save(resumedActors, data.get(), maxTransferBytes, &length) && data[0] == 10,
+                    "charge omitted after earlier slots");
+                activate(root, two, 18);
+                loader.refresh(services, 18000);
+                check(loader.revision() == two.revision && !resolve(two).copyIn(data.get(), length - 1) &&
+                    resolve(two).copyIn(data.get(), length), "charge import or truncation");
+                activate(root, one, 19);
+                loader.refresh(services, 19000);
+                // Revision 31 rejects event parameters outside [0,1].
+                const auto& kept = one.revision >= (two.revision == 31 ? 31u : 32u) ? one : two;
+                check(loader.revision() == kept.revision &&
+                    resolve(kept).copyOut(data.get(), maxTransferBytes, &length) && data[0] == 10,
+                    "rollback discarded charge");
+                PlayerStateSession resumed;
+                check(Transfer::restore(resumed, data.get(), length) && resumed.get(1) && !resumed.get(1)->blade &&
+                    resumed.get(10) && resumed.get(10)->actorAnimations.size() == 2 && resumed.get(10)->blade,
+                    "charge moved to another slot");
+                const auto& result = *resumed.get(10)->blade;
+                check(result.token == charge.token && result.percent == charge.percent &&
+                    result.start == charge.start && result.nominal == charge.nominal &&
+                    result.values == charge.values && result.model && result.model->leaves.size() == 2,
+                    "changed charge or model");
+                loader.close(services, api);
+                if (two.revision >= 38) {
+                    auto& h = *saved.handPhase;
+                    auto& r = h.route.emplace();
+                    r.nodes = {h.previous, h.node, 11, 140};
+                    r.index = h.pathIndex;
+                    r.events.push_back({2, 6, 17, -1, -1, 525, 1});
+                    h.itemClips = h.clips;
+                    auto& ar = saved.actorAnimations[0].route.emplace();
+                    ar.events.push_back({0, 1, 2, -1, -1, 514, 1});
+                    saved.events.emplace().entries.push_back({10, 123, player11::QueuedEvent::unbound, 5, 0});
+                    check(resumed.store(10, saved) &&
+                        Transfer::save(resumed, data.get(), maxTransferBytes, &length) && data[0] == 11,
+                        "timeline lost behind older slots");
+                    auto mismatch = saved;
+                    mismatch.handPhase->route->nodes[r.index] = 50;
+                    check(!resumed.store(10, mismatch), "foreign route accepted");
+                    mismatch = saved;
+                    mismatch.actorAnimations[0].route->events[0].slot = 1;
+                    check(!resumed.store(10, mismatch), "wrong pending actor event");
+                    activate(root, two, 20);
+                    loader.refresh(services, 20000);
+                    check(loader.revision() == two.revision && !resolve(two).copyIn(data.get(), length - 1) &&
+                        resolve(two).copyIn(data.get(), length), "timeline import or truncation");
+                    activate(root, one, 21);
+                    loader.refresh(services, 21000);
+                    const auto& loaded = one.revision >= 38 ? one : two;
+                    check(loader.revision() == loaded.revision &&
+                        resolve(loaded).copyOut(data.get(), maxTransferBytes, &length) && data[0] == 11,
+                        "timeline lost on rollback");
+                    PlayerStateSession restored;
+                    check(Transfer::restore(restored, data.get(), length) && restored.get(10) &&
+                        restored.get(10)->events && restored.get(10)->events->entries.size() == 1 &&
+                        restored.get(10)->events->entries.front().remaining == 123 && restored.get(10)->handPhase &&
+                        restored.get(10)->handPhase->route && *restored.get(10)->handPhase->route == r &&
+                        restored.get(10)->handPhase->itemClips && restored.get(10)->actorAnimations.size() == 2 &&
+                        restored.get(10)->actorAnimations[0].route && *restored.get(10)->actorAnimations[0].route == ar &&
+                        !restored.get(10)->actorAnimations[1].route && restored.get(1) && !restored.get(1)->events,
+                        "mixed timeline changed");
+                    loader.close(services, api);
+                    if (two.revision >= 39) {
+                        using player11::HeldActions;
+                        check(!restored.get(1)->held && !restored.get(10)->held, "legacy input invented");
+                        auto inputSlot = *restored.get(10);
+                        inputSlot.held = HeldActions{HeldActions::mod | HeldActions::forward};
+                        check(restored.store(2, saved) && restored.store(10, inputSlot) &&
+                            Transfer::save(restored, data.get(), maxTransferBytes, &length) && data[0] == 12,
+                            "input after timeline lost");
+                        activate(root, two, 22);
+                        loader.refresh(services, 22000);
+                        check(loader.revision() == two.revision && !resolve(two).copyIn(data.get(), length - 1) &&
+                            resolve(two).copyIn(data.get(), length), "input import or truncation");
+                        // Keep a reference to model an adapter whose executable code
+                        // remains available even after its session has been retired.
+                        HMODULE retained = nullptr;
+                        if (two.revision >= 40 && one.revision >= 39)
+                            check(GetModuleHandleExW(0, moduleName(two.digest).c_str(), &retained) != FALSE,
+                                "retain input code");
+                        activate(root, one, 23);
+                        loader.refresh(services, 23000);
+                        const auto& compatible = one.revision >= 39 ? one : two;
+                        PlayerStateSession withInput;
+                        check(loader.revision() == compatible.revision &&
+                            resolve(compatible).copyOut(data.get(), maxTransferBytes, &length) && data[0] == 12 &&
+                            Transfer::restore(withInput, data.get(), length) && withInput.get(10)->held &&
+                            withInput.get(10)->held->buttons == inputSlot.held->buttons && !withInput.get(1)->held &&
+                            withInput.get(2)->events && !withInput.input.enabled(), "input rollback or stale hold");
+                        if (retained) {
+                            activate(root, two, 24);
+                            loader.refresh(services, 24000);
+                            check(loader.revision() == two.revision &&
+                                resolve(two).copyOut(data.get(), maxTransferBytes, &length) && data[0] == 12,
+                                "could not re-enter resident build");
+                            FreeLibrary(retained);
+                        }
+                        loader.close(services, api);
+                    }
+                }
+            }
+        }
+        printf("PASS: real module load, signatures, hashes, mixed v1-v%u slots, animation, selection, "
+            "nine worlds (%u bytes), rollback and shutdown.\n", unsigned(data[0]), length);
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "FAIL: %s\n", e.what());
+        return 1;
+    }
+}

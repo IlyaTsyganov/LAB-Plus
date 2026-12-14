@@ -1,0 +1,2022 @@
+#pragma once
+
+#include "player_state_hud.h"
+#include "player_state_input_apply.h"
+#include "player_state_preview.h"
+#include "player_state_services.h"
+#include "player_state_clips.h"
+#include "player_state_selection.h"
+#include "player_state_world_reader.h"
+#include "player_state_actors_live.h"
+#include "player_state_actor_animation.h"
+#include "player_state_blade.h"
+#include "player_state_idle_apply.h"
+#include "player_state_charge_seek.h"
+#if defined(LABPLUS_STATE_MODULE)
+#include "player_state_event_reader.h"
+#endif
+
+// This integration uses the same guarded game-thread readers as the checkpoint
+// and timer features. No Steam calls, save files, or UI state enter the slots.
+namespace player11 {
+static bool placementCodeMatches(const WallMemory& memory, uintptr_t base) {
+    // Retail 1.1 setviewpos: x y z yaw pitch. The handler subtracts
+    // pm_normalViewHeight minus a small ground clearance from its Z input.
+    std::array<unsigned char, 777> code{};
+    if (!memory.read(base + 0x12927f0, code.data(), code.size())) return false;
+    uint64_t hash = 1469598103934665603ull;
+    for (auto byte : code) hash = (hash ^ byte) * 1099511628211ull;
+    return hash == 0xfec590dbe0986d48ull;
+}
+
+static bool placementHeight(const WallMemory& memory, uintptr_t base, float& height, float& clearance) {
+    uintptr_t variable = 0, name = 0;
+    return memory.get(base + 0x616b710, variable) && variable && memory.get(variable + 40, name) &&
+        readEntityText(memory, name, 64) == "pm_normalViewHeight" && memory.get(variable + 12, height) &&
+        height > .1f && height < 5 && memory.get(base + 0x269d64c, clearance) && clearance == .0047625f;
+}
+
+static bool samePlayer(const WallMemory& memory, uintptr_t base, const PlayerLifetime& life) {
+    uintptr_t player = 0, vtable = 0, body = 0, map = 0;
+    int64_t spawned = 0;
+    int respawns = 0, type = 0;
+    unsigned char removed = 1;
+    return readLevelIdentity(memory, base, kProfile11) == life.level &&
+        memory.get(life.level.map + kProfile11.mapPlayerOffset, player) && player == life.player &&
+        memory.get(player, vtable) && vtable == base + kProfile11.playerVtableRva &&
+        memory.get(player + 0xa4, removed) && !removed &&
+        memory.get(player + 0x1d0, body) && body == player + physics &&
+        memory.get(body + 0x14, type) && type == 5 && memory.get(body + 0x70, map) && map == life.level.map &&
+        memory.get(player + 0x4bb0, spawned) && spawned == life.spawned &&
+        memory.get(player + 0x15998, respawns) && respawns == life.respawns;
+}
+
+static bool findPlayer(const WallMemory& memory, PlayerLifetime& life) {
+    struct Entry { uint32_t id, generation; uintptr_t address, previous, next; };
+    const auto at = life.level.map + kProfile11.mapEntitiesOffset;
+    uintptr_t list = 0, check = 0;
+    uint32_t count = 0;
+    if (!memory.get(at, list) || !list || !memory.get(at + 8, count) || !count || count > 32768 ||
+        !memory.get(life.level.map + kProfile11.mapPlayerOffset, life.player) || !life.player ||
+        !memory.get(life.player + 0x4bb0, life.spawned) || !memory.get(life.player + 0x15998, life.respawns)) return false;
+    std::vector<Entry> entries(count);
+    if (!memory.read(list, entries.data(), entries.size() * sizeof(Entry))) return false;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const auto& entry = entries[i];
+        if (entry.address != life.player) continue;
+        life.id = entry.id;
+        life.generation = entry.generation;
+        Entry confirm{};
+        return memory.get(at, check) && check == list && memory.get(list + i * sizeof(Entry), confirm) &&
+            confirm.id == life.id && confirm.generation == life.generation && confirm.address == life.player;
+    }
+    return false;
+}
+
+enum class PlayerMotion { Unavailable, Normal, Dashing };
+
+static PlayerMotion playerMotion(const WallMemory& memory, uintptr_t player) {
+    auto clear = [&](uint32_t offset) {
+        uint8_t flag = 1;
+        return memory.get(player + offset, flag) && !flag;
+    };
+    uintptr_t owner = 0, sync = 0, queued = 0;
+    int mode = -1, hpType = -1, armorType = -1;
+    uint8_t activeDash = 0;
+    const bool ready = memory.get(player + health + 0xe0, owner) && owner == player &&
+        memory.get(player + health + 16, hpType) && hpType == 0 &&
+        memory.get(player + health + 104, armorType) && armorType == 1 &&
+        clear(health + 0xe8) && clear(health + 0xeb) && clear(health + 0xec) &&
+        clear(0x7796) && memory.get(player + physics + 0x480e, activeDash) && activeDash <= 1 &&
+        memory.get(player + motion + 0x90, mode) && mode == 0 &&
+        memory.get(player + 0x70c8, sync) && !sync && memory.get(player + equipment + 8, queued) && !queued;
+    if (!ready) return PlayerMotion::Unavailable;
+    return activeDash ? PlayerMotion::Dashing : PlayerMotion::Normal;
+}
+
+static bool ordinaryGameplay(const WallMemory& memory, uintptr_t player) {
+    return playerMotion(memory, player) == PlayerMotion::Normal;
+}
+
+// Resolved anew from the local inventory on each capture, never stored in a slot.
+struct LiveResources {
+    uintptr_t player = 0;
+    std::vector<TimerInventoryItem> pools;
+    TimerInventoryItem dash, punch, crucible;
+    bool dashActive = false;
+
+    uintptr_t address(DashField field) const { return dash.address ? dash.address + field.offset : 0; }
+
+    bool abilitiesBound(const WallMemory& memory, const PlayerAbilities& abilities,
+        bool expectActiveDash = false) const {
+        if (expectActiveDash && !abilities.dash) return false;
+        auto same = [&](uintptr_t address, auto expected) {
+            decltype(expected) actual{};
+            return memory.get(address, actual) && actual == expected;
+        };
+        auto owned = [&](const TimerInventoryItem& item, uint32_t token) {
+            return item.slot && item.address && item.decl && item.count > 0 && item.mapAllowed && item.owner == player &&
+                item.token == token && same(item.slot, token) && same(item.slot + 8, item.address) &&
+                same(item.address + 0x38, item.decl) && same(item.address + 0xb0, player) &&
+                same(item.address + 0x40, item.count) && same(item.address + 0x47, uint8_t{1});
+        };
+        if (!same(player + dashboard + 16, player)) return false;
+        if (abilities.dash) {
+            const auto& d = *abilities.dash;
+            if (!owned(dash, d.token) || !same(player + dashDecl, dash.decl) ||
+                !same(dash.address + 0x1f8, dash.decl) || !same(dash.address + 0x118, uint8_t(expectActiveDash)) ||
+                !same(dash.address + 0x1ad, uint8_t{}) || !same(dash.address + 0x1c1, uint8_t{}) ||
+                !same(player + dashMeter + 0x88, player) || !same(player + dashMeter + 0x78, uint8_t{1}) ||
+                !same(player + dashMeter + 16, d.maximum) || !same(player + dashMeter + 0x24, d.pips)) return false;
+        }
+        if (abilities.crucible) {
+            const auto& c = *abilities.crucible;
+            if (!owned(crucible, c.token) || !same(player + 0x3b2c0, crucible.decl) ||
+                !same(player + judgement + 0x88, player) || !same(player + judgement + 0x78, uint8_t{1}) ||
+                !same(player + judgement + 0x15c, uint8_t{}) || !same(player + judgement + 16, c.maximum) ||
+                !same(player + judgement + 0x24, c.pips)) return false;
+        }
+        if (abilities.punch) {
+            uintptr_t baseMod = 0, maxMod = 0;
+            if (!owned(punch, abilities.punch->token) || !memory.get(player + gkUpgrades + 0xf8, baseMod) ||
+                !baseMod || !memory.get(player + gkUpgrades + 0x100, maxMod) || bool(maxMod) != abilities.punch->upgraded ||
+                !same(player + gkUpgrades + 0x161, uint8_t{})) return false;
+        }
+        return true;
+    }
+
+
+    uintptr_t address(uint32_t offset) const { return player + offset; }
+    uintptr_t address(AmmoCount field) const {
+        return field.index < pools.size() ? pools[field.index].address + 0x40 : 0;
+    }
+
+    bool bound(const WallMemory& memory, const PlayerState& current) const {
+        if (current.abilities && !abilitiesBound(memory, *current.abilities)) return false;
+        if (pools.size() != current.ammo.size() || current.life.player != player) return false;
+        for (size_t i = 0; i < pools.size(); ++i) {
+            const auto& item = pools[i];
+            uintptr_t ref = 0, owner = 0, decl = 0;
+            uint32_t token = 0;
+            uint8_t allowed = 0;
+            int extra = 0, temporary = 0, limit = 0;
+            if (!memory.get(item.slot, token) || token != current.ammo[i].token ||
+                !memory.get(item.slot + 8, ref) || ref != item.address ||
+                !memory.get(ref + 0x38, decl) || decl != item.decl ||
+                !memory.get(ref + 0xb0, owner) || owner != player ||
+                !memory.get(ref + 0x47, allowed) || allowed != 1 ||
+                !memory.get(ref + 0x110, extra) || extra != current.ammo[i].extra ||
+                !memory.get(ref + 0x114, temporary) || temporary != 0 ||
+                !memory.get(decl + 0x1bc, limit) || limit != current.ammo[i].capacity) return false;
+        }
+        return true;
+    }
+};
+
+static bool readAmmo(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const TimerInventorySnapshot& inventory, PlayerState& state, LiveResources& live) {
+    constexpr char prefix[] = "ammo/sharedammopool/";
+    live = {};
+    live.player = state.life.player;
+    state.ammo.clear();
+    for (const auto& item : inventory.items) {
+        if (!item.mapAllowed || item.owner != live.player) continue;
+        uintptr_t vtable = 0;
+        if (!memory.get(item.address, vtable)) return false;
+        if (readEntityClass(memory, vtable, base, kProfile11) != "idAmmoItem") continue;
+        const auto resource = techResourceName(memory, item.decl, lookup);
+        if (resource.empty()) return false;
+        if (resource.rfind(prefix, 0) != 0 || resource == "ammo/sharedammopool/fist") continue;
+        AmmoState pool;
+        pool.pool = resource.substr(sizeof(prefix) - 1);
+        pool.token = item.token;
+        pool.count = item.count;
+        uint8_t shared = 0;
+        int temporary = 0;
+        if (!memory.get(item.decl + 0x3e0, shared) || shared != 1 ||
+            !memory.get(item.decl + 0x1bc, pool.capacity) ||
+            !memory.get(item.address + 0x110, pool.extra) ||
+            !memory.get(item.address + 0x114, temporary) || temporary || !pool.valid()) return false;
+        state.ammo.push_back(pool);
+        live.pools.push_back(item);
+    }
+    return live.bound(memory, state);
+}
+
+// Bind the actual grants in this inventory. Even a locked dash meter
+// starts at 100 on Hell on Earth, so its value is not an ownership signal.
+static bool readAbilities(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const TimerInventorySnapshot& inventory, PlayerState& state, LiveResources& live, bool allowDash = false) {
+    auto& abilities = state.abilities.emplace();
+    uintptr_t declaration = 0, sword = 0;
+    if (!inventory.known || !memory.get(live.player + dashDecl, declaration) ||
+        !memory.get(live.player + 0x3b2c0, sword)) return false;
+    for (const auto& item : inventory.items) {
+        if (item.owner != live.player || !item.mapAllowed || item.count <= 0) continue;
+        uintptr_t vt = 0;
+        if (!memory.get(item.address, vt)) return false;
+        const auto type = readEntityClass(memory, vt, base, kProfile11);
+        if (declaration && item.decl == declaration) {
+            if (abilities.dash || type != "idAbility_Dash") return false;
+            live.dash = item;
+            uint8_t active = 0;
+            if (!memory.get(item.address + 0x118, active) || active > 1 || (active && !allowDash)) return false;
+            live.dashActive = active != 0;
+            auto& dash = abilities.dash.emplace();
+            dash.token = item.token;
+            if (!memory.get(live.player + dashMeter + 16, dash.maximum) ||
+                !memory.get(live.player + dashMeter + 0x24, dash.pips)) return false;
+        } else if (sword && item.decl == sword) {
+            if (abilities.crucible || type != "idWeapon") return false;
+            live.crucible = item;
+            auto& crucible = abilities.crucible.emplace();
+            crucible.token = item.token;
+            if (!memory.get(live.player + judgement + 16, crucible.maximum) ||
+                !memory.get(live.player + judgement + 0x24, crucible.pips)) return false;
+        } else if (type == "idInventoryItem" &&
+            techResourceName(memory, item.decl, lookup) == "abilities/blood_punch") {
+            uintptr_t maxMod = 0;
+            if (abilities.punch || !memory.get(live.player + gkUpgrades + 0x100, maxMod)) return false;
+            live.punch = item;
+            auto& punch = abilities.punch.emplace();
+            punch.token = item.token;
+            punch.upgraded = maxMod != 0;
+        }
+    }
+    return live.abilitiesBound(memory, abilities, live.dashActive) &&
+        visitAbilities(abilities, [&](auto field, auto& value) { return memory.get(live.address(field), value); });
+}
+
+static constexpr char dashMachine[] =
+    "idInternalFsm < idAbility_Dash , idAbility_Dash::state_t , idAbility_Dash::transition_t >";
+static constexpr char dashStates[] =
+    "idInternalFsm < idAbility_Dash , idAbility_Dash::state_t , idAbility_Dash::transition_t >::StateRegistration_t";
+static constexpr char transitionList[] = "idList < idFSMTransitionComposite , TAG_IDLIST , false >";
+static constexpr uint32_t dashService = 0x135b980, dashEndBranch = 0x135bee4, dashExit = 0x1359fb0;
+
+static bool dashExitLayoutMatches(const GraphLookup& lookup) {
+    auto field = [&](const char* type, const char* name, const std::string& expected, int offset, int size) {
+        return hudField(lookup, type, name, expected.c_str(), offset, size);
+    };
+    constexpr auto state = "idAbility_Dash::state_t";
+    return field("idAbility_Dash", "fsm", std::string(dashMachine) + "*", 0x110, 8) &&
+        lookup(dashMachine).size == 96 && lookup(dashStates).size == 24 &&
+        field(dashMachine, "flushingStates", "bool", 0, 1) &&
+        field(dashMachine, "nextStateId", state, 8, 4) &&
+        field(dashMachine, "activeStateId", state, 12, 4) &&
+        field(dashMachine, "activeTransitionId", "idAbility_Dash::transition_t", 20, 4) &&
+        field(dashMachine, "statesList", std::string(dashStates) + "*[idAbility_Dash::MAX_STATES]", 24, 40) &&
+        field(dashMachine, "transitionsList", transitionList, 64, 24) &&
+        field(dashMachine, "ownerObject", "idAbility_Dash*", 88, 8) &&
+        field(transitionList, "list", "idFSMTransitionComposite*", 0, 8) &&
+        field(transitionList, "num", "int", 8, 4) && field(transitionList, "size", "int", 12, 4) &&
+        lookup("idFSMTransitionComposite").size == 4 &&
+        field("idFSMTransitionComposite", "transitionComponent", "int", 0, 4);
+}
+
+static bool dashExitCodeMatches(const WallMemory& memory, uintptr_t base) {
+    return playerCodeMatches(memory, base + dashService, 54, 0xfb0117171c4d0780ull) &&
+        playerCodeMatches(memory, base + dashEndBranch, 132, 0x460ae0f4e8cba8e0ull) &&
+        playerCodeMatches(memory, base + dashExit, 464, 0xb43da003ff061f19ull);
+}
+
+static bool hudCodeMatches(const WallMemory& memory, uintptr_t base) {
+    return playerCodeMatches(memory, base + ammoRedraw, 1218, 0xae09cf4baf52a6acull);
+}
+
+constexpr uint32_t barsRedraw = 0x12bca00, warningRedraw = 0x12c0750;
+
+static bool vitalCodeMatches(const WallMemory& memory, uintptr_t base) {
+    return playerCodeMatches(memory, base + barsRedraw, 147, 0x10b3ecf9d2990246ull) &&
+        playerCodeMatches(memory, base + warningRedraw, 520, 0x3c6cc6073de395c8ull) &&
+        playerCodeMatches(memory, base + 0x12bc8b0, 164, 0x4a45713c08a7e1f3ull);
+}
+
+// The per-frame update consumes four independent dirty bits. The event
+// handlers verify which fields each bit covers on this exact retail build.
+static bool meterCodeMatches(const WallMemory& memory, uintptr_t base) {
+    auto matches = [&](uint32_t rva, size_t size, uint64_t expected) {
+        return playerCodeMatches(memory, base + rva, size, expected);
+    };
+    return matches(0x12d8cd0, 99, 0x9809ba4dbb68902full) && matches(0x12d8d50, 106, 0xea1f3c507662e4f7ull) &&
+        matches(0x12d8be0, 42, 0x88494f8e31e3f7a8ull) && matches(0x12d8c60, 33, 0xbd6017c9a121afaeull) &&
+        matches(0x12da091, 197, 0x1f7ea34473569d2dull);
+}
+
+struct HudElements {
+    uintptr_t display = 0, vitals = 0, dash = 0, punch = 0;
+    std::array<uintptr_t, 7> warnings{};
+    size_t count = 0;
+};
+
+static bool findHud(const WallMemory& memory, uintptr_t base, uintptr_t player, HudElements& elements) {
+    const auto root = player + playerHud;
+    uint16_t bus = 0;
+    uintptr_t list = 0;
+    int count = 0, capacity = 0;
+    if (!memory.get(root + 12, bus) || !memory.get(root + 16, list) || !list ||
+        !memory.get(root + 24, count) || !memory.get(root + 28, capacity) ||
+        count < 1 || count > capacity || capacity > 512) return false;
+    for (int i = 0; i < count; ++i) {
+        uintptr_t object = 0, vt = 0;
+        if (!memory.get(list + i * 8, object)) return false;
+        if (!object) continue;
+        if (!memory.get(object, vt)) return false;
+        const auto type = readEntityClass(memory, vt, base, kProfile11);
+        const bool main = type == "idHUD_WeaponInfo";
+        const bool bars = type == "idHUD_HealthInfo";
+        const bool dash = type == "idHUD_Dash", punch = type == "idHUD_BloodPunch";
+        if (!main && !bars && !dash && !punch && type != "idHUD_LowWarning") continue;
+        uint16_t id = 0;
+        if (!memory.get(object + 0xd0, id) || id != bus) return false;
+        if (main) {
+            uintptr_t swf = 0, sprite = 0;
+            if (elements.display || vt != base + 0x28f1e08 ||
+                !memory.get(object + 16, swf) || !swf || !memory.get(swf + 0x4d0, sprite) || !sprite) return false;
+            elements.display = object;
+        } else if (bars) {
+            if (elements.vitals) return false;
+            elements.vitals = object;
+        } else if (dash || punch) {
+            auto& target = dash ? elements.dash : elements.punch;
+            if (target) return false;
+            target = object;
+        } else {
+            if (elements.count == elements.warnings.size()) return false;
+            elements.warnings[elements.count++] = object;
+        }
+    }
+    uintptr_t verify = 0;
+    int length = 0;
+    return elements.display && memory.get(root + 16, verify) && verify == list &&
+        memory.get(root + 24, length) && length == count;
+}
+
+static bool collectHud(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& saved, const LiveResources& live, const HudElements& elements, HudCounts& hud) {
+    if (!hudCodeMatches(memory, base) || !live.bound(memory, saved)) return false;
+    const auto player = live.player;
+    uint32_t token = 0;
+    uintptr_t weapon = 0, queued = 0, next = 0, weaponDecl = 0, owner = 0, vt = 0;
+    if (!memory.get(player + rightItem, token) || !memory.get(player + rightItem + 8, weapon) || !weapon ||
+        !memory.get(player + hands + 0x8850, next) || (next && next != weapon) ||
+        !memory.get(player + hands + 0x8860, queued) || queued ||
+        !memory.get(weapon, vt) || readEntityClass(memory, vt, base, kProfile11) != "idWeapon" ||
+        !memory.get(weapon + 0xb0, owner) || owner != player || !memory.get(weapon + 0x38, weaponDecl) || !weaponDecl)
+        return false;
+    const auto inventory = readTimerInventory(memory, player, lookup);
+    if (!inventory.known || std::none_of(inventory.items.begin(), inventory.items.end(), [&](const auto& item) {
+        return item.token == token && item.address == weapon && item.owner == player && item.mapAllowed &&
+            item.decl == weaponDecl;
+    })) return false;
+
+    // Never choose a pool by its capacity. Refuse ambiguous dual-pool modes.
+    uintptr_t pool = 0;
+    for (int i = 0; i < 2; ++i) {
+        uintptr_t clip = 0, decl = 0, shared = 0;
+        if (!memory.get(weapon + 0x1978 + i * 32, clip)) return false;
+        if (!clip) continue;
+        if (!memory.get(clip, vt) || readEntityClass(memory, vt, base, kProfile11) != "idAmmoItem" ||
+            !memory.get(clip + 0xb0, owner) || owner != player || !memory.get(clip + 0x38, decl) || !decl ||
+            !memory.get(decl + 0x3d8, shared) || !shared || (pool && pool != shared)) return false;
+        pool = shared;
+    }
+    const auto found = std::find_if(live.pools.begin(), live.pools.end(),
+        [&](const auto& item) { return item.decl == pool; });
+    if (!pool || found == live.pools.end()) return false;
+    const auto& ammo = saved.ammo[static_cast<size_t>(found - live.pools.begin())];
+    if (!memory.get(found->address + 0x40, hud.amount) || hud.amount != ammo.count) return false;
+
+    auto clear = [&](uintptr_t at) { uint8_t flag = 1; return memory.get(at, flag) && !flag; };
+    for (size_t i = 0; i <= elements.count; ++i) {
+        const bool main = i == elements.count;
+        const auto object = main ? elements.display : elements.warnings[i];
+        if (main) {
+            uintptr_t decl = 0;
+            if (!memory.get(object + 0x100, decl) || decl != weaponDecl ||
+                !clear(object + 0x134) || !clear(object + 0x14c) || !clear(object + 0x14f)) return false;
+        } else if (!clear(object + 0x121)) return false;
+        int shown = 0, maximum = 0;
+        const auto at = object + (main ? 0x128 : 0x110);
+        if (!memory.get(at, shown) || !memory.get(at + 4, maximum) ||
+            maximum != ammo.capacity + ammo.extra || !hud.add(object, main, shown, maximum)) return false;
+    }
+    uintptr_t verify = 0;
+    return hud.display && memory.get(player + rightItem + 8, verify) && verify == weapon;
+}
+
+static std::string capture(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    PlayerState& state, LiveResources& live, bool allowDash = false) {
+    if (!gameplayVisible(memory, base, kProfile11)) return "Resume gameplay first.";
+    const auto runtime = readPracticeRuntime(memory, base, &kProfile11);
+    if (!runtime) return runtime.error;
+    if (runtime.level.rfind("game/sp/", 0) != 0) return "Only main campaign missions are supported.";
+    auto& life = state.life;
+    life.level = readLevelIdentity(memory, base, kProfile11);
+    life.user = runtime.user;
+    life.record = runtime.record;
+    life.campaignSlot = runtime.slot;
+    if (!life.level || life.level.map != runtime.map || life.level.name != runtime.level ||
+        !findPlayer(memory, life) || !samePlayer(memory, base, life)) return "Player identity unavailable.";
+    const auto player = life.player;
+    const auto movement = playerMotion(memory, player);
+    if (movement == PlayerMotion::Unavailable || (movement == PlayerMotion::Dashing && !allowDash))
+        return "Need a living player in normal movement outside dash and sync.";
+    const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+    if (!clock.valid) return clock.detail;
+    state.tick = clock.ticks;
+    const auto inventory = readTimerInventory(memory, player, lookup);
+    if (!inventory.known) return "Inventory unavailable.";
+    if (!readAmmo(memory, base, lookup, inventory, state, live)) return "Ammo identity or capacity unavailable.";
+    if (!readAbilities(memory, base, lookup, inventory, state, live, allowDash) ||
+        (movement == PlayerMotion::Dashing && !live.dashActive))
+        return "Dash, Blood Punch or Crucible unavailable. Finish the ability action first.";
+    const auto ownership = readEquipmentOwnership(memory, player, inventory, lookup);
+    for (size_t i = 0; i < ownership.size(); ++i) {
+        if (ownership[i].state != "not_acquired" && ownership[i].state != "owned")
+            return "Cannot verify equipment ownership.";
+        state.equipment[i].owned = ownership[i].state == "owned";
+    }
+    state.support.emplace();
+    if (!memory.get(player + motion + 12, state.origin) || !memory.get(player + physics + 0x3f10, state.angles) ||
+        !memory.get(player + physics + 0x3cc0, state.shape) || !memory.get(player + health + 20, state.maxHealth) ||
+        !memory.get(player + health + 108, state.maxArmor) ||
+        !visitScalars(state, [&](uint32_t offset, auto& value) { return memory.get(player + offset, value); }) ||
+        !state.valid()) return "Invalid movement, health or equipment values.";
+    const auto after = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+    if (!after.valid || after.ticks != state.tick || !samePlayer(memory, base, life))
+        return "Simulation changed during capture.";
+    return {};
+}
+
+static bool writableScalar(uintptr_t address, size_t size) {
+    MEMORY_BASIC_INFORMATION region{};
+    return VirtualQuery(reinterpret_cast<const void*>(address), &region, sizeof(region)) == sizeof(region) &&
+        region.State == MEM_COMMIT && region.Type == MEM_PRIVATE && region.Protect == PAGE_READWRITE &&
+        address + size <= reinterpret_cast<uintptr_t>(region.BaseAddress) + region.RegionSize;
+}
+
+static bool writeScalar(uintptr_t address, const void* input, size_t size) {
+    __try {
+        std::memcpy(reinterpret_cast<void*>(address), input, size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Retail 1.1 enqueues transition 2 (dash -> normal) at the natural
+// time limit. Request the same transition once. The engine owns its exit
+// callback, pending Havok queries, view effects and both active flags.
+static bool requestDashExit(const WallMemory& memory, uintptr_t base, uintptr_t ability) {
+    auto same = [&](uintptr_t address, auto expected) {
+        decltype(expected) actual{};
+        return memory.get(address, actual) && actual == expected;
+    };
+    uintptr_t machine = 0, states = 0, transitions = 0;
+    int pending = -1;
+    constexpr int exitRequest = 2;
+    constexpr uint32_t dashToNormal = 0x02020001;
+    if (!ability || !same(ability + 0x118, uint8_t{1}) || !memory.get(ability + 0x110, machine) ||
+        !machine || machine % 8 || !same(machine + 88, ability) || !same(machine, uint8_t{0}) ||
+        !same(machine + 8, 2) || !same(machine + 12, 2) ||
+        !memory.get(machine + 24 + 2 * 8, states) || !states ||
+        !same(states + 8, base + dashService) || !same(states + 16, base + dashExit) ||
+        !memory.get(machine + 64, transitions) || !transitions ||
+        !same(machine + 72, 10) || !same(machine + 76, 16) ||
+        !same(transitions + 2 * 4, dashToNormal) || !same(ability + 0x110, machine) ||
+        !memory.get(machine + 20, pending)) return false;
+    if (pending == exitRequest) return true;
+    if (pending != -1 || !writableScalar(machine + 20, sizeof(int))) return false;
+    auto* request = reinterpret_cast<volatile LONG*>(machine + 20);
+    const auto previous = InterlockedCompareExchange(request, exitRequest, -1);
+    return (previous == -1 || previous == exitRequest) && same(machine + 20, exitRequest);
+}
+
+static bool hudExecutable(uintptr_t base, const void* entry) {
+    MEMORY_BASIC_INFORMATION region{};
+    return VirtualQuery(entry, &region, sizeof(region)) == sizeof(region) &&
+        region.Type == MEM_IMAGE && region.State == MEM_COMMIT &&
+        region.AllocationBase == reinterpret_cast<void*>(base) &&
+        (region.Protect == PAGE_EXECUTE_READ || region.Protect == PAGE_EXECUTE_WRITECOPY);
+}
+
+constexpr uint32_t replacePrimary = 0x1738b90;
+static bool selectionCodeMatches(const WallMemory& memory, uintptr_t base) {
+    // ReplacePrimaryWeaponSlot, its (player, weapon) call site and the
+    // declaration resolver. Never call this through a saved item pointer.
+    return playerCodeMatches(memory, base + replacePrimary, 927, 0xdf29f0b5ddadf05bull) &&
+        playerCodeMatches(memory, base + 0x1739fca, 11, 0xa820925bbe11b059ull) &&
+        playerCodeMatches(memory, base + 0x19866a0, 82, 0xf9caa068c363bf3full) &&
+        playerCodeMatches(memory, base + 0x173c440, 1072, 0xec461bc799ef636dull) &&
+        playerCodeMatches(memory, base + 0x1656cc0, 421, 0x16c1250663df39c5ull);
+}
+
+static std::optional<WeaponRoster> readWeapons(const WallMemory& memory, uintptr_t base,
+    uintptr_t player, const TimerInventorySnapshot& inventory) {
+    if (!player || !inventory.known) return {};
+    WeaponRoster roster;
+    for (const auto& item : inventory.items) {
+        if (!item.mapAllowed || item.count <= 0 || item.owner != player) continue;
+        uintptr_t vtable = 0;
+        if (!memory.get(item.address, vtable)) return {};
+        if (readEntityClass(memory, vtable, base, kProfile11) != "idWeapon") continue;
+        LocalWeapon weapon{item.token, item.address};
+        int mode = -1;
+        uintptr_t charged = 0, mod = 0;
+        if (!memory.get(item.address + 0x48, weapon.slot) || !memory.get(item.address + 0x19d0, mode) ||
+            !memory.get(item.address + 0x120, charged) || !memory.get(item.address + 0x3318, mod)) return {};
+        const auto decl = charged ? charged : (mod ? mod : item.decl);
+        uint8_t slotted = 0, selectable = 0, remembered = 0;
+        if (!decl || !memory.get(decl + 0xb41, slotted) || !memory.get(decl + 0xb42, selectable) ||
+            !memory.get(decl + 0xb44, remembered)) return {};
+        weapon.regular = mode == 0 && !charged && slotted == 1 && selectable == 1 && remembered == 1;
+        if (!roster.add(weapon)) return {};
+    }
+    if (!roster.selected.valid()) return {};
+    return roster;
+}
+
+static std::optional<bool> requestPrimary(uintptr_t base, uintptr_t player, uintptr_t target) {
+    using Replace = bool (*)(void*, void*);
+    if (!hudExecutable(base, reinterpret_cast<void*>(base + replacePrimary))) return false;
+    __try {
+        return reinterpret_cast<Replace>(base + replacePrimary)(
+            reinterpret_cast<void*>(player), reinterpret_cast<void*>(target));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return {};
+    }
+}
+
+static bool markInstantSelection(const WallMemory& memory, uintptr_t player) {
+    // Atomically claim the one request just queued by ReplacePrimary. The
+    // slot (low word) must be 0 and the instant flag (high word) must be 0.
+    const auto at = player + 0x6488;
+    if (!player || at % 8 || !writableScalar(at, 8)) return false;
+    constexpr LONG64 instant = LONG64{1} << 32;
+    auto* pair = reinterpret_cast<volatile LONG64*>(at);
+    LONG64 readBack = 0;
+    return InterlockedCompareExchange64(pair, instant, 0) == 0 &&
+        memory.get(at, readBack) && readBack == instant;
+}
+
+constexpr uint32_t setQuickSlot = 0x195e9a0, resetHands = 0x1654af0, dispatchHandsReset = 0x1653720;
+static bool resetCodeMatches(const WallMemory& memory, uintptr_t base) {
+    // All of SetQuickSlot, the reset dispatcher (argument order) and Reset.
+    return playerCodeMatches(memory, base + setQuickSlot, 114, 0xdc89d2e950810c81ull) &&
+        playerCodeMatches(memory, base + dispatchHandsReset, 93, 0x2a92de7c023d053dull) &&
+        playerCodeMatches(memory, base + resetHands, 1024, 0x64e0e92f24028505ull) &&
+        playerCodeMatches(memory, base + resetHands + 1024, 1024, 0x308b2631eca3315dull) &&
+        playerCodeMatches(memory, base + resetHands + 2048, 434, 0x071d890f4eebcfeaull);
+}
+
+static bool assignQuickSlot(uintptr_t base, uintptr_t item, int slot) {
+    using Set = void (*)(void*, int);
+    __try {
+        reinterpret_cast<Set>(base + setQuickSlot)(reinterpret_cast<void*>(item), slot);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+static bool resetHandsToPrimary(uintptr_t base, uintptr_t player) {
+    // The dispatcher forwards resetToIdle, forceResetAnimWeb, useLastWeapon,
+    // useWeapon, useBringup, introBringup. A null declaration uses primary.
+    using Reset = void (*)(void*, bool, bool, bool, void*, bool, bool);
+    __try {
+        reinterpret_cast<Reset>(base + resetHands)(reinterpret_cast<void*>(player + hands),
+            true, true, false, nullptr, false, false);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+static SelectionResult interruptSwitch(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& current, const WeaponRoster& roster, const WeaponSelection& saved, std::optional<int16_t> idleNode) {
+    const auto player = current.life.player;
+    const auto changes = quickChanges(roster, saved);
+    const auto clock = readGameTimerClock(memory, base, kProfile11, current.life.level, flame);
+    if (!changes || !clock.valid || clock.ticks != current.tick || !labAppAvailable() ||
+        !samePlayer(memory, base, current.life) || !ordinaryGameplay(memory, player) ||
+        !gameplayVisible(memory, base, kProfile11) || !resetLayoutMatches(lookup) ||
+        !resetCodeMatches(memory, base) || !hudExecutable(base, reinterpret_cast<void*>(base + resetHands)) ||
+        !hudExecutable(base, reinterpret_cast<void*>(base + setQuickSlot))) return SelectionResult::Unavailable;
+    for (const auto& change : *changes) {
+        if (!writableScalar(change.item + 0x48, sizeof(int))) return SelectionResult::Unavailable;
+    }
+    const auto changed = applyQuickChanges(*changes, [&](uintptr_t address, int expected) {
+        int value = -2;
+        return memory.get(address + 0x48, value) && value == expected;
+    }, [&](uintptr_t address, int slot) { return assignQuickSlot(base, address, slot); });
+    if (changed == WriteResult::Uncertain) return SelectionResult::Uncertain;
+    if (changed != WriteResult::Confirmed) return SelectionResult::Refused;
+    if (!resetHandsToPrimary(base, player)) return SelectionResult::Uncertain;
+    const auto after = sampleHandPhase(memory, player, current.tick);
+    const auto weapons = readWeapons(memory, base, player, readTimerInventory(memory, player, lookup));
+    if (!after || !weapons || weapons->selected.primary != saved.primary ||
+        weapons->selected.previous != saved.previous || after->held != saved.primary ||
+        after->queued || after->switching || after->pathSize || after->pathIndex != -1 ||
+        (idleNode && after->node != *idleNode)) return SelectionResult::Uncertain;
+    return SelectionResult::Reset;
+}
+
+static SelectionResult restoreSelection(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& current, const WeaponSelection& saved, const std::optional<HandPhase>& source) {
+    const auto player = current.life.player;
+    if (!selectionLayoutMatches(lookup) || !selectionCodeMatches(memory, base)) return SelectionResult::Unavailable;
+    auto phase = sampleHandPhase(memory, player, current.tick);
+    const auto roster = readWeapons(memory, base, player, readTimerInventory(memory, player, lookup));
+    if (!phase || !roster) return SelectionResult::Unavailable;
+    if (resetLayoutMatches(lookup) && switchInProgress(memory, player, current.tick, *roster, *phase)) {
+        const auto idleNode = savedIdle(saved, source) ? std::optional<int16_t>(source->node) : std::nullopt;
+        return interruptSwitch(memory, base, lookup, current, *roster, saved, idleNode);
+    }
+    if (phase->pathIndex == 2 && clipLayoutMatches(lookup)) {
+        phase->clips = sampleHandClips(memory, player, current.tick, [&](uintptr_t animation) {
+            return timerResourceName(memory, animation, lookup);
+        });
+    }
+    const auto ready = selectionReady(memory, player, current.tick, *roster, *phase, true) &&
+        (player + 0x6488) % 8 == 0 && writableScalar(player + 0x6488, 8);
+    auto request = [&](uintptr_t target) -> std::optional<bool> {
+        const auto clock = readGameTimerClock(memory, base, kProfile11, current.life.level, flame);
+        if (!labAppAvailable() || !clock.valid || clock.ticks != current.tick || !samePlayer(memory, base, current.life) ||
+            !ordinaryGameplay(memory, player) || !gameplayVisible(memory, base, kProfile11)) return false;
+        return requestPrimary(base, player, target);
+    };
+    auto confirm = [&](uintptr_t target) {
+        int pending = -1;
+        const auto after = readWeapons(memory, base, player, readTimerInventory(memory, player, lookup));
+        return after && after->selected.primary == saved.primary && after->resolve(saved.primary) == target &&
+            memory.get(player + 0x6488, pending) && pending == 0;
+    };
+    return choosePrimary(*roster, saved, ready, request, confirm, [&] {
+        return markInstantSelection(memory, player);
+    });
+}
+
+static const char* selectionMessage(SelectionResult result) {
+    switch (result) {
+    case SelectionResult::Reset: return " Interrupted switch, primary verified.";
+    case SelectionResult::Current: return " Primary already selected.";
+    case SelectionResult::Instant: return " Instant selection pending verification.";
+    case SelectionResult::Refused: return " Primary switch refused.";
+    case SelectionResult::Uncertain: return " Primary switch unconfirmed.";
+    default: return " Primary switch skipped.";
+    }
+}
+
+static bool redrawCounter(uintptr_t base, uint32_t redraw, uintptr_t display) {
+    const auto entry = reinterpret_cast<const void*>(base + redraw);
+    if (!hudExecutable(base, entry)) return false;
+    using Draw = void (*)(void*);
+    __try {
+        reinterpret_cast<Draw>(base + redraw)(reinterpret_cast<void*>(display));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+static bool collectVitals(const WallMemory& memory, uintptr_t base, const HudElements& elements,
+    const PlayerState& target, HudVitals& vitals) {
+    if (!elements.vitals || !elements.count) return false;
+    auto clear = [&](uintptr_t at) {
+        uint8_t flag = 1;
+        return memory.get(at, flag) && !flag;
+    };
+    for (size_t i = 0; i <= elements.count; ++i) {
+        const bool main = i == elements.count;
+        const auto object = main ? elements.vitals : elements.warnings[i];
+        uintptr_t vt = 0, swf = 0, sprite = 0;
+        if (!memory.get(object, vt) || vt != base + (main ? 0x28ee5b0 : 0x28eeb18) ||
+            !memory.get(object + 16, swf) || !swf || !memory.get(swf + 0x4d0, sprite) || !sprite) return false;
+        if (main) {
+            if (!clear(object + 0x110) || !clear(object + 0x190) || !clear(object + 0x29d)) return false;
+        } else if (!clear(object + 0x148)) return false;
+        float maxHealth = 0, maxArmor = 0;
+        HudVitals::Reading reading{object, main};
+        if (!memory.get(object + (main ? 0xf8 : 0xfc), maxHealth) ||
+            !memory.get(object + (main ? 0x178 : 0x10c), maxArmor) ||
+            !memory.get(reading.healthAt(), reading.health) || !memory.get(reading.armorAt(), reading.armor) ||
+            !vitals.add(reading, maxHealth, maxArmor, target)) return false;
+    }
+    return true;
+}
+
+static bool redrawVitals(uintptr_t base, uintptr_t object, bool main, int healthValue, int armorValue) {
+    const auto entry = reinterpret_cast<const void*>(base + (main ? barsRedraw : warningRedraw));
+    if (!hudExecutable(base, entry)) return false;
+    using Bars = void (*)(void*, int, int, bool);
+    using Warning = void (*)(void*);
+    __try {
+        // Force both bars with matching endpoints to avoid a pickup animation.
+        if (main) reinterpret_cast<Bars>(base + barsRedraw)(reinterpret_cast<void*>(object), healthValue, armorValue, true);
+        else reinterpret_cast<Warning>(base + warningRedraw)(reinterpret_cast<void*>(object));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+static bool syncVitals(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& target, const HudElements& elements, const PlayerStateServices& services) {
+    HudVitals vitals;
+    if (!vitalLayoutMatches(lookup) || !vitalCodeMatches(memory, base) ||
+        !collectVitals(memory, base, elements, target, vitals) || !labAppAvailable() ||
+        !samePlayer(memory, base, target.life) || !gameplayVisible(memory, base, kProfile11) ||
+        !ordinaryGameplay(memory, target.life.player)) return false;
+    const bool synced = vitals.sync([&](uintptr_t address, float expected) {
+        float value = 0;
+        return writableScalar(address, sizeof(value)) && memory.get(address, value) && value == expected;
+    }, [&](uintptr_t address, float value) {
+        return writeScalar(address, &value, sizeof(value));
+    }, [&](uintptr_t object, bool main) {
+        return redrawVitals(base, object, main, int(std::ceil(vitals.health)), int(std::ceil(vitals.armor)));
+    });
+    char line[160];
+    sprintf_s(line, "Player state: health HUD %s, %zu elements, HP %.2f armor %.2f",
+        synced ? "confirmed" : "unconfirmed", vitals.count, vitals.health, vitals.armor);
+    services.log(line);
+    return synced;
+}
+
+static int selectedGrenade(const WallMemory& memory, uintptr_t player, uintptr_t definition, uintptr_t display) {
+    int index = -1, kind = -1, count = 0, capacity = 0;
+    uintptr_t list = 0, selected = 0, shown = 0;
+    if (!memory.get(player + equipment, index) || index < 0 ||
+        !memory.get(definition + 0x838, list) || !list || !memory.get(definition + 0x840, count) ||
+        !memory.get(definition + 0x844, capacity) || index >= count || count > capacity || capacity > 256 ||
+        !memory.get(list + index * 16, selected) || !memory.get(list + index * 16 + 12, kind) ||
+        !memory.get(display + 0x168, shown)) return -1;
+    return grenadeKind(shown, selected, kind);
+}
+
+static bool collectMeters(const WallMemory& memory, const PlayerState& target, const LiveResources& live,
+    const TimerInventorySnapshot& inventory, uintptr_t display, HudMeters& meters) {
+    uintptr_t definition = 0;
+    if (!memory.get(live.player + 0x2d308, definition) || !definition) return false;
+    bool complete = true;
+    auto cooldown = [&](int kind) {
+        if (kind < 0 || !target.equipment[kind].owned) return false;
+        const auto at = display + (kind == 2 ? 0x190 : 0x170);
+        Meter previous;
+        int maximum = 0, flameMs = 0;
+        if (!memory.get(at, previous.start) || !memory.get(at + 8, previous.end) ||
+            !memory.get(at + 16, previous.uses) || !memory.get(at + 20, maximum) ||
+            (kind == 2 && !memory.get(definition + 0x82c, flameMs))) return false;
+        const auto next = equipmentMeter(target, kind, maximum, flameMs);
+        return next && meters.cooldown(kind, previous, *next);
+    };
+    if (target.equipment[0].owned || target.equipment[1].owned)
+        complete = cooldown(selectedGrenade(memory, live.player, definition, display));
+    if (target.equipment[2].owned && !cooldown(2)) complete = false;
+
+    // The Crucible uses idJudgementMeter even if the named ammo slot is 1/1.
+    if (target.abilities && target.abilities->crucible) {
+        const auto& sword = *target.abilities->crucible;
+        float actual = 0;
+        int shown = 0, maximum = 0;
+        if (!memory.get(live.player + judgement + 8, actual) || actual != sword.current ||
+            !memory.get(display + 0x160, shown) || !memory.get(display + 0x164, maximum) ||
+            !meters.sword(shown, maximum, sword)) complete = false;
+    }
+    for (size_t i = 0; i < live.pools.size(); ++i) {
+        const auto& item = live.pools[i];
+        if (target.ammo[i].pool != "fuel") continue;
+        int type = -1, actual = 0, shown = 0, maximum = 0;
+        uintptr_t weapon = 0;
+        if (!memory.get(item.decl + 0x3e4, type) || type != 4 ||
+            !memory.get(live.player + 0x3b2e8, weapon)) return false;
+        const auto ownership = timerItemOwnership(inventory, weapon, live.player);
+        if (ownership.state == "not_acquired") continue;
+        if (ownership.state != "owned" || !memory.get(display + 0x150, shown) ||
+            !memory.get(display + 0x154, maximum) || !memory.get(item.address + 0x40, actual) ||
+            actual != target.ammo[i].count || !meters.fuel(shown, maximum, target.ammo[i])) complete = false;
+    }
+    return complete;
+}
+
+static bool syncMeters(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& target, const LiveResources& live, uintptr_t display, const PlayerStateServices& services) {
+    if (!meterCodeMatches(memory, base) || !live.bound(memory, target)) return false;
+    const auto inventory = readTimerInventory(memory, live.player, lookup);
+    if (!inventory.known) return false;
+    HudMeters meters;
+    int flags = 0;
+    const bool complete = collectMeters(memory, target, live, inventory, display, meters);
+    if (!memory.get(display + 0xf8, flags) || !labAppAvailable() || !samePlayer(memory, base, target.life) ||
+        !gameplayVisible(memory, base, kProfile11) || !ordinaryGameplay(memory, live.player)) return false;
+    const bool synced = meters.sync(flags, [&](uint32_t offset, auto expected) {
+        decltype(expected) actual{};
+        return writableScalar(display + offset, sizeof(actual)) &&
+            memory.get(display + offset, actual) && actual == expected;
+    }, [&](uint32_t offset, auto value) {
+        return writeScalar(display + offset, &value, sizeof(value));
+    });
+    char line[160];
+    sprintf_s(line, "Player state: equipment HUD %s, grenade=%d flame=%d fuel=%d crucible=%d",
+        synced && complete ? "confirmed" : "unconfirmed", meters.mask & 1, (meters.mask >> 1) & 1,
+        (meters.mask >> 2) & 1, (meters.mask >> 3) & 1);
+    services.log(line);
+    return synced && complete;
+}
+
+constexpr uint32_t bloodPunchRedraw = 0x12ad9d0;
+
+static bool abilityHudMatches(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup) {
+    constexpr auto dash = "idHUD_Dash";
+    constexpr auto punch = "idHUD_BloodPunch";
+    return lookup(dash).parent == "idHUDElement" && lookup(punch).parent == "idHUDElement" &&
+        hudField(lookup, dash, "numPips", "int", 0xf8, 4) &&
+        hudField(lookup, dash, "dashCurrent", "float", 0x100, 4) &&
+        hudField(lookup, dash, "rechargeCurrent", "float", 0x104, 4) &&
+        hudField(lookup, punch, "currentCharge", "float", 0xf8, 4) &&
+        hudField(lookup, punch, "maxCharge", "float", 0xfc, 4) &&
+        playerCodeMatches(memory, base + 0x12b6330, 20, 0x4ed2a04125624d9aull) &&
+        playerCodeMatches(memory, base + 0x12ad870, 27, 0x8c68937c52a21fc3ull) &&
+        playerCodeMatches(memory, base + bloodPunchRedraw, 452, 0x394567656f127e4aull);
+}
+
+static bool syncAbilityHud(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& target, const HudElements& elements, const LiveResources& live) {
+    if (!target.abilities || (!target.abilities->dash && !target.abilities->punch)) return true;
+    const auto& a = *target.abilities;
+    if (!abilityHudMatches(memory, base, lookup) || !live.abilitiesBound(memory, a) ||
+        !labAppAvailable() || !samePlayer(memory, base, target.life) ||
+        !gameplayVisible(memory, base, kProfile11) || !ordinaryGameplay(memory, live.player)) return false;
+    auto ready = [&](uintptr_t element, uintptr_t expected) {
+        uintptr_t vt = 0, swf = 0, sprite = 0;
+        return element && memory.get(element, vt) && vt == base + expected &&
+            memory.get(element + 16, swf) && swf && memory.get(swf + 0x4d0, sprite) && sprite;
+    };
+    auto set = [&](uintptr_t at, float before, float after) {
+        float value = 0;
+        if (!std::isfinite(before) || !writableScalar(at, sizeof(float)) ||
+            !memory.get(at, value) || value != before) return false;
+        return before == after || (writeScalar(at, &after, sizeof(after)) && memory.get(at, value) && value == after);
+    };
+    // Dash draws every frame from the two values supplied by the dashboard.
+    auto syncDash = [&] {
+        if (!a.dash) return true;
+        const auto display = elements.dash;
+        const auto& d = *a.dash;
+        int pips = 0;
+        float old = 0, oldBar = 0;
+        if (!ready(display, 0x28ed280) || !memory.get(display + 0xf8, pips) || pips != d.pips ||
+            !memory.get(display + 0x100, old) || !memory.get(display + 0x104, oldBar) ||
+            !set(display + 0x100, old, d.current)) return false;
+        if (set(display + 0x104, oldBar, d.barValue())) return true;
+        set(display + 0x100, d.current, old);
+        return false;
+    };
+    auto syncPunch = [&] {
+        if (!a.punch) return true;
+        const auto display = elements.punch;
+        float max = 0, old = 0;
+        if (!ready(display, 0x28ea6b0) || !memory.get(display + 0xfc, max) ||
+            !(max >= 1 && max <= 2 && a.punch->charge <= max) ||
+            !memory.get(display + 0xf8, old) || !set(display + 0xf8, old, a.punch->charge)) return false;
+        return old == a.punch->charge || redrawCounter(base, bloodPunchRedraw, display);
+    };
+    const bool dashOk = syncDash();
+    return syncPunch() && dashOk;
+}
+
+static bool syncAmmoHud(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& saved, const LiveResources& live, const HudElements& elements,
+    const PlayerStateServices& services) {
+    HudCounts hud;
+    if (!collectHud(memory, base, lookup, saved, live, elements, hud) ||
+        !labAppAvailable() || !samePlayer(memory, base, saved.life) ||
+        !gameplayVisible(memory, base, kProfile11) || !ordinaryGameplay(memory, live.player)) return false;
+    const auto synced = hud.sync([&](uintptr_t address, int expected) {
+        int value = 0;
+        return writableScalar(address, sizeof(value)) && memory.get(address, value) && value == expected;
+    }, [&](uintptr_t address, int value) {
+        return writeScalar(address, &value, sizeof(value));
+    }, [&](uintptr_t display) {
+        return redrawCounter(base, ammoRedraw, display);
+    });
+    char line[160];
+    sprintf_s(line, "Player state: ammo HUD %s, %zu counters, target %d",
+        synced ? "confirmed" : "unconfirmed", hud.count, hud.amount);
+    services.log(line);
+    return synced;
+}
+
+// The first callback can still see the previous weapon's HUD declaration.
+// Rebind only to the current local inventory after the engine has equipped
+// the requested item. Never reapply saved ammo or undo a shot on this step.
+static bool refreshEquippedHud(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& saved, const PlayerStateServices& services) {
+    if (!saved.selection || !selectionLayoutMatches(lookup) || !hudLayoutMatches(lookup) ||
+        !samePlayer(memory, base, saved.life) || !services.idle()) return false;
+    const auto player = saved.life.player;
+    uint32_t token = 0;
+    if (!memory.get(player + rightItem, token) || token != saved.selection->primary) return false;
+    PlayerState now;
+    now.life = saved.life;
+    LiveResources live;
+    HudElements elements;
+    const auto inventory = readTimerInventory(memory, player, lookup);
+    return inventory.known && readAmmo(memory, base, lookup, inventory, now, live) && !now.ammo.empty() &&
+        findHud(memory, base, player, elements) && syncAmmoHud(memory, base, lookup, now, live, elements, services);
+}
+
+// Resolve the live body again after each engine call sequence. A failed
+// readback stops the batch. Never retry a potentially submitted teleport.
+static bool restoreActorMotion(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& current, const ActorPlan& plan, const PlayerStateServices& services,
+    PlayerStateSession& session, std::string& scope) {
+    if (plan.moves.empty()) {
+        if (plan.motionUnavailable) scope += "AI motion unavailable for " + std::to_string(plan.motionUnavailable) + ". ";
+        return true;
+    }
+    const auto& level = current.life.level;
+    const ActorHealthBindings actors{memory, level, base};
+    const bool ready = actorMotionLayoutMatches(lookup) &&
+        actorMotionCodeMatches(memory, base) && samePlayer(memory, base, current.life) &&
+        labAppAvailable() && ordinaryGameplay(memory, current.life.player) && gameplayVisible(memory, base, kProfile11);
+    const auto slot = ready ? actorQueueIndex(memory, base) : -1;
+    if (slot < 0) {
+        services.log(ready ? "Player motion: unknown worker." : "Player motion: AI physics context unavailable.");
+        scope += "AI motion unavailable. ";
+        return true;
+    }
+    size_t submitted = 0;
+    for (const auto& move : plan.moves) {
+        uintptr_t entity = 0;
+        auto resolve = [&](ActorBody& body) {
+            return actors.address(move.actor, move.actor.after, &entity) &&
+                readActorBody(memory, base, level.map, entity, body);
+        };
+        ActorBody before, after;
+        const auto clock = readGameTimerClock(memory, base, kProfile11, level, flame);
+        if (!clock.valid || clock.ticks != current.tick || !resolve(before) ||
+            !sameVector(before.origin, move.originBefore) || !sameVector(before.velocity, move.velocityBefore)) continue;
+        PhysicsQueue queue;
+        uintptr_t activeMap = 0, team = 0;
+        uint64_t teamIds = 0;
+        int think = 0;
+        if (!memory.get(base + 0x6128718, activeMap) || activeMap != level.map ||
+            !memory.get(entity + 0x548, teamIds) || !memory.get(entity + 0x550, team) ||
+            teamIds != 0x01fffffe01fffffeull || team ||
+            !memory.get(entity + 0x628, think) || !(think & 2) ||
+            !actorCanTeleport(memory, before) ||
+            !readPhysicsQueue(memory, base, before.physics, level.map, slot, queue) ||
+            actorQueueIndex(memory, base) != slot) {
+            services.log(("Player motion: skipped index=" + std::to_string(move.actor.identity.index) +
+                " queue=" + std::to_string(slot) + " think=" + std::to_string(think)).c_str());
+            continue;
+        }
+        if (!submitActorMove(base, before, move) || !resolve(after) || !before.sameBody(after) ||
+            !sameVector(after.origin, move.origin) || !sameVector(after.velocity, move.velocity) ||
+            (!sameVector(move.originBefore, move.origin) && !reachedActorOrigin(after.physicalOrigin, move.origin))) {
+            services.log("Player motion: AI placement readback uncertain. Stopping batch.");
+            return false;
+        }
+        ++submitted;
+#if defined(LABPLUS_STATE_MODULE)
+        session.actorTrace.actors.push_back({move.actor.identity.index, before.origin});
+        int used = 0;
+        const int appended = memory.get(queue.queue + 0x808, used) ? used - queue.used : -1;
+        char info[320];
+        sprintf_s(info, "Player motion: index=%u queue=%d bytes=%d from=(%.3f,%.3f,%.3f) to=(%.3f,%.3f,%.3f) v=(%.3f,%.3f,%.3f) physical=%s",
+            move.actor.identity.index, slot, appended, before.origin.x, before.origin.y, before.origin.z, move.origin.x, move.origin.y,
+            move.origin.z, move.velocity.x, move.velocity.y, move.velocity.z,
+            sameVector(after.physicalOrigin, move.origin) ? "matched" : "pending");
+        services.log(info);
+#else
+        (void)session;
+#endif
+    }
+    scope += "AI motion submitted " + std::to_string(submitted) + ", skipped " +
+        std::to_string(plan.motionUnavailable + plan.moves.size() - submitted) + ". ";
+    return true;
+}
+
+#if defined(LABPLUS_STATE_MODULE)
+static std::optional<BladeCharge> readBlade(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    uintptr_t player, const HandPhase& h) {
+    if (!bladeLayoutMatches(lookup)) return {};
+    const auto inventory = readTimerInventory(memory, player, lookup);
+    if (!inventory.known) return {};
+    for (const auto& item : inventory.items) {
+        if (item.token != h.held || !item.address || !item.decl || !item.mapAllowed || item.count <= 0 ||
+            item.owner != player || !item.slot) continue;
+        uintptr_t vt = 0;
+        if (!memory.get(item.address, vt) || readEntityClass(memory, vt, base, kProfile11) != "idWeapon") return {};
+        return sampleBlade(memory, player, item.address, h, [&](uintptr_t resource) {
+            return timerResourceName(memory, resource, lookup);
+        }, [&] {
+            uintptr_t value = 0;
+            uint32_t token = 0;
+            return memory.get(item.slot, token) && token == item.token &&
+                memory.get(item.slot + 8, value) && value == item.address &&
+                memory.get(item.address, value) && value == vt &&
+                memory.get(item.address + 0x38, value) && value == item.decl &&
+                memory.get(item.address + 0xb0, value) && value == player;
+        });
+    }
+    return {};
+}
+
+static bool idleCodeMatches(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup) {
+    return idleLayoutMatches(lookup) &&
+        playerCodeMatches(memory, base + aiWebGetter, 27, 0x266d8b28039b7ad5ull) &&
+        playerCodeMatches(memory, base + 0x5f5390, 288, 0xbe03d2fb2d207cf1ull) &&
+        playerCodeMatches(memory, base + 0x5ee550, 304, 0x2cc3b920c0dee1f8ull) &&
+        playerCodeMatches(memory, base + 0x5f7ba0, 118, 0x9c380b571f7bd797ull);
+}
+
+static bool exchangeIdleClock(uintptr_t address, int64_t before, int64_t after) {
+    __try {
+        return InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(address), after, before) == before;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+static uintptr_t idleActor(const ActorHealthBindings& actors, const PlayerState& saved, uint32_t index) {
+    if (!saved.world) return 0;
+    const auto& items = saved.world->details;
+    auto d = std::lower_bound(items.begin(), items.end(), index,
+        [](const WorldDetail& x, uint32_t i) { return x.index < i; });
+    const auto* id = worldObject(*saved.world, index);
+    uintptr_t entity = 0;
+    if (!id || d == items.end() || d->index != index || d->kind != WorldKind::Actor ||
+        d->state || d->flags != aiMotionFlags ||
+        !actors.address({*id, d->time, d->health, d->health}, d->health, &entity)) return 0;
+    return entity;
+}
+
+static WriteResult applyIdlePlan(const WallMemory& memory, uintptr_t base, const PlayerLifetime& life,
+    const IdlePlan& plan, const PlayerStateServices& services) {
+    const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+    if (!clock.valid || clock.ticks != plan.check.tick || !samePlayer(memory, base, life) ||
+        !labAppAvailable() || !ordinaryGameplay(memory, life.player) || !gameplayVisible(memory, base, kProfile11))
+        return WriteResult::Refused;
+    const auto write = applyIdleClocks(plan, [&](uintptr_t at, int64_t expected) {
+        int64_t value = 0;
+        return writableScalar(at, sizeof(value)) && memory.get(at, value) && value == expected;
+    }, exchangeIdleClock);
+    const auto& c = plan.check;
+    services.log(("Player phase: index=" + std::to_string(c.actor.index) + " held=" + std::to_string(c.held) +
+        " node=" + std::to_string(c.node) + " clocks=" + std::to_string(plan.clocks.size()) +
+        " age=" + std::to_string(c.tick - c.start) + " result=" +
+        (write == WriteResult::Confirmed ? "matched" : write == WriteResult::Refused ? "skipped" :
+         write == WriteResult::RolledBack ? "rollback" : "uncertain")).c_str());
+    return write;
+}
+
+
+static bool exchangeWindup(const WindupEdit& x, int64_t before, int64_t after) {
+    if (x.width == 8) return exchangeIdleClock(x.at, before, after);
+    __try {
+        return InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(x.at), LONG(after), LONG(before)) ==
+            LONG(before);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+static bool windupServices(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup) {
+    return windupLayoutMatches(lookup) && idleCodeMatches(memory, base, lookup) &&
+        playerCodeMatches(memory, base + 0x5eed00, 256, 0x3a5099cf42ccc96full) &&
+        playerCodeMatches(memory, base + 0x5ef840, 256, 0xa38ba4ddaefc6280ull) &&
+        playerCodeMatches(memory, base + 0x199d7e0, 128, 0x2d87b41fbd2e0626ull);
+}
+
+// Clear the previous branch only after the current and saved weapon have
+// both been identified as the same equipped Destroyer Blade. No QuickSlot
+// changes, event-list edits or repeated release/fire commands.
+static SelectionResult interruptCharge(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& current, const PlayerState& saved, const PlayerStateServices& services) {
+    const auto& life = current.life;
+    const auto p = life.player;
+    const auto h = p + hands;
+    auto same = [&](uintptr_t at, auto expected) {
+        decltype(expected) actual{};
+        return memory.get(at, actual) && actual == expected;
+    };
+    const auto live = sampleHandPhase(memory, p, current.tick);
+    if (!live || !saved.handPhase || !saved.selection || !saved.blade ||
+        !handSubwebLayoutMatches(lookup) || live->held != saved.handPhase->held || live->queued || live->switching ||
+        live->updated != current.tick || live->node == saved.handPhase->previous ||
+        !sameHandSubweb(memory, h + 0xfa8, live->node, saved.handPhase->node)) return SelectionResult::Current;
+    const auto blade = readBlade(memory, base, lookup, p, *live);
+    // Keep an already running charge when the direct seek has its native
+    // storage. A new warm-up before its first threshold needs a fresh entry.
+    const bool early = live->node == saved.handPhase->node && blade && blade->state == 2 &&
+        blade->values.empty() && blade->trigger == 0 && blade->duration < saved.blade->duration;
+    if (!early && !staleChargeAction(*live, *saved.handPhase, current.tick)) return SelectionResult::Current;
+    uintptr_t weapon = 0;
+    const auto equipped = p + 0x3458 + 2 * 32;
+    const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+    if (!blade || blade->token != live->held || !memory.get(p + rightItem + 8, weapon) || !weapon ||
+        !same(weapon + 0xb0, p) || !same(weapon + 0x48, 0) || !same(weapon + 0x120, uintptr_t{}) ||
+        !same(equipped, live->held) || !same(equipped + 8, weapon) || !same(h + 0x8850, uintptr_t{}) ||
+        !same(h + 0x8860, uintptr_t{}) || !same(h + 0x8c85, uint8_t{}) || !same(p + 0x6470, uintptr_t{}) ||
+        !same(p + 0x6488, -1) || !same(p + 0x648c, 0) || !same(p + 0x64d8, int64_t{-1}) ||
+        !resetCodeMatches(memory, base) || !hudExecutable(base, reinterpret_cast<void*>(base + resetHands)) ||
+        !clock.valid || clock.ticks != current.tick || !samePlayer(memory, base, life) ||
+        !ordinaryGameplay(memory, p) || !gameplayVisible(memory, base, kProfile11) || !labAppAvailable()) {
+        services.log(("Player join: reset withheld node=" + std::to_string(live->node) +
+            " blade=" + std::to_string(bool(blade))).c_str());
+        return SelectionResult::Current;
+    }
+    if (!resetHandsToPrimary(base, p)) return SelectionResult::Uncertain;
+    const auto after = sampleHandPhase(memory, p, current.tick);
+    services.log(("Player join: reset node=" + std::to_string(live->node) +
+        " to=" + std::to_string(after ? after->node : -1)).c_str());
+    if (!after || after->held != saved.selection->primary || after->switching || after->queued ||
+        !same(p + rightItem + 8, weapon) || !same(weapon + 0x48, 0) || !samePlayer(memory, base, life))
+        return SelectionResult::Uncertain;
+    return SelectionResult::Reset;
+}
+
+static bool restoreWindup(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& current, const PlayerState& saved, PlayerStateSession& session,
+    const PlayerStateServices& services) {
+    const auto player = current.life.player;
+    if (!saved.blade || !saved.handPhase ||
+        (saved.handPhase->node != 148 && !windupSample(*saved.handPhase, *saved.blade)) ||
+        !windupServices(memory, base, lookup)) {
+        services.log("Player windup: incompatible source or animation services.");
+        return true;
+    }
+    auto live = sampleHandPhase(memory, player, current.tick);
+    if (!live || live->node != 138 || live->held != saved.handPhase->held) {
+        services.log("Player windup: different action.");
+        return true;
+    }
+    auto resolve = [&](uintptr_t a) { return timerResourceName(memory, a, lookup); };
+    live->clips = sampleHandClips(memory, player, current.tick, resolve);
+    auto blade = readBlade(memory, base, lookup, player, *live);
+    auto plan = blade ? planWindup(memory, player, *saved.handPhase, *saved.blade, *live, *blade, resolve)
+        : std::nullopt;
+    if (!plan) {
+        services.log(("Player windup: incompatible live charge=" + std::to_string(blade ? blade->percent : -1.f) +
+            " target=" + std::to_string(saved.blade->percent)).c_str());
+        return true;
+    }
+    const auto clock = readGameTimerClock(memory, base, kProfile11, current.life.level, flame);
+    if (!clock.valid || clock.ticks != current.tick || !samePlayer(memory, base, current.life) ||
+        !labAppAvailable() || !ordinaryGameplay(memory, player) || !gameplayVisible(memory, base, kProfile11))
+        return true;
+    const auto write = applyWindup(*plan, [&](const WindupEdit& x, int64_t expected) {
+        int64_t value = 0;
+        return writableScalar(x.at, x.width) && memory.read(x.at, &value, x.width) && value == expected;
+    }, exchangeWindup);
+    if (write == WriteResult::Confirmed) {
+        if (saved.handPhase->node == 148) session.bindIdle.start(session.actorTrace.slot, current.tick);
+        else session.windup = {session.actorTrace.slot, current.tick, current.tick, plan->priorEvents};
+    }
+    services.log(("Player windup: before=" + std::to_string(blade->percent) +
+        " target=" + std::to_string(saved.blade->percent) + " events=" + std::to_string(plan->priorEvents) +
+        " result=" + (write == WriteResult::Confirmed ? "matched" : write == WriteResult::RolledBack ? "rollback" :
+            write == WriteResult::Refused ? "skipped" : "uncertain")).c_str());
+    return write != WriteResult::Uncertain;
+}
+
+static bool bindChargeEntry(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    int64_t tick, PlayerStateSession& session, const PlayerStateServices& services) {
+    auto entry = std::exchange(session.chargeEntry, PlayerStateSession::ChargeEntry{});
+    const auto* saved = session.get(entry.slot);
+    if (!saved || !saved->blade || !saved->handPhase || !session.input.enabled() ||
+        session.blocked() || session.pending() || session.hasRequest() || tick < entry.last ||
+        tick - entry.anchor > 150000 || entry.attempts >= 24) return true;
+    if (tick == entry.last) {
+        session.chargeEntry = entry;
+        return true;
+    }
+    const auto& life = saved->life;
+    const auto player = life.player;
+    InputFrame frame;
+    if (!frame.read(memory, base, life) || !frame.capture() || !(frame.capture()->buttons & HeldActions::mod) ||
+        !localInputFrame(memory, base, life.level.map, player, frame.controller) || !ordinaryGameplay(memory, player))
+        return true;
+    entry.last = tick;
+    ++entry.attempts;
+    auto live = sampleHandPhase(memory, player, tick);
+    if (!live || live->held != saved->handPhase->held || live->node != 138) {
+        session.chargeEntry = entry;
+        if (entry.attempts == 1 || entry.attempts == 10)
+            services.log(("Player join: waiting for native charge node=" + std::to_string(live ? live->node : -1)).c_str());
+        return true;
+    }
+    auto resolve = [&](uintptr_t a) { return timerResourceName(memory, a, lookup); };
+    live->clips = sampleHandClips(memory, player, tick, resolve);
+    auto blade = readBlade(memory, base, lookup, player, *live);
+    auto plan = blade ? planWindup(memory, player, *saved->handPhase, *saved->blade, *live, *blade,
+        resolve, entry.anchor) : std::nullopt;
+    if (!plan) {
+        session.chargeEntry = entry;
+        if (entry.attempts <= 4 || entry.attempts == 12 || entry.attempts == 24)
+            services.log(("Player join: candidate=" + std::to_string(blade && windupSample(*live, *blade, true)) +
+                " entry=" + std::to_string(blade && joiningWindup(*saved->handPhase, *saved->blade, *live,
+                    *blade, entry.anchor)) + " age=" + std::to_string(tick - entry.anchor) + " " +
+                live->describe()).c_str());
+        return true;
+    }
+    const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+    if (!clock.valid || clock.ticks != tick || !samePlayer(memory, base, life) || !labAppAvailable() ||
+        session.hasRequest() || !ordinaryGameplay(memory, player) || !gameplayVisible(memory, base, kProfile11))
+        return true;
+    const auto write = applyWindup(*plan, [&](const WindupEdit& x, int64_t expected) {
+        int64_t value = 0;
+        return writableScalar(x.at, x.width) && memory.read(x.at, &value, x.width) && value == expected;
+    }, exchangeWindup);
+    if (write == WriteResult::Confirmed)
+        session.windup = {entry.slot, entry.anchor, entry.anchor, plan->priorEvents};
+    services.log(("Player join: before=" + std::to_string(blade->percent) +
+        " saved=" + std::to_string(saved->blade->percent) + " latency=" + std::to_string(tick - entry.anchor) +
+        " clocks=" + std::to_string(plan->edits.size()) + " result=" +
+        (write == WriteResult::Confirmed ? "applied" : write == WriteResult::Uncertain ? "uncertain" : "skipped")).c_str());
+    return write != WriteResult::Uncertain;
+}
+
+static void observeWindup(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    int64_t tick, PlayerStateSession& session, const PlayerStateServices& services) {
+    auto& t = session.windup;
+    if (!t.slot || tick == t.last) return;
+    const auto* saved = session.get(t.slot);
+    if (!saved || !saved->blade || !saved->handPhase || tick < t.last ||
+        tick - t.tick > int64_t(gameTimerTicksPerSecond) * 2) { t = {}; return; }
+    const auto player = saved->life.player;
+    const auto web = player + hands + 0xfa8;
+    int16_t node = -1;
+    int events = -1;
+    if (!memory.get(web + 0x4cc, node) ||
+        !memory.get(player + hands + 0x2a08 + 0x170 + 8, events) || events < 0 || events > 128) {
+        t = {};
+        return;
+    }
+    if (node != 138) {
+        services.log(("Player windup: exited at=" + std::to_string(tick - t.tick) +
+            " node=" + std::to_string(node)).c_str());
+        t = {};
+        return;
+    }
+    if (t.tick == t.last || t.events != events || (t.last - t.tick < 28000 && tick - t.tick >= 28000)) {
+        auto phase = sampleHandPhase(memory, player, tick);
+        const auto charge = phase ? readBlade(memory, base, lookup, player, *phase) : std::nullopt;
+        if (charge && phase && charge->model && charge->model->leaves.size() == 1) {
+            phase->clips = sampleHandClips(memory, player, tick,
+                [&](uintptr_t a) { return timerResourceName(memory, a, lookup); });
+            const auto dt = tick - t.tick;
+            const auto expected = saved->blade->duration + dt;
+            const auto& item = charge->model->leaves.front();
+            const auto age = saved->handPhase->sampled - saved->handPhase->clips->leaves.front().start + dt;
+            const bool ok = phase->clips && phase->clips->leaves.size() == 1 &&
+                phase->clips->leaves.front().start == item.start && phase->elapsed() == saved->handPhase->elapsed() + dt &&
+                std::abs(tick - item.start - age) <= 100 && charge->duration == expected &&
+                std::abs(charge->percent - float(expected) / charge->nominal) < .00001f &&
+                item.lastEventFrame == phase->clips->leaves.front().lastEventFrame &&
+                std::abs(item.lastEventFrame - std::floor(double(age) * item.fps * item.rate /
+                    gameTimerTicksPerSecond)) <= 1;
+            services.log(("Player windup: step=" + std::to_string(dt) + " charge=" + std::to_string(charge->percent) +
+                " frame=" + std::to_string(item.lastEventFrame) + " events=" + std::to_string(events) +
+                " values=" + std::to_string(charge->values.size()) + (ok ? " verified" : " changed") +
+                " chargeDelta=" + std::to_string(charge->duration - expected) +
+                " handDelta=" + std::to_string(phase->elapsed() - saved->handPhase->elapsed() - dt) +
+                " itemDelta=" + std::to_string(tick - item.start - age)).c_str());
+        } else services.log("Player windup: observation unavailable.");
+    }
+    t.events = events;
+    t.last = tick;
+}
+
+static bool restoreAnimations(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& current, const PlayerState& saved, PlayerStateSession& session,
+    const PlayerStateServices& services, bool actorsReady, SelectionResult result) {
+    if (!idleCodeMatches(memory, base, lookup)) {
+        services.log("Player phase: incompatible graph.");
+        return true;
+    }
+    const auto& level = current.life.level;
+    const auto player = current.life.player;
+    const ActorHealthBindings actors{memory, level, base};
+    auto resolve = [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); };
+    auto applyPlan = [&](const IdlePlan& plan) {
+        const auto write = applyIdlePlan(memory, base, current.life, plan, services);
+        if (write == WriteResult::Confirmed) session.idleChecks.push_back(plan.check);
+        return write != WriteResult::Uncertain;
+    };
+    if (actorsReady && saved.world) {
+        for (const auto& a : saved.actorAnimations) {
+            if (!idle_detail::eligible(a, saved.world->tick)) continue;
+            const auto entity = idleActor(actors, saved, a.index);
+            if (!entity) continue;
+            const auto* id = worldObject(*saved.world, a.index);
+            auto plan = planActorIdle(memory, base, entity, *id, saved.world->tick, a, current.tick, resolve);
+            if (plan && idleActor(actors, saved, a.index) == entity && !applyPlan(*plan)) return false;
+        }
+    }
+    if (!saved.handPhase || !saved.selection || saved.handPhase->held != saved.selection->primary) return true;
+    const auto& h = *saved.handPhase;
+    if ((result == SelectionResult::Instant || result == SelectionResult::Reset) &&
+        savedIdle(*saved.selection, saved.handPhase) && idle_detail::eligible(h)) {
+        session.bindIdle.start(session.actorTrace.slot, current.tick);
+        return true;
+    }
+    if (h.node == 138 && result == SelectionResult::Current)
+        return restoreWindup(memory, base, lookup, current, saved, session, services);
+    if (h.node == 148) {
+        const auto now = sampleHandPhase(memory, player, current.tick);
+        if (now && now->node == 138 && result == SelectionResult::Current)
+            return restoreWindup(memory, base, lookup, current, saved, session, services);
+        const auto blade = now && now->node == h.node ? readBlade(memory, base, lookup, player, *now) : std::nullopt;
+        if (!saved.blade || !blade || !matchingFullCharge(*saved.blade, *blade)) {
+            services.log("Player phase: charged loop requires two matching full charges.");
+            return true;
+        }
+    } else if (result != SelectionResult::Current || !idle_detail::eligible(h)) return true;
+    const auto plan = planHandIdle(memory, player, h, current.tick, resolve);
+    if (!plan) services.log("Player phase: hands graph or events differ.");
+    return !plan || applyPlan(*plan);
+}
+
+// An ordinary instant switch gets one attempt. On a charge transition,
+// readiness of the item can trail the graph by one update. A newer command
+// always wins. No delayed changes to equipment, input or ammo.
+static bool bindSelectedIdle(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& saved, int64_t tick, PlayerStateSession& session, const PlayerStateServices& services) {
+    const auto request = std::exchange(session.bindIdle, IdleBinding{});
+    if (session.hasRequest() || session.pending() || session.blocked() || !saved.handPhase || !saved.selection ||
+        !idleCodeMatches(memory, base, lookup) ||
+        !selectionLayoutMatches(lookup) || !selectionCodeMatches(memory, base)) return true;
+    const auto player = saved.life.player;
+    const auto phase = sampleHandPhase(memory, player, tick);
+    const auto roster = readWeapons(memory, base, player, readTimerInventory(memory, player, lookup));
+    if (!phase || !roster || roster->selected.primary != saved.selection->primary) return true;
+    const bool charged = saved.handPhase->node == 148;
+    if (charged) {
+        if (phase->node != 148 || phase->held != saved.handPhase->held || phase->queued || phase->switching ||
+            phase->previous != 138 || phase->start < request.anchor) return true;
+        const auto live = readBlade(memory, base, lookup, player, *phase);
+        if (!live || !saved.blade || !matchingFullCharge(*saved.blade, *live)) {
+            services.log(("Player windup: terminal step=" + std::to_string(request.attempts) +
+                " state=" + std::to_string(live ? live->state : -1) +
+                " charge=" + std::to_string(live ? live->percent : -1.f) +
+                " model=" + std::to_string(live && live->model ? live->model->leaves.size() : 0)).c_str());
+            if (request.attempts < 3 && (!live || (live->mode == 1 && live->percent == 1)))
+                session.bindIdle = request;
+            return true;
+        }
+    } else if (!savedIdle(*saved.selection, saved.handPhase) ||
+        !selectionReady(memory, player, tick, *roster, *phase)) return true;
+    const auto plan = planHandIdle(memory, player, *saved.handPhase, tick,
+        [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); }, request.anchor);
+    if (!plan || session.hasRequest()) {
+        if (charged && request.attempts < 3 && !session.hasRequest()) session.bindIdle = request;
+        services.log("Player phase: replacement hands not ready.");
+        return true;
+    }
+    const auto result = applyIdlePlan(memory, base, saved.life, *plan, services);
+    if (result == WriteResult::Confirmed) session.verifyBoundIdle = plan->check;
+    return result != WriteResult::Uncertain;
+}
+
+static void observeIdle(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& saved, int64_t tick, PlayerStateSession& session, const PlayerStateServices& services) {
+    const ActorHealthBindings actors{memory, saved.life.level, base};
+    auto resolve = [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); };
+    for (const auto& c : session.idleChecks) {
+        const auto entity = c.held ? 0 : idleActor(actors, saved, c.actor.index);
+        bool advanced = c.held ? handIdleAdvanced(memory, saved.life.player, c, tick, resolve) :
+            entity && actorIdleAdvanced(memory, base, entity, c.actor, c, tick, resolve);
+        services.log(("Player phase: next index=" + std::to_string(c.actor.index) +
+            " held=" + std::to_string(c.held) + " step=" + std::to_string(tick - c.tick) +
+            " frame=" + std::to_string(idle_detail::frame(tick - c.start, c.clip.frames, c.clip.fps)) +
+            (advanced ? " verified" : " changed or unavailable")).c_str());
+    }
+    session.idleChecks.clear();
+}
+
+static void captureActorAnimations(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    PlayerState& current, const PlayerStateServices& services, const std::string& label) {
+    if (!current.world || !actorLayoutMatches(lookup) || !actorAnimationLayoutMatches(lookup) ||
+        !playerCodeMatches(memory, base + aiWebGetter, 27, 0x266d8b28039b7ad5ull)) {
+        services.log("Player AI clip: graph unavailable.");
+        return;
+    }
+    const auto& level = current.life.level;
+    const ActorHealthBindings actors{memory, level, base};
+    size_t candidates = 0;
+    const bool withRoute = graphRouteLayoutMatches(lookup);
+    for (const auto& d : current.world->details) {
+        if (d.kind != WorldKind::Actor || d.state || d.health <= 0 || d.flags != aiMotionFlags) continue;
+        ++candidates;
+        if (candidates > ActorAnimation::limit) continue;
+        const auto* id = worldObject(*current.world, d.index);
+        if (!id) continue;
+        const ActorChange identity{*id, d.time, d.health, d.health};
+        uintptr_t entity = 0, after = 0;
+        if (!actors.address(identity, d.health, &entity)) continue;
+        auto sample = sampleActorAnimation(memory, base, entity, *id, current.tick, [&](uintptr_t animation) {
+            return timerResourceName(memory, animation, lookup);
+        }, withRoute);
+        if (sample && actors.address(identity, d.health, &after) && after == entity)
+            current.actorAnimations.push_back(std::move(*sample));
+    }
+    const auto clock = readGameTimerClock(memory, base, kProfile11, level, flame);
+    if (!clock.valid || clock.ticks != current.tick || !samePlayer(memory, base, current.life))
+        current.actorAnimations.clear();
+    services.log(("Player AI clip: " + label + " captured=" + std::to_string(current.actorAnimations.size()) +
+        "/" + std::to_string(candidates)).c_str());
+    for (const auto& a : current.actorAnimations) {
+        std::ostringstream line;
+        line << "Player AI clip: " << label << " index=" << a.index << " node=" << a.node
+            << " age=" << current.tick - a.start << " lag=" << current.tick - a.updated
+            << " pending=" << a.pending << " route=" << (a.route ? int(a.route->nodes.size()) : -1)
+            << " cursor=" << a.events.cursor
+            << " blend=" << int(a.clips.blending);
+        for (size_t i = 0; i < a.clips.leaves.size(); ++i) {
+            const auto& clip = a.clips.leaves[i];
+            const auto slash = clip.name.find_last_of('/');
+            line << " [" << clip.name.substr(slash == std::string::npos ? 0 : slash + 1)
+                << " age=" << current.tick - clip.start << " weight=" << clip.weight
+                << " event=" << clip.lastEventFrame << "/" << clip.frames << " sync=" << a.sync[i].data << "]";
+        }
+        services.log(line.str().c_str());
+    }
+}
+
+// Compare both owners against one anchor. A later node can be an ordinary
+// continuation, so report observations rather than label every change an error.
+static void observePlayback(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& saved, const PlaybackWindow& window, const PlayerStateServices& services) {
+    if (!graphRouteLayoutMatches(lookup) || !idleLayoutMatches(lookup)) return;
+    const auto player = saved.life.player;
+    const auto tick = window.last;
+    const auto resolve = [&](uintptr_t a) { return timerResourceName(memory, a, lookup); };
+    auto phase = sampleHandPhase(memory, player, tick);
+    PlaybackCheck handsCheck = PlaybackCheck::Missing;
+    if (phase && saved.handPhase) {
+        phase->route = sampleRoute(memory, player + hands + 0xfa8, phase->node, phase->start, phase->updated);
+        phase->clips = sampleHandClips(memory, player, tick, resolve);
+        phase->itemClips = idle_detail::sampleItemClips(memory, player, *phase, resolve);
+        handsCheck = comparePlayback(*saved.handPhase, *phase, window.anchor);
+    }
+    const ActorHealthBindings actors{memory, saved.life.level, base};
+    size_t aligned = 0, different = 0, unavailable = 0;
+    if (saved.world && actorLayoutMatches(lookup) &&
+        playerCodeMatches(memory, base + aiWebGetter, 27, 0x266d8b28039b7ad5ull)) {
+        for (const auto& a : saved.actorAnimations) {
+            const auto* id = worldObject(*saved.world, a.index);
+            const auto entity = id ? idleActor(actors, saved, a.index) : 0;
+            auto sample = entity ? sampleActorAnimation(memory, base, entity, *id, tick, resolve, true) : std::nullopt;
+            const auto result = sample && idleActor(actors, saved, a.index) == entity
+                ? comparePlayback(a, *sample, saved.tick, window.anchor, tick) : PlaybackCheck::Missing;
+            if (result == PlaybackCheck::Aligned) ++aligned;
+            else if (result == PlaybackCheck::Missing) ++unavailable;
+            else ++different;
+        }
+    } else unavailable = saved.actorAnimations.size();
+    const auto clock = readGameTimerClock(memory, base, kProfile11, saved.life.level, flame);
+    if (!clock.valid || clock.ticks != tick || !samePlayer(memory, base, saved.life)) return;
+    services.log(("Player playback: slot " + std::to_string(window.slot) + " step=" + std::to_string(window.step) +
+        " elapsed=" + std::to_string(tick - window.anchor) +
+        " wanted=" + std::to_string(saved.handPhase ? saved.handPhase->node : -1) +
+        " actual=" + std::to_string(phase ? phase->node : -1) + " " + playbackName(handsCheck) +
+        " AI aligned=" + std::to_string(aligned) + " different=" + std::to_string(different) +
+        " unavailable=" + std::to_string(unavailable)).c_str());
+}
+
+static void observeActorMotion(const WallMemory& memory, uintptr_t base, const PlayerState& saved,
+    const ActorTrace& trace, const PlayerStateServices& services) {
+    if (!saved.world || trace.actors.empty()) return;
+    const auto& level = saved.life.level;
+    const ActorHealthBindings actors{memory, level, base};
+    for (const auto& d : saved.world->details) {
+        if (d.kind != WorldKind::Actor) continue;
+        const auto prior = std::find_if(trace.actors.begin(), trace.actors.end(),
+            [&](const auto& a) { return d.index == a.index; });
+        if (prior == trace.actors.end()) continue;
+        const auto* id = worldObject(*saved.world, d.index);
+        uintptr_t entity = 0;
+        ActorBody body;
+        if (!id || !actors.address({*id, d.time, d.health, d.health}, d.health, &entity) ||
+            !readActorBody(memory, base, level.map, entity, body)) {
+            services.log(("Player motion: observation unavailable for index=" + std::to_string(d.index)).c_str());
+            continue;
+        }
+        const auto distance = [](Vec3 a, Vec3 b) {
+            return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+        };
+        char info[260];
+        sprintf_s(info, "Player motion: slot=%u step=%u index=%u elapsed=%lld moved=%.4f target=%.4f prior=%.4f controller=%.4f v=(%.3f,%.3f,%.3f)",
+            trace.slot, trace.step, d.index, trace.last - trace.start, distance(d.origin, prior->origin),
+            distance(body.physicalOrigin, d.origin), distance(body.physicalOrigin, prior->origin),
+            distance(body.origin, d.origin), body.velocity.x, body.velocity.y, body.velocity.z);
+        services.log(info);
+    }
+}
+#endif
+
+static WriteResult restoreActors(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& current, const ActorPlan& plan) {
+    const auto clock = readGameTimerClock(memory, base, kProfile11, current.life.level, flame);
+    if (!clock.valid || clock.ticks != current.tick || !labAppAvailable() ||
+        !samePlayer(memory, base, current.life) || !actorLayoutMatches(lookup) ||
+        !ordinaryGameplay(memory, current.life.player) || !gameplayVisible(memory, base, kProfile11))
+        return WriteResult::Refused;
+    ActorHealthBindings actors{memory, current.life.level, base};
+    auto writable = [&](const ActorChange& item, float expected) -> uintptr_t {
+        const auto address = actors.address(item, expected);
+        return address && address % 4 == 0 && writableScalar(address, sizeof(float)) ? address : 0;
+    };
+    return applyActorHealth(plan, writable, [&](const ActorChange& item, float before, float after) {
+        const auto address = writable(item, before);
+        if (!address) return false;
+        LONG oldValue, newValue;
+        static_assert(sizeof(oldValue) == sizeof(float));
+        std::memcpy(&oldValue, &before, sizeof(before));
+        std::memcpy(&newValue, &after, sizeof(after));
+        return InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(address), newValue, oldValue) == oldValue;
+    });
+}
+
+static WriteResult apply(const WallMemory& memory, uintptr_t base, const PlayerState& current, const PlayerState& saved,
+    const LiveResources& live) {
+    if (!saved.compatible(current) || !labAppAvailable() || !samePlayer(memory, base, current.life) ||
+        !ordinaryGameplay(memory, current.life.player) || !live.bound(memory, current) ||
+        !visitRestorable(current, [&](auto field, const auto& value) {
+            return writableScalar(live.address(field), sizeof(value));
+        })) return WriteResult::Refused;
+
+    return restoreScalars(current, saved, [&](auto field, const auto& value) {
+        unsigned char bytes[sizeof(value)]{};
+        return memory.read(live.address(field), bytes, sizeof(bytes)) && !std::memcmp(bytes, &value, sizeof(value));
+    }, [&](auto field, const auto& value) {
+        return writeScalar(live.address(field), &value, sizeof(value));
+    });
+}
+
+static void run(const MeathookHudApi& api, PlayerStateSession& session, const GameProfile* profile,
+    const PlayerStateServices& services) {
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    const WallMemory memory;
+    auto reply = [&](const std::string& message, bool block = false) {
+        const auto result = session.finish(message, block);
+        services.log(("Player state: " + result).c_str());
+        api.consolePrint("Player state: %s\n", result.c_str());
+    };
+    if (const auto* life = session.lifetime(); life && !samePlayer(memory, base, *life)) {
+        frameInput.retire();
+        session.reset();
+        services.clear();
+        api.consolePrint("%s", "Player state slots cleared after player or world change.\n");
+        return;
+    }
+    std::unordered_map<std::string, GraphType> schemas;
+    GraphLookup lookup = [&](const std::string& type) -> const GraphType& {
+        auto [it, inserted] = schemas.try_emplace(type);
+        if (inserted) it->second = readGraphType(memory, reinterpret_cast<uintptr_t>(api.findClass(type.c_str())), type);
+        return it->second;
+    };
+    if (session.input.active.buttons && session.lifetime()) {
+        auto& input = session.input;
+        const auto previous = input.active.buttons;
+        const auto feedback = frameInput.retire();
+        const auto& life = *session.lifetime();
+        InputFrame frame;
+        if (feedback.reason) input.clear(feedback.reason);
+        else if (!input.enabled() || !feedback.remaining.buttons || !frame.read(memory, base, life) ||
+            !frame.capture() || (frame.capture()->buttons & feedback.remaining.buttons) != feedback.remaining.buttons)
+            input.clear("command not confirmed");
+        else {
+            input.active = feedback.remaining;
+            if (input.first || previous != input.active.buttons) {
+                input.first = false;
+                input.outcome = "confirmed";
+                services.log(("Player input: " + input.status()).c_str());
+            }
+        }
+        if (!input.active.buttons) services.log(("Player input: " + input.status()).c_str());
+    }
+    if (session.observing() && session.lifetime()) {
+        const auto& life = *session.lifetime();
+        const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+        const bool refreshAmmo = session.ammoRefreshPending();
+        const auto observed = session.takeObservation(clock.valid ? clock.ticks : -1);
+#if defined(LABPLUS_STATE_MODULE)
+        if (session.windup.slot && api.findClass)
+            observeWindup(memory, base, lookup, clock.valid ? clock.ticks : -1, session, services);
+        if (session.chargeEntry.slot && api.findClass &&
+            !bindChargeEntry(memory, base, lookup, clock.valid ? clock.ticks : -1, session, services))
+            return reply("Charge clocks uncertain. Reload the level before retrying.", true);
+        if (session.verifyBoundIdle && (!clock.valid || clock.ticks != session.verifyBoundIdle->tick)) {
+            const bool verified = clock.valid && api.findClass && handIdleAdvanced(memory, life.player,
+                *session.verifyBoundIdle, clock.ticks,
+                [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); });
+            services.log(verified ? "Player phase: selected hands verified." :
+                "Player phase: selected hands changed or unavailable.");
+            session.verifyBoundIdle.reset();
+        }
+        if (session.bindIdle.take(clock.valid ? clock.ticks : -1, session.hasRequest() || session.pending() ||
+            session.blocked() || profile != &kProfile11 || !api.findClass)) {
+            if (const auto* selected = session.get(session.bindIdle.slot)) {
+                if (!bindSelectedIdle(memory, base, lookup, *selected, clock.ticks, session, services))
+                    return reply("Selected animation rollback uncertain. Reload the level before retrying.", true);
+            } else session.bindIdle.reset();
+        }
+        if (session.playback.sample(clock.valid ? clock.ticks : -1, session.pending() ||
+            session.blocked() || profile != &kProfile11 || !api.findClass)) {
+            if (const auto* saved = session.get(session.playback.slot))
+                observePlayback(memory, base, lookup, *saved, session.playback, services);
+        }
+        if (session.actorTrace.sample(clock.valid ? clock.ticks : -1)) {
+            if (const auto* saved = session.get(session.actorTrace.slot)) {
+                observeActorMotion(memory, base, *saved, session.actorTrace, services);
+            }
+        }
+#endif
+        Vec3 velocity{};
+        int jumps = 0;
+        uint8_t ground = 0;
+        if (observed && memory.get(life.player + motion + 24, velocity) &&
+            memory.get(life.player + physics + 0x4180, jumps) && memory.get(life.player + groundPlane, ground)) {
+            char info[160];
+            sprintf_s(info, "Player state: slot %u next step velocity (%.3f,%.3f,%.3f) jumps=%d ground=%u",
+                observed, velocity.x, velocity.y, velocity.z, jumps, unsigned(ground));
+            services.log(info);
+        }
+        if (const auto* saved = session.get(observed)) {
+            if (refreshAmmo && profile == &kProfile11 && api.findClass && !session.blocked()) {
+                const auto synced = refreshEquippedHud(memory, base, lookup, *saved, services);
+                services.log(synced ? "Player equip: HUD confirmed on next step." :
+                    "Player equip: HUD unavailable on next step.");
+            }
+#if defined(LABPLUS_STATE_MODULE)
+            observeIdle(memory, base, lookup, *saved, clock.ticks, session, services);
+            if (saved->selection) {
+                const auto phase = sampleHandPhase(memory, life.player, clock.ticks);
+                int pending = -2, instant = -1;
+                if (phase && memory.get(life.player + 0x6488, pending) && memory.get(life.player + 0x648c, instant)) {
+                    services.log(("Player equip: slot " + std::to_string(observed) +
+                        " wanted=" + std::to_string(saved->selection->primary) + " pending=" + std::to_string(pending) +
+                        " instant=" + std::to_string(instant) + " " + phase->describe()).c_str());
+                }
+            }
+#endif
+            const auto summary = nextStepSummary(*saved, clock.ticks, [&](uint32_t offset, auto& value) {
+                return memory.get(life.player + offset, value);
+            });
+            services.log(("Player state: slot " + std::to_string(observed) + " next step resources " +
+                summary.value_or("unavailable")).c_str());
+        }
+    }
+    auto action = session.take();
+    if (!action && !session.pending()) return;
+    if (action && action->action == PlayerAction::Status) {
+        api.consolePrint("%s\n", session.status().c_str());
+        return;
+    }
+    if (profile != &kProfile11 || !api.findClass || !api.executeCommand || !placementCodeMatches(memory, base))
+        return reply("Requires the verified retail 1.1 build and Meathook.");
+    if (session.blocked()) return reply("Previous restore uncertain. Reload the level first.");
+    if (session.expired(GetTickCount64())) {
+        return reply(session.placed() ? "Placement unconfirmed. Position may have changed." :
+            "Checkpoint still busy. No position change requested.");
+    }
+    const auto slot = action ? action->slot : session.pending();
+    const auto label = "Slot " + std::to_string(slot);
+    const bool saving = action && action->action == PlayerAction::Save;
+    auto* saved = session.get(slot);
+    if (!saving) session.input.clear("idle");
+    if (!saving && !saved) return reply(label + " is empty.");
+    const auto requestedAt = GetTickCount64();
+
+    if (!layoutMatches(lookup)) return reply("Unsupported player layout.");
+    if (session.dashWaitExpired(requestedAt))
+        return reply("Dash exit unconfirmed. No position change requested.");
+    if (!saving && action) session.beginLoad(slot, requestedAt);
+    PlayerState current;
+    LiveResources live;
+    auto readCurrent = [&] {
+        // The render thread briefly owns the checkpoint lock even while
+        // polling an empty queue. Defer a load, never a time-sensitive save.
+        if (!labAppAvailable()) {
+            reply("LAB Plus unavailable.");
+            return false;
+        }
+        if (!services.idle()) {
+            if (!gameplayVisible(memory, base, kProfile11)) reply("Resume gameplay first.");
+            else if (saving) reply("Checkpoint busy. Previous slot kept.");
+            return false;
+        }
+        const auto error = capture(memory, base, lookup, current, live, !saving && !session.placed());
+        if (!error.empty()) {
+            reply(error + (session.placed() ? " Position may have changed." : ""));
+            return false;
+        }
+        return true;
+    };
+    if (!readCurrent()) return;
+    if (saving) {
+        InputFrame frame;
+        if (inputLayoutMatches(lookup) && inputCodeMatches(memory, base) && frame.read(memory, base, current.life))
+            current.held = frame.capture();
+        // This optional observation is diagnostic only. Never apply partial
+        // animation data or seek the event queues on an unrelated graph.
+        auto& phase = current.handPhase;
+        if (handPhaseLayoutMatches(lookup)) {
+            phase = sampleHandPhase(memory, live.player, current.tick);
+            if (phase && clipLayoutMatches(lookup)) {
+                phase->clips = sampleHandClips(memory, live.player, current.tick, [&](uintptr_t animation) {
+                    return timerResourceName(memory, animation, lookup);
+                });
+                const auto check = sampleHandPhase(memory, live.player, current.tick);
+                if (!check || check->node != phase->node || check->start != phase->start ||
+                    check->updated != phase->updated || check->held != phase->held) phase.reset();
+            }
+            if (phase && selectionLayoutMatches(lookup)) {
+                const auto roster = readWeapons(memory, base, live.player, readTimerInventory(memory, live.player, lookup));
+                if (roster && roster->matches(*phase)) current.selection = roster->selected;
+            }
+#if defined(LABPLUS_STATE_MODULE)
+            if (phase) {
+                if (graphRouteLayoutMatches(lookup)) {
+                    phase->route = sampleRoute(memory, live.player + hands + 0xfa8,
+                        phase->node, phase->start, phase->updated);
+                }
+                if (idleLayoutMatches(lookup)) {
+                    phase->itemClips = idle_detail::sampleItemClips(memory, live.player, *phase,
+                        [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); });
+                }
+                current.blade = readBlade(memory, base, lookup, live.player, *phase);
+            }
+#endif
+            const auto clock = readGameTimerClock(memory, base, kProfile11, current.life.level, flame);
+            if (!clock.valid || clock.ticks != current.tick || !samePlayer(memory, base, current.life)) {
+                current.blade.reset();
+                phase.reset();
+                current.selection.reset();
+            }
+        }
+        current.world = sampleWorld(memory, base, lookup, current.life.level, current.tick);
+#if defined(LABPLUS_STATE_MODULE)
+        captureActorAnimations(memory, base, lookup, current, services, label);
+        if (current.world)
+            current.events = sampleEvents(memory, base, lookup, current.life.level, *current.world);
+#endif
+        const auto end = readGameTimerClock(memory, base, kProfile11, current.life.level, flame);
+        if (!end.valid || end.ticks != current.tick || !services.idle())
+            return reply("Simulation advanced during capture. Previous slot kept.");
+        if (!samePlayer(memory, base, current.life) || !session.store(slot, current))
+            return reply("Session mismatch. Previous slot kept.");
+        const bool requested = services.preview(slot, current.health, GetTickCount64());
+        services.log(("Player input: " + label + " saved=" +
+            (current.held ? current.held->describe() : "unavailable") + " " + frame.timing(current.tick)).c_str());
+#if defined(LABPLUS_STATE_MODULE)
+        services.log(("Player world: " + label + " " +
+            (current.world ? current.world->describe() : "unavailable")).c_str());
+        if (current.world) {
+            const auto count = std::count_if(current.world->details.begin(), current.world->details.end(),
+                [](const auto& d) { return d.kind == WorldKind::Actor && d.flags == aiMotionFlags; });
+            services.log(("Player motion: " + label + " captured=" + std::to_string(count) +
+                " queue=" + std::to_string(actorMotionCodeMatches(memory, base) ? actorQueueIndex(memory, base) : -1) +
+                " code=" + std::to_string(actorMotionCodeMatches(memory, base)) +
+                " layout=" + std::to_string(actorMotionLayoutMatches(lookup))).c_str());
+        }
+        services.log(("Player snapshot: " + label + " routes=" +
+            std::to_string(std::count_if(current.actorAnimations.begin(), current.actorAnimations.end(),
+                [](const auto& a) { return a.route.has_value(); })) + "/" +
+            std::to_string(current.actorAnimations.size()) + " hands=" +
+            std::to_string(phase && phase->route ? int(phase->route->nodes.size()) : -1) +
+            " item=" + std::to_string(phase && phase->itemClips ? int(phase->itemClips->leaves.size()) : -1) +
+            " events=" + (current.events ? current.events->describe() : "unavailable")).c_str());
+        if (!current.blade && phase && phase->node == 148)
+            services.log("Player blade: charge sample unavailable.");
+        if (current.blade) {
+            const auto& b = *current.blade;
+            services.log(("Player blade: " + label + " state=" + std::to_string(b.state) +
+                " charge=" + std::to_string(b.percent) + " ticks=" + std::to_string(b.duration) +
+                "/" + std::to_string(b.nominal) + " values=" + std::to_string(b.values.size()) +
+                " model=" + std::to_string(b.model ? b.model->leaves.size() : 0)).c_str());
+        }
+        services.log(("Player animation: " + label + " " +
+            (phase ? phase->describe() : "unavailable") +
+            (current.selection ? " primary=" + std::to_string(current.selection->primary) +
+                " previous=" + std::to_string(current.selection->previous) : " primary=unknown")).c_str());
+#endif
+        return reply(label + (current.world ? " saved (player, partial world). " : " saved (player only). ") +
+            current.resourceSummary() + (requested ? "" : " Preview unavailable."));
+    }
+    if (!saved->compatible(current)) return reply("Player, level, slot, ammo, abilities or upgrades changed. Restore refused.");
+    if (live.dashActive) {
+        if (!session.waitingForDash()) {
+            if (!saved->abilities || !saved->abilities->dash || !current.abilities ||
+                !dashExitLayoutMatches(lookup) || !dashExitCodeMatches(memory, base) ||
+                !labAppAvailable() || !samePlayer(memory, base, current.life) ||
+                !gameplayVisible(memory, base, kProfile11) ||
+                playerMotion(memory, live.player) == PlayerMotion::Unavailable ||
+                !live.abilitiesBound(memory, *current.abilities, true) ||
+                !requestDashExit(memory, base, live.dash.address))
+                return reply("Cannot verify dash exit. No position change requested.");
+            services.log(("Player state: " + label + " requested dash exit.").c_str());
+        }
+        if (!session.deferForDash(GetTickCount64())) return reply("Dash exit unconfirmed.");
+        return;
+    }
+    if (session.waitingForDash()) {
+        session.dashStopped();
+        services.log(("Player state: " + label + " dash exit confirmed.").c_str());
+    }
+    if (!saved->atPose(current)) {
+        const bool retry = session.placed();
+        if (!session.tryPlacement(GetTickCount64(), current.tick)) return;
+        float height = 0, clearance = 0;
+        if (!placementHeight(memory, base, height, clearance) || !labAppAvailable()) return reply("Cannot verify view height.");
+        const auto command = saved->viewCommand(height, clearance);
+        services.log(("Player state: " + label + (retry ? " retrying placement from " : " placing from ") +
+            current.resourceSummary() + " to " + saved->resourceSummary()).c_str());
+        api.executeCommand(command.c_str());
+        current = {};
+        if (!readCurrent()) return;
+        if (!saved->compatible(current)) return reply("Identity changed after placement. Position may have changed.");
+        if (!saved->atPose(current)) {
+            char info[256];
+            sprintf_s(info, "Player state: awaiting placement. Origin delta %.4f,%.4f,%.4f pitch/yaw delta %.4f,%.4f",
+                current.origin.x - saved->origin.x, current.origin.y - saved->origin.y,
+                current.origin.z - saved->origin.z, current.angles.x - saved->angles.x, current.angles.y - saved->angles.y);
+            services.log(info);
+        }
+    }
+    if (!saved->atPose(current)) return; // A buffered setviewpos may run next frame.
+    std::optional<ActorPlan> actors;
+    if (saved->world) {
+        const auto now = sampleWorld(memory, base, lookup, current.life.level, current.tick);
+        if (now) actors = planActorHealth(*saved->world, *now);
+#if defined(LABPLUS_STATE_MODULE)
+        if (now && saved->events) {
+            auto queue = sampleEvents(memory, base, lookup, current.life.level, *now);
+            services.log(("Player events: " + label + " before restore " +
+                (queue ? compareEvents(*saved->events, *queue) : "unavailable")).c_str());
+        }
+#endif
+        services.log(("Player world: " + label + " before player restore " +
+            (now ? compareWorld(*saved->world, *now).describe() : "unavailable")).c_str());
+    }
+    const auto target = saved->atTick(current.tick);
+    switch (apply(memory, base, current, target, live)) {
+    case WriteResult::Confirmed: {
+        session.recordApplied(slot, current.tick);
+        std::string scope = " (player only, world unchanged). ";
+#if defined(LABPLUS_STATE_MODULE)
+        bool actorsReady = false;
+#endif
+        if (actors) {
+            const auto outcome = restoreActors(memory, base, lookup, current, *actors);
+#if defined(LABPLUS_STATE_MODULE)
+            actorsReady = outcome == WriteResult::Confirmed;
+#endif
+            const auto count = std::to_string(actors->changes.size());
+            const auto skipped = std::to_string(actors->unmatched);
+            const auto detail = outcome == WriteResult::Confirmed ? "confirmed" :
+                outcome == WriteResult::Refused ? "refused" :
+                outcome == WriteResult::RolledBack ? "rolled back" : "uncertain";
+            services.log(("Player actors: " + label + " " + detail + " changes=" + count +
+                " unchanged=" + std::to_string(actors->unchanged) + " unmatched=" + skipped).c_str());
+            if (outcome == WriteResult::Uncertain)
+                return reply("Player applied. Enemy HP rollback uncertain. Reload the level before retrying.", true);
+            scope = " (player, partial world). Enemy HP " + std::string(detail) +
+                " for " + count + " changes, unmatched " + skipped + ". ";
+            if (outcome == WriteResult::Confirmed &&
+                !restoreActorMotion(memory, base, lookup, current, *actors, services, session, scope))
+                return reply("Player applied. AI movement uncertain. Reload the level before retrying.", true);
+        }
+#if defined(LABPLUS_STATE_MODULE)
+        if (actors) for (const auto& change : actors->changes) {
+            services.log(("Player actor: " + label + " index=" + std::to_string(change.identity.index) +
+                " current=" + std::to_string(change.before) + " saved=" + std::to_string(change.after)).c_str());
+        }
+        if (saved->selection) {
+            const auto prior = sampleHandPhase(memory, live.player, current.tick);
+            if (prior) services.log(("Player switch: " + label + " " + prior->describe()).c_str());
+        }
+#endif
+        auto selection = saved->selection
+            ? restoreSelection(memory, base, lookup, current, *saved->selection, saved->handPhase)
+            : SelectionResult::Unavailable;
+#if defined(LABPLUS_STATE_MODULE)
+        const bool resumeCharge = session.input.enabled() && saved->held &&
+            (saved->held->buttons & HeldActions::mod) && saved->blade && saved->handPhase && saved->selection &&
+            saved->selection->primary == saved->handPhase->held && windupSample(*saved->handPhase, *saved->blade) &&
+            windupServices(memory, base, lookup) && inputLayoutMatches(lookup) && inputCodeMatches(memory, base);
+        if (resumeCharge && selection == SelectionResult::Current)
+            selection = interruptCharge(memory, base, lookup, current, *saved, services);
+        if (!restoreAnimations(memory, base, lookup, current, *saved, session, services, actorsReady, selection))
+            return reply("Player applied. Animation rollback uncertain. Reload the level before retrying.", true);
+#endif
+        HudElements elements;
+        const bool found = hudLayoutMatches(lookup) && findHud(memory, base, live.player, elements);
+        const bool vitals = found && syncVitals(memory, base, lookup, target, elements, services);
+        const bool meters = found && syncMeters(memory, base, lookup, target, live, elements.display, services);
+        const bool abilityHud = found && syncAbilityHud(memory, base, lookup, target, elements, live);
+        const bool synced = target.ammo.empty() ||
+            (found && syncAmmoHud(memory, base, lookup, target, live, elements, services));
+        if (selection == SelectionResult::Instant || (selection == SelectionResult::Reset && !synced))
+            session.requestAmmoRefresh();
+        if (selection != SelectionResult::Uncertain && session.input.enabled()) {
+            if (inputLayoutMatches(lookup) && inputCodeMatches(memory, base)) session.input.begin(saved->held);
+            else session.input.clear("unsupported layout");
+#if defined(LABPLUS_STATE_MODULE)
+            if (resumeCharge && (session.input.active.buttons & HeldActions::mod) && !session.windup.slot &&
+                (selection == SelectionResult::Current || selection == SelectionResult::Instant ||
+                    selection == SelectionResult::Reset))
+                session.chargeEntry = {slot, current.tick, current.tick};
+#endif
+            services.log(("Player input: " + label + " " + session.input.status()).c_str());
+        }
+        return reply(label + " applied and read back" + scope + saved->resourceSummary() +
+            (saved->selection ? selectionMessage(selection) : "") +
+            (saved->support ? "" : " Legacy slot, no saved ledge position.") +
+            (saved->abilities ? "" : " Legacy slot, abilities unchanged.") +
+            (session.ammoRefreshPending() ? " Ammo HUD check pending." : synced ? "" : " Ammo HUD refresh unconfirmed.") +
+            (meters ? "" : " Equipment HUD refresh unconfirmed.") +
+            (vitals ? "" : " HP/armor HUD refresh unconfirmed.") +
+            (abilityHud ? "" : " Dash/Blood Punch HUD refresh unconfirmed."), selection == SelectionResult::Uncertain);
+    }
+    case WriteResult::Refused:
+        return reply("Values changed after placement. Only position may have changed.");
+    case WriteResult::RolledBack:
+        return reply("Restore failed. Scalar values rolled back. Position may have changed.");
+    case WriteResult::Uncertain:
+        return reply("Restore uncertain. Reload the level before retrying.", true);
+    }
+}
+}
+
+static void stepPlayerStates(const MeathookHudApi& api, PlayerStateSession& session,
+    const GameProfile* profile, bool available, const PlayerStateServices& services) {
+    using namespace player11;
+    try {
+        const bool local = profile == &kProfile11 && available;
+        const auto before = session.input.requested;
+        session.input.set(holdSwitch.poll(api, local));
+        if (before != session.input.requested) {
+            frameInput.retire();
+            services.log(("Player input: " + session.input.status()).c_str());
+        }
+        if (!session.active()) return;
+        if (!available || (session.lifetime() && !local)) {
+            frameInput.retire();
+            session.reset();
+            services.clear();
+            return;
+        }
+        player11::run(api, session, profile, services);
+        auto& input = session.input;
+        if (!input.active.buttons) return;
+        const auto* life = session.lifetime();
+        const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        const WallMemory memory;
+        if (!local || !input.enabled() || !life || session.blocked() || session.pending() ||
+            !labAppAvailable() || !samePlayer(memory, base, *life) ||
+            playerMotion(memory, life->player) == player11::PlayerMotion::Unavailable ||
+            !frameInput.arm(memory, base, *life, input.active, input.first)) {
+            input.clear("unavailable");
+            services.log(("Player input: " + input.status()).c_str());
+        }
+    } catch (const std::exception& error) {
+        frameInput.retire();
+        session.finish("State operation interrupted.", true);
+        api.consolePrint("Player state stopped: %s\n", error.what());
+    }
+}
+
+#if !defined(LABPLUS_STATE_MODULE)
+static const PlayerStateServices playerStateServices{
+    [] { return practiceLiveBridge.idleForPlayerState(); },
+    [](unsigned slot, float health, uint64_t now) {
+#if defined(LABPLUS_STATE_NO_GRAPHICS)
+        return statePreview::publisher().request(slot, health, now, false);
+#else
+        return statePreview::publisher().request(slot, health, now);
+#endif
+    },
+    [] { statePreview::publisher().reset(); },
+    note
+};
+#endif
+
+#if !defined(LABPLUS_STATE_HOST)
+static void pollPlayerStates(const MeathookHudApi& api, PlayerStateSession& session,
+    const GameProfile* profile, bool available) {
+#if defined(LABPLUS_STATE_MODULE)
+    // The development module never registers engine callbacks of its own.
+    (void)api;
+    (void)session;
+    (void)profile;
+    (void)available;
+#else
+    stepPlayerStates(api, session, profile, available, playerStateServices);
+#endif
+}
+#endif

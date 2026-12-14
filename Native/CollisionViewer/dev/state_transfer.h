@@ -1,0 +1,360 @@
+#pragma once
+
+#include "../src/player_state.h"
+#include "state_plugin_api.h"
+#include "state_world_transfer.h"
+#include <cstring>
+
+namespace devStates {
+// A private same-process handoff. No STL storage, handles or callbacks cross
+// module boundaries. Object addresses in PlayerLifetime are equality guards.
+class Transfer {
+    unsigned char* output;
+    const unsigned char* input;
+    uint32_t capacity;
+    uint32_t used = 0;
+    bool valid = true;
+    WorldTransfer worlds;
+
+    void bytes(void* value, uint32_t size) {
+        if (!valid || size > capacity - used) {
+            valid = false;
+            return;
+        }
+        if (input) std::memcpy(value, input + used, size);
+        else std::memcpy(output + used, value, size);
+        used += size;
+    }
+
+    template<class T>
+    void field(T& value) {
+        static_assert(std::is_arithmetic_v<T> || std::is_same_v<T, Vec3>);
+        bytes(&value, sizeof(value));
+    }
+    void field(bool& value) {
+        uint8_t flag = value ? 1 : 0;
+        field(flag);
+        if (flag > 1) valid = false;
+        value = flag != 0;
+    }
+    void field(std::string& value) {
+        if (value.size() > 512) {
+            valid = false;
+            return;
+        }
+        auto size = static_cast<uint32_t>(value.size());
+        field(size);
+        if (!valid || size > 512) {
+            valid = false;
+            return;
+        }
+        if (input) value.resize(size);
+        if (size) bytes(value.data(), size);
+    }
+    template<class... T>
+    void fields(T&... values) { (field(values), ...); }
+
+    void events(player11::AnimEventSample& sample) {
+        fields(sample.cursor, sample.processed, sample.built, sample.local, sample.ignoreEventTime);
+    }
+
+    bool clips(player11::HandClips& set) {
+        auto count = static_cast<uint32_t>(set.leaves.size());
+        fields(set.blending, set.interrupted, count);
+        if (!valid || !count || count > player11::HandClips::limit) return false;
+        if (input) set.leaves.resize(count);
+        for (auto& clip : set.leaves) {
+            fields(clip.path, clip.name, clip.start, clip.ticksPerSecond, clip.weight,
+                clip.scales[0], clip.scales[1], clip.scales[2], clip.fraction, clip.rate,
+                clip.lastEventFrame, clip.frames, clip.fps, clip.wrap, clip.counter);
+        }
+        return valid;
+    }
+
+    bool world(PlayerState& s) {
+        bool present = bool(s.world);
+        field(present);
+        if (!valid || !present) return valid;
+        auto tick = s.world ? s.world->tick : int64_t{};
+        auto size = s.world ? s.world->capacity : 0u;
+        auto entities = s.world ? static_cast<uint32_t>(s.world->entities.size()) : 0u;
+        auto details = s.world ? static_cast<uint32_t>(s.world->details.size()) : 0u;
+        fields(tick, size, entities, details);
+        if (!valid || tick != s.tick) return false;
+        auto byte = [&](uint8_t& value) { field(value); return valid; };
+        if (!input) return worlds.write(*s.world, byte);
+        auto frame = std::make_shared<player11::WorldFrame>();
+        frame->tick = tick;
+        frame->capacity = size;
+        if (!worlds.read(*frame, entities, details, byte)) return false;
+        s.world = std::move(frame);
+        return true;
+    }
+
+    bool actors(PlayerState& s) {
+        auto count = static_cast<uint32_t>(s.actorAnimations.size());
+        field(count);
+        if (!valid || count > player11::ActorAnimation::limit || (count && !s.world)) return false;
+        if (input) s.actorAnimations.resize(count);
+        for (auto& actor : s.actorAnimations) {
+            fields(actor.index, actor.node, actor.previous, actor.start, actor.updated, actor.pending);
+            events(actor.events);
+            if (!clips(actor.clips)) return false;
+            // Each leaf has exactly one sync record, in the same order.
+            if (input) actor.sync.resize(actor.clips.leaves.size());
+            if (actor.sync.size() != actor.clips.leaves.size()) return false;
+            for (auto& sync : actor.sync) fields(sync.data, sync.group, sync.flags);
+        }
+        return valid;
+    }
+
+    bool charge(PlayerState& s) {
+        bool present = bool(s.blade);
+        field(present);
+        if (!valid || !present) return valid;
+        if (!s.handPhase) return false;
+        if (input) s.blade.emplace();
+        auto& b = *s.blade;
+        bool model = bool(b.model);
+        auto count = static_cast<uint32_t>(b.values.size());
+        fields(b.token, b.mode, b.count, b.state, b.previous, b.percent, b.last, b.discharge, b.trigger,
+            b.start, b.duration, b.lastDuration, b.nominal, b.once, b.playing, b.fx, count);
+        if (!valid || count > player11::BladeCharge::limit) return false;
+        if (input) b.values.resize(count);
+        for (auto& v : b.values) field(v);
+        field(model);
+        if (model) {
+            if (input) b.model.emplace();
+            if (!clips(*b.model)) return false;
+        }
+        return valid;
+    }
+
+    bool route(std::optional<player11::AnimationRoute>& value) {
+        bool present = bool(value);
+        field(present);
+        if (!valid || !present) return valid;
+        if (input) value.emplace();
+        auto& r = *value;
+        auto nodes = uint8_t(r.nodes.size());
+        auto actions = uint8_t(r.events.size());
+        fields(r.index, r.edgeNode, r.edge, r.destWeb, r.destState, r.viaWeb, r.viaState,
+            r.startFrame, r.interruptPath, r.interruptBlend, r.blendEvents, nodes, actions);
+        if (!valid || nodes > 32 || actions > 11) return false;
+        if (input) {
+            r.nodes.resize(nodes);
+            r.events.resize(actions);
+        }
+        for (auto& index : r.nodes) field(index);
+        for (auto& e : r.events) fields(e.slot, e.subWeb, e.state, e.viaWeb, e.viaState, e.number, e.priority);
+        return valid;
+    }
+
+    bool timeline(PlayerState& s) {
+        if (s.handPhase) {
+            auto& h = *s.handPhase;
+            if (!route(h.route)) return false;
+            bool item = bool(h.itemClips);
+            field(item);
+            if (item) {
+                if (input) h.itemClips.emplace();
+                if (!clips(*h.itemClips)) return false;
+            }
+        }
+        for (auto& actor : s.actorAnimations) if (!route(actor.route)) return false;
+        bool queued = bool(s.events);
+        field(queued);
+        if (!valid || !queued) return valid;
+        if (!s.world) return false;
+        if (input) s.events.emplace();
+        auto& entries = s.events->entries;
+        auto count = uint16_t(entries.size());
+        field(count);
+        if (!valid || count > player11::EventQueue::limit) return false;
+        if (input) entries.resize(count);
+        for (auto& e : entries) fields(e.serial, e.remaining, e.receiver, e.definition, e.arguments);
+        return valid;
+    }
+
+    static bool hasTimeline(const PlayerState& s) {
+        return s.events || (s.handPhase && (s.handPhase->route || s.handPhase->itemClips)) ||
+            std::any_of(s.actorAnimations.begin(), s.actorAnimations.end(),
+                [](const auto& a) { return a.route.has_value(); });
+    }
+
+    bool player(PlayerState& s, uint32_t schema) {
+        auto& life = s.life;
+        fields(life.level.map, life.level.world, life.level.name, life.player, life.record, life.user,
+            life.id, life.generation, life.respawns, life.spawned, life.campaignSlot);
+        fields(s.tick, s.origin, s.angles, s.velocity, s.nonPushed, s.relativeVelocity, s.acceleration,
+            s.previousVelocity, s.previousRelative, s.previousNonPushed, s.playerPrevious);
+        fields(s.jumps, s.usedJump, s.usedDouble, s.extra, s.shape, s.needsRelease,
+            s.lastJump, s.lastDouble, s.lastGround, s.health, s.armor, s.maxHealth, s.maxArmor,
+            s.launcher, s.flame);
+        for (auto& gear : s.equipment) {
+            fields(gear.owned, gear.charges, gear.start, gear.duration, gear.recharge, gear.reuse);
+        }
+        auto count = static_cast<uint32_t>(s.ammo.size());
+        field(count);
+        if (!valid || count > 32) return false;
+        if (input) s.ammo.resize(count);
+        for (auto& ammo : s.ammo) fields(ammo.pool, ammo.token, ammo.capacity, ammo.extra, ammo.count);
+        if (schema >= 2) {
+            bool hasSupport = s.support.has_value();
+            field(hasSupport);
+            if (hasSupport) {
+                if (input) s.support.emplace();
+                fields(s.support->lastOnGround, s.support->groundPlane);
+            }
+        }
+        if (schema >= 3) {
+            bool known = s.abilities.has_value();
+            field(known);
+            if (known) {
+                if (input) s.abilities.emplace();
+                auto& a = *s.abilities;
+                bool dash = a.dash.has_value(), punch = a.punch.has_value(), sword = a.crucible.has_value();
+                fields(dash, punch, sword);
+                if (dash) {
+                    if (input) a.dash.emplace();
+                    auto& d = *a.dash;
+                    fields(d.token, d.pips, d.maximum, d.current, d.previous, d.lastUpdate, d.lastRegen, d.delay,
+                        d.pause, d.remaining, d.paused, d.refresh, d.fromEmpty, d.start, d.control, d.regenStart,
+                        d.next, d.lastDelay);
+                }
+                if (punch) {
+                    if (input) a.punch.emplace();
+                    auto& p = *a.punch;
+                    fields(p.token, p.charge, p.upgraded, p.lastUsed);
+                }
+                if (sword) {
+                    if (input) a.crucible.emplace();
+                    auto& c = *a.crucible;
+                    fields(c.token, c.current, c.previous, c.maximum, c.pips);
+                }
+                if (dash) {
+                    // In v3 the timer was present without the normal gain lock.
+                    // Reconstruct only old slots. New slots carry the actual bit.
+                    if (schema >= 4) field(a.dash->gainDisabled);
+                    else if (input) a.dash->gainDisabled = a.dash->remaining > 0;
+                }
+            }
+        }
+        if (schema >= 5) {
+            bool sampled = s.handPhase.has_value();
+            field(sampled);
+            if (sampled) {
+                if (input) s.handPhase.emplace();
+                auto& p = *s.handPhase;
+                fields(p.sampled, p.start, p.updated, p.node, p.previous, p.pathIndex, p.pathSize,
+                    p.held, p.switching, p.queued);
+                events(p.handsEvents);
+                events(p.itemEvents);
+                if (p.sampled != s.tick) return false;
+                if (schema >= 6) {
+                    bool hasClips = p.clips.has_value();
+                    field(hasClips);
+                    if (hasClips) {
+                        if (input) p.clips.emplace();
+                        if (!clips(*p.clips)) return false;
+                    }
+                }
+            }
+        }
+        if (schema >= 7) {
+            bool selected = s.selection.has_value();
+            field(selected);
+            if (selected) {
+                if (input) s.selection.emplace();
+                fields(s.selection->primary, s.selection->previous);
+                if (!s.selection->valid()) return false;
+            }
+        }
+        if (schema >= 8 && !world(s)) return false;
+        if (schema >= 9 && !actors(s)) return false;
+        if (schema >= 10 && !charge(s)) return false;
+        if (schema >= 11 && !timeline(s)) return false;
+        if (schema >= 12) {
+            bool sampled = s.held.has_value();
+            field(sampled);
+            if (sampled) {
+                if (input) s.held.emplace();
+                field(s.held->buttons);
+            }
+        }
+        return valid && s.valid();
+    }
+
+    Transfer(unsigned char* out, const unsigned char* in, uint32_t n) :
+        output(out), input(in), capacity(n) {}
+
+public:
+    static bool save(const PlayerStateSession& session, unsigned char* out, uint32_t n, uint32_t* length) {
+        if (!out || !length || n > maxTransferBytes || session.pending() || session.hasRequest()) return false;
+        Transfer transfer(out, nullptr, n);
+        // Keep the oldest lossless format. Older modules must refuse
+        // transfers that would discard newer fields, including actor animations.
+        uint32_t schema = 1;
+        for (unsigned index = 1; index <= 10; ++index) {
+            const auto* slot = session.get(index);
+            if (!slot) continue;
+            if (slot->held) {
+                schema = 12;
+                break;
+            }
+            if (hasTimeline(*slot)) schema = 11;
+            if (slot->blade && schema < 10) schema = 10;
+            if (!slot->actorAnimations.empty() && schema < 9) schema = 9;
+            if (slot->world && schema < 8) schema = 8;
+            if (slot->selection && schema < 7) schema = 7;
+            if (slot->handPhase && slot->handPhase->clips && schema < 6) schema = 6;
+            if (slot->handPhase && schema < 5) schema = 5;
+            if (slot->abilities && slot->abilities->dash && schema < 4) schema = 4;
+            if (slot->abilities && schema < 3) schema = 3;
+            if (slot->support && schema < 2) schema = 2;
+        }
+        bool blocked = session.blocked();
+        transfer.fields(schema, blocked);
+        for (unsigned index = 1; index <= 10; ++index) {
+            const auto* slot = session.get(index);
+            bool filled = slot != nullptr;
+            transfer.field(filled);
+            if (!transfer.valid) return false;
+            if (slot) {
+                auto copy = *slot;
+                if (!transfer.player(copy, schema)) return false;
+            }
+        }
+        *length = transfer.used;
+        return transfer.valid;
+    }
+
+    // Only called on a fresh module. The host discards a candidate on failure.
+    static bool restore(PlayerStateSession& session, const unsigned char* in, uint32_t n) {
+        if (!in || !n || n > maxTransferBytes || session.active() || session.blocked()) return false;
+        Transfer transfer(nullptr, in, n);
+        uint32_t schema = 0;
+        bool blocked = false;
+        transfer.fields(schema, blocked);
+        if (!transfer.valid || (schema < 1 || schema > 12)) return false;
+        std::array<std::optional<PlayerState>, 10> slots{};
+        const PlayerLifetime* owner = nullptr;
+        for (auto& state : slots) {
+            bool filled = false;
+            transfer.field(filled);
+            if (!transfer.valid) return false;
+            if (filled) {
+                auto& slot = state.emplace();
+                if (!transfer.player(slot, schema) || (owner && !(*owner == slot.life))) return false;
+                owner = &slot.life;
+            }
+        }
+        if (transfer.used != n) return false;
+        for (unsigned i = 0; i < slots.size(); ++i) {
+            if (slots[i] && !session.store(i + 1, *slots[i])) return false;
+        }
+        session.finish("Development module updated.", blocked);
+        return true;
+    }
+};
+}

@@ -2,6 +2,7 @@
 #include "viewer_settings_parser.h"
 #include "labplus_cvar_definitions.h"
 #include "ai_freeze_switch.h"
+#include "player_state.h"
 #include <bcrypt.h>
 #pragma comment(lib,"bcrypt.lib")
 static void printActiveEncounters(const MeathookHudApi& api);
@@ -9,6 +10,8 @@ static void runAiFreezeCommand(const MeathookHudApi& api, const std::vector<std:
 static void pollAiFreeze(const MeathookHudApi& api, const GameProfile& profile, bool available);
 static void queueAiFreezeRequest(int value);
 static AiFreezeSwitchFeedback aiFreezeSwitchFeedback();
+static void pollPlayerStates(const MeathookHudApi& api, PlayerStateSession& session,
+    const GameProfile* profile, bool available);
 
 struct LabCommandDefinition { const char* name; const char* usage; bool legacy=false; };
 static constexpr LabCommandDefinition labCommandDefinitions[]{
@@ -17,6 +20,10 @@ static constexpr LabCommandDefinition labCommandDefinitions[]{
     {"labplus_encounters_list","List active encounter managers with reference names"},
     {"labplus_debughud_scale","[0.5..3] - query or set DebugHUD text scale"},
     {"labplus_load_last_save","Reload the last successfully loaded LAB Plus archive for the current account, patch and campaign"},
+    {"labplus_state_select","<1..10> | next | prev - select the active player slot (starts at 1, wraps, no save or load)"},
+    {"labplus_state_save","<1..10> | active - store player movement, health, armor, ammo and equipment in RAM (1.1 campaign only, world unchanged)"},
+    {"labplus_state_load","<1..10> | active - restore the player on the same loaded map (1.1 campaign only, world unchanged)"},
+    {"labplus_state_status","Show active and occupied player slots and last operation for this session"},
     {"labplus_enemies","0|1 - living enemies and health HUD",true},
     {"labplus_enemy_hp_bars","0|1 - world enemy health bars",true},
     {"labplus_position","0|1 - player coordinates in debug HUD",true},
@@ -73,6 +80,8 @@ static bool validLabArguments(const std::vector<std::string>& input) {
     auto args=normalizeLabArguments(input);
     if(args.empty()) return false;
     const std::string& command=args[0];
+    if(command=="labplus_state_select") return args.size()==2 && selectedPlayerSlot(args[1],1)!=0;
+    if(isPlayerStateAction(command)) return bool(parsePlayerStateAction(args));
     if(command=="labplus_ai_freeze_status") return args.size()==1;
     if(command=="labplus_ai_freeze") return args.size()==1 || (args.size()==2 && (args[1]=="0" || args[1]=="1"));
     if(command=="labplus_debughud_scale") {
@@ -164,6 +173,7 @@ static LabCommandSystem resolveLabCommandSystem(const WallMemory& memory,uintptr
 }
 #include "labplus_cvars.h"
 #include "ai_freeze_switch_cvar.h"
+#include "player_state_hold_cvar.h"
 
 // Use the same names for engine completion and execution. Unsupported cvar
 // constructors never run: those profiles expose ordinary settings commands.
@@ -236,6 +246,37 @@ static bool printLabTriggerQuery(const MeathookHudApi& api,const std::vector<std
     return true;
 }
 
+class PlayerSlotNavigation {
+    std::atomic<unsigned> selected{1};
+    std::atomic<uint64_t> noticeUntil{0};
+    unsigned shown = 0;
+public:
+    unsigned active() const { return selected.load(); }
+    unsigned select(const std::string& text, uint64_t now) {
+        const auto slot = selectedPlayerSlot(text, active());
+        if (slot) {
+            selected.store(slot);
+            noticeUntil.store(now + 1800);
+        }
+        return slot;
+    }
+    void frame(const MeathookHudApi* api, bool available, uint64_t now) {
+        if (!available) {
+            selected.store(1);
+            noticeUntil.store(0);
+        }
+        const unsigned desired = now < noticeUntil.load() ? active() : 0;
+        if (shown == desired) return;
+        shown = desired;
+        if (!desired) {
+            debugHudStack().clear(DebugHudBlock::StateSlot);
+            return;
+        }
+        const std::array<std::string, 1> rows{"Player state  " + std::to_string(desired) + " / 10"};
+        debugHudStack().publish(DebugHudBlock::StateSlot, api, rows, debugHudRowHeight, debugHudFontScale, 0xff70deffu);
+    }
+};
+
 class LabConsole {
     const MeathookHudApi* api=nullptr;
     bool callbackRegistered=false,commandsRegistered=false,registrationBlocked=false,reportedUnavailable=false;
@@ -244,6 +285,8 @@ class LabConsole {
     LabCommandSystem commandSystem;
     LabCvarBridge cvars;
     TransientAiFreezeCvar freezeSwitch;
+    PlayerStateSession playerStates;
+    PlayerSlotNavigation navigation;
     ULONGLONG freezeSwitchRetryAt=0;
     bool settingsAsCommands=false;
     std::mutex saveMutex;
@@ -314,7 +357,25 @@ class LabConsole {
         if(printLabSettingQuery(*self->api,args,(researchDirectory()/L"viewer.ini").wstring())) return;
         if(printLabTriggerQuery(*self->api,args,(researchDirectory()/L"viewer.ini").wstring())) return;
         args=normalizeLabArguments(args);
-        if(args[0]=="labplus_ai_freeze_status") {
+        if (args[0] == "labplus_state_select") {
+            if (currentGameProfile() != &kProfile11) {
+                self->api->consolePrint("%s", "Player states require game 1.1.\n");
+                return;
+            }
+            const auto slot = self->navigation.select(args[1], GetTickCount64());
+            self->api->consolePrint("Active player slot %u / 10\n", slot);
+        }
+        else if (isPlayerStateAction(args[0])) {
+            const auto slot = self->navigation.active();
+            const auto request = parsePlayerStateAction(args, slot);
+            if (request) {
+                const bool accepted = self->playerStates.request(*request);
+                if (accepted && request->action == PlayerAction::Status)
+                    self->api->consolePrint("Active player slot %u / 10\n", slot);
+                self->api->consolePrint("%s", accepted ? "Player state request queued.\n" : "Player state operation busy.\n");
+            }
+        }
+        else if(args[0]=="labplus_ai_freeze_status") {
             const auto status=self->freezeSwitch.status();
             self->api->consolePrint("labplus_ai_freeze: %s\n",status.c_str());
             runAiFreezeCommand(*self->api,args);
@@ -330,13 +391,18 @@ class LabConsole {
         else if(args[0]=="labplus_encounters"&&args.size()==1) { printActiveEncounters(*self->api); }
         else if(args[0]=="labplus_help") {
             printLabCommandList(*self->api,self->settingsAsCommands||self->cvars.ready(),!self->settingsAsCommands,self->freezeSwitch.ready());
+            if (player11::holdSwitch.registered())
+                self->api->consolePrint("%s : %s [0..1]\n", player11::holdName, player11::holdHelp);
         } else self->api->consolePrint("%s",sendLabRequest(args)?"labplus_: request sent to LAB Plus.\n":"labplus_: LAB Plus is unavailable or busy; retry.\n");
     }
     void frame() {
         bool available=labAppAvailable();
         auto saveReply=pollSaveCommand(available);
         if(!saveReply.empty()) api->consolePrint("labplus_load_last_save: %s\n",saveReply.c_str());
-        const auto* profile=currentGameProfile(); if(!profile) return;
+        const auto* profile=currentGameProfile();
+        navigation.frame(api, available && profile == &kProfile11, GetTickCount64());
+        pollPlayerStates(*api, playerStates, profile, available);
+        if (!profile) return;
         freezeSwitch.poll(*api,available);
         pollAiFreeze(*api,*profile,available);
         freezeSwitch.feedback(*api,aiFreezeSwitchFeedback(),available);

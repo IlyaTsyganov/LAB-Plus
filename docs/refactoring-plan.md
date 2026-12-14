@@ -4,6 +4,14 @@ The goal is readable components with clear ownership, a reproducible build and a
 contributor workflow that does not depend on chat history. Work stays on branches;
 merging into `main` and publishing a release require a separate decision.
 
+## Practice save states
+
+The experimental branch `codex/practice-save-states` starts at `a5cbc6e` on
+`codex/refactored-experimental`. See the [handoff and backlog](save-states-handoff.ru.md)
+and [1.1 test record](save-states-plan.ru.md). Player restoration works in
+part of the campaign. Full world, animation and audio restoration are open.
+This branch has no release or merge approval.
+
 ## Completed preparation
 
 | Change | Evidence |

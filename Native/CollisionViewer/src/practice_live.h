@@ -238,6 +238,11 @@ class PracticeLiveBridge {
         out.close(); if(out) MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING);
     }
 public:
+    bool idleForPlayerState() {
+        std::unique_lock<std::mutex> lock(work, std::try_to_lock);
+        return lock.owns_lock() && !loading && token.empty();
+    }
+
     void update(const GameProfile* profile,bool engineFrame=true) {
         // Never block presentation waiting for an engine callback (or vice
         // versa). Separate clocks prevent render polling from starving a load.

@@ -19,6 +19,7 @@ internal sealed partial class MainForm
         canLaunch = _launchButton.Enabled, launchStatus = _launchStatus, preview = _preview,
         appearances = new { shots = _settings.ShotAppearance, world = _settings.WorldAppearance, triggers = _settings.TriggerAppearance, walls = _settings.WallAppearance, inspector = _settings.InspectorAppearance },
         lab = _hudStore.Snapshot(), labFeatures = _hudMonitor.Features, labStatus = _hudMonitor.Status,
+        playerStates = _page == "Saves" ? _practiceSaves?.PlayerStates : null,
         saves = _practiceSaves is null ? null : project(_practiceSaves.Controls)
     };
 

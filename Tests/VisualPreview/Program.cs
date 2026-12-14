@@ -173,6 +173,61 @@ internal static class Program
         main.FormClosed+=(_,_)=>context.ExitThread();main.Show();
         Application.Run(context);WorkspaceWindows.Shutdown();return exit;
     }
+    private static async Task PlayerGalleryPreview(MainForm main, PracticeSaveForm form, string output)
+    {
+        using var map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateNew(
+            $@"Local\LABPlus.PlayerStates.1.{Environment.ProcessId}", LabPlus.Game.PlayerStateGallery.Capacity);
+        using var view = map.CreateViewAccessor();
+        view.Write(4, 0x3153504c);
+        view.Write(8, 42L);
+        var colors = new[] { 0xff225577u, 0xff882811u, 0xff496330u };
+        for (int i = 0; i < 3; i++)
+        {
+            int offset = 16 + i * LabPlus.Game.PlayerStateGallery.SlotBytes;
+            view.Write(offset, 1L + i);
+            view.Write(offset + 8, i == 2 ? 0 : 1);
+            view.Write(offset + 12, 100f - i * 12);
+            var pixels = Enumerable.Repeat(colors[i], 384 * 216).ToArray();
+            view.WriteArray(offset + 16, pixels, 0, pixels.Length);
+        }
+        view.Write(0, 2);
+        async Task Refresh(string condition)
+        {
+            form.SetRuntimePolling(false);
+            form.SetRuntimePolling(true);
+            var deadline = Environment.TickCount64 + 5000;
+            do
+            {
+                main.Workspace!.Publish(true);
+                await Task.Delay(50);
+                if (JsonSerializer.Deserialize<bool>(await Script(main, condition))) return;
+            } while (Environment.TickCount64 < deadline);
+            throw new Exception("Player state preview did not settle");
+        }
+        await Refresh("""
+            document.querySelectorAll('#player-states figure').length === 3 &&
+            document.querySelectorAll('#player-states img').length === 2 &&
+            [...document.querySelectorAll('#player-states img')].every(i => i.naturalWidth === 384) &&
+            document.querySelector('#player-states').innerText.includes('Slot 3')
+            """);
+        await Capture(main, output, "player-states");
+        await Refresh("""
+            (() => {
+              const zoom = document.querySelector('#player-states button');
+              if (!zoom) return false;
+              zoom.click();
+              const expanded = zoom.getAttribute('aria-expanded') === 'true' &&
+                zoom.offsetWidth > document.querySelectorAll('#player-states img')[1].offsetWidth;
+              zoom.click();
+              return expanded && zoom.getAttribute('aria-expanded') === 'false';
+            })()
+            """);
+        view.Write(4, 0);
+        view.Write(0, 4);
+        await Refresh("document.querySelector('#player-states').hidden && !document.querySelector('#player-states img')");
+        Console.WriteLine("PASS: Saves gallery with two images, an unavailable frame and cleanup.");
+    }
+
     private static async Task SaveWorkflow(MainForm main, string data, string output)
     {
         string remote = Path.Combine(data, "Steam", "userdata", "10001", "782330", "remote"); Directory.CreateDirectory(remote);
@@ -215,6 +270,7 @@ internal static class Program
         if (Field<UiInput>("_folder").Text.Length != 0 || Field<UiAction>("_save").Enabled || Field<UiAction>("_load").Enabled) throw new Exception("First-run Saves source must be empty and blocked");
         await Script(main, "document.querySelector('[data-screen=Saves]').click()"); await Settle(main);
         await Capture(main, output, "saves-first-run");
+        await PlayerGalleryPreview(main, form, output);
         if (!Field<UiText>("_sourceNotice").Text.Contains("not selected") || !Field<UiText>("_cloudNotice").Text.Contains("not checked")) throw new Exception("Saves must explain each missing prerequisite");
         typeof(PracticeSaveForm).GetMethod("UseSource", flags)!.Invoke(form, [remote]);
         using (var reopened = new PracticeSaveForm(data, vault: vault, gameProcess: () => 0))

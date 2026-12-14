@@ -117,6 +117,66 @@ not claim engine `toggle` support. A foreign same-name cvar is never adopted or
 written. The new toggle/bind round trip still needs gameplay acceptance; the
 earlier user-confirmed retail 1.1 result exercised the explicit v3 ON/OFF command.
 
+## Player state actions
+
+For an offline retail 1.1 main campaign mission launched through LAB Plus,
+use an expendable campaign slot. The game can still autosave normally.
+Use free keys for the following example and close the console before saving.
+
+```text
+bind F5 "labplus_state_save active"
+bind F9 "labplus_state_load active"
+bind F6 "labplus_state_select next"
+bind F10 "labplus_state_select prev"
+labplus_state_status
+```
+
+The selected slot starts at 1. Next and previous wrap between 1 and 10.
+The visible debug HUD briefly shows the selection. To use just two keys, skip both selection
+binds and enter e.g. `labplus_state_select 4` in the console when needed.
+Selection only moves the cursor. It never saves, loads or changes preferences.
+Numbered commands such as `labplus_state_save 1` and `labplus_state_load 1`
+ignore the cursor. An active command uses the slot selected when the command
+is issued. During rapid loads, only the most recent waiting load is retained.
+An in-progress placement finishes before the next load starts. Save and status
+requests report busy during a load and cannot replace a queued load. A load
+also cannot replace a save or status request. Loading a compatible slot
+mid-dash immediately requests the normal dash exit. Placement starts as
+soon as the game confirms the exit. Without confirmation within 100 ms,
+the load stops before placement. This check is part of the 250 ms budget.
+The latest load before placement selects the slot without extending either
+deadline. Saving mid-dash is unavailable.
+Status takes no arguments and reports the active slot, occupied slots,
+requested input mode, held actions and last result. Save, load and select
+without an argument only show usage.
+
+`labplus_state_hold` is a session-only native BOOL for retail 1.1. The
+factory default is **0**, which leaves input live. The bare name queries it.
+Use `labplus_state_hold 1` to resume held actions on the next load,
+`labplus_state_hold 0` to let go, or `toggle labplus_state_hold` to switch.
+No binding is needed. There is no command fallback or saved preference.
+New snapshots capture the logical actions in either mode. Legacy snapshots
+with no input sample cannot start a hold.
+
+Live presses take over the corresponding actions independently. To release
+an action, press and release it. Real movement on the same axis takes over
+that axis. Pausing, losing focus, blocked input, a different load, a
+module swap or loss of the session cancels the hold. Movement, jump,
+crouch, sprint, attacks, weapon mod and zoom are eligible. Dash, raw
+keys, camera deltas and slot binds are excluded. Check `labplus_state_status`
+for confirmation. Restoring an action does not guarantee its animation phase.
+
+The Saves tab shows available screenshots. A missing picture does not block a
+load. Slots expire with the player, map or companion session. Loading restores
+player position, look, velocity and its recent history, jumps, health, armor,
+shared ammunition pools, fuel, equipment cooldowns, dash recharge, Blood Punch
+and Crucible charges. Wait for the dash movement to finish before saving.
+Slots from older development modules retain only their original fields.
+The inventory must still have the same owned pools and capacities. Enemies,
+equipped weapons, pickups and mission progress continue. The native log includes
+the saved counts, confirmed values and velocity, jump count and contact on the next step.
+A failed restore may already have moved the player.
+
 ## Recording actions
 
 `labplus_recording_start` starts/resumes recording and `labplus_recording_stop`

@@ -84,6 +84,60 @@
       '<p class="lr-small">Highlight the volume under the crosshair.<br>HUD details require compatible meathook.</p></div></section></div>';
   }
 
+  function renderPlayerStates(slots) {
+    const gallery = document.getElementById('player-states');
+    const previous = gallery.cards;
+    if (previous && previous.length === slots.length && slots.every((slot, index) => {
+      const old = previous[index];
+      return slot.slot === old.slot && slot.revision === old.revision &&
+        slot.health === old.health && slot.picture === old.picture;
+    })) return;
+    gallery.cards = slots;
+    gallery.hidden = slots.length === 0;
+    content.querySelector('.lr-subtitle').textContent = gallery.hidden
+      ? 'Checkpoint library' : 'Player states and checkpoints';
+    document.getElementById('checkpoint-heading').hidden = gallery.hidden;
+    gallery.replaceChildren();
+    if (gallery.hidden) return;
+    const heading = document.createElement('h3');
+    heading.className = 'lr-panel-title';
+    heading.textContent = 'Player states / current level';
+    const note = document.createElement('p');
+    note.className = 'lr-small';
+    note.textContent = 'Use labplus_state_load with a number or active in game. Enemies and the level stay unchanged.';
+    const grid = document.createElement('div');
+    grid.className = 'player-state-grid';
+    for (const slot of slots) {
+      const card = document.createElement('figure');
+      const caption = document.createElement('figcaption');
+      caption.textContent = 'Slot ' + slot.slot + '  /  ' + slot.health + ' HP';
+      if (slot.picture) {
+        const image = document.createElement('img');
+        image.src = slot.picture;
+        image.alt = 'View saved in slot ' + slot.slot;
+        const zoom = document.createElement('button');
+        zoom.type = 'button';
+        zoom.setAttribute('aria-label', 'Enlarge preview for slot ' + slot.slot);
+        zoom.setAttribute('aria-expanded', 'false');
+        zoom.addEventListener('click', () => {
+          const large = card.classList.toggle('expanded');
+          zoom.setAttribute('aria-expanded', String(large));
+          zoom.setAttribute('aria-label', (large ? 'Shrink' : 'Enlarge') + ' preview for slot ' + slot.slot);
+          zoom.scrollIntoView({block: 'nearest'});
+        });
+        zoom.append(image);
+        card.append(zoom);
+      } else {
+        const fallback = document.createElement('div');
+        fallback.textContent = 'Preview unavailable';
+        card.append(fallback);
+      }
+      card.append(caption);
+      grid.append(card);
+    }
+    gallery.append(heading, note, grid);
+  }
+
   function buildResearch() {
     const tools = toolNames.map(([title, description, name]) =>
       '<button type="button" class="lr-tool" data-tool="' + name + '"><span>' + title +
@@ -178,7 +232,10 @@
       : page === 'Research' ? buildResearch()
       : page === 'LAB' ? buildLab()
       : page === 'Other' ? buildOther()
-      : buildHeading('Saves', 'Checkpoint library') + '<div id="saves-controls" class="saves-content"></div>';
+      : buildHeading('Saves', 'Checkpoint library') +
+        '<section id="player-states" class="lr-panel" hidden></section>' +
+        '<h3 id="checkpoint-heading" class="lr-panel-title" hidden>Checkpoint library</h3>' +
+        '<div id="saves-controls" class="saves-content"></div>';
     built = page;
 
     const output = document.getElementById('distance-output');
@@ -324,6 +381,7 @@
     applyLabState();
     applyGameInstallations();
     if (page === 'Saves') {
+      renderPlayerStates(state.playerStates || []);
       ui.renderControls(document.getElementById('saves-controls'), state.saves || []);
     }
   }

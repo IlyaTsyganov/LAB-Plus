@@ -1,5 +1,27 @@
 #pragma once
 
+// A failed wait before submission leaves the game's semaphores untouched.
+// Once a preview has been submitted, even a slow readback must present with
+// the layer's completion semaphore. Device loss cannot use either path.
+static bool waitForOverlayFrame(Swapchain& swap, const Frame& frame, bool readback) {
+    auto& device = *swap.device;
+    const uint64_t timeoutNs = readback ? 100000000ull : 1000000000ull;
+    const auto result = device.WaitForFences(device.handle, 1, &frame.fence, VK_TRUE, timeoutNs);
+    if (result == VK_SUCCESS) return true;
+
+    const bool lost = result == VK_ERROR_DEVICE_LOST;
+    if (lost) swap.submitFailure = result;
+    if (!readback || result != VK_TIMEOUT) swap.failed = true;
+    const char* reason = lost ? "VK_ERROR_DEVICE_LOST" : result == VK_TIMEOUT ? "VK_TIMEOUT" : "Vulkan error";
+    char message[224];
+    sprintf_s(message, "%s fence: %s (%d), frame=%llu. %s",
+        readback ? "Player preview" : "Overlay frame", reason, int(result), swap.rendered,
+        lost ? "Device lost, skipping presentation." :
+        swap.failed ? "Layer rendering suspended for this swapchain." : "Skipping thumbnail.");
+    note(message);
+    return false;
+}
+
 // A presentation queue need not support graphics. Preserve the game's sharing
 // mode; exclusive swapchains use paired ownership transfers in both directions.
 static bool graphicsFamilyAllowed(const Swapchain& swap,uint32_t family) {
@@ -23,11 +45,11 @@ static void swapOwnershipBarrier(Device& d,VkCommandBuffer command,VkImage image
     barrier.oldLayout=barrier.newLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     barrier.srcQueueFamilyIndex=from; barrier.dstQueueFamilyIndex=to;
     if(graphics) {
-        if(acquire) barrier.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        else barrier.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        if(acquire) barrier.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_TRANSFER_READ_BIT;
+        else barrier.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_TRANSFER_READ_BIT;
     }
-    VkPipelineStageFlags source=acquire?VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT:(graphics?VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT:VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
-    VkPipelineStageFlags destination=acquire&&graphics?VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT:VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+    VkPipelineStageFlags source=acquire?VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT:(graphics?(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT):VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    VkPipelineStageFlags destination=acquire&&graphics?(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT):VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
     d.CmdPipelineBarrier(command,source,destination,0,0,nullptr,0,nullptr,1,&barrier);
 }
 static void preparePresentHandoff(Swapchain& swap,Frame& frame,uint32_t presentFamily) {

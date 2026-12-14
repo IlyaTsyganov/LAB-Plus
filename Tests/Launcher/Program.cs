@@ -181,6 +181,7 @@ string? inherited = Environment.GetEnvironmentVariable(LightingFixPolicy.Environ
 string? inheritedSteamAppId = Environment.GetEnvironmentVariable("SteamAppId");
 try
 {
+    PlayerGalleryChecks.Run();
     MotionChecks.Run(temporary);
     var commandStore = new SettingsStore(Path.Combine(temporary, "canonical-commands"));
     var commandDefinitions = Regex.Matches(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "labplus_cvar_definitions.h")),

@@ -195,6 +195,197 @@ and process identity. Research, movement, level-state and checkpoint operations
 use their existing bounded file protocols and identity/token checks. They are
 distinct protocols; a common transport must not erase feature-specific validation.
 
+## Volatile player slots
+
+[PlayerStateSession](Native/CollisionViewer/src/player_state.h) owns the ten
+player slots, the current request and at most one follow-up load. The game callback in
+[player_state_runtime.h](Native/CollisionViewer/src/player_state_runtime.h)
+validates the running 1.1 campaign and the player lifetime. It uses engine
+placement and the checked field list in
+[player_state_layout.h](Native/CollisionViewer/src/player_state_layout.h).
+Ammo counts use verified, map-enabled inventory items. The slot carries the pool
+name, generation, capacity and count. The current inventory supplies the write
+address after placement. Player fields and counts share a rollback check.
+A scalar rollback cannot undo a placement. Map or player replacement and loss of
+the companion clear the session. Nothing is written to checkpoint archives.
+
+The [input policy](Native/CollisionViewer/src/player_state_input.h) stores
+only held gameplay actions. Its [reader](Native/CollisionViewer/src/player_state_input_reader.h)
+checks the command consumed by the local controller against the raw tracker.
+The [native switch](Native/CollisionViewer/src/player_state_hold_cvar.h) is
+off by default. Its engine-owned registration references a single process-lifetime
+data page so names, defaults, help and completion survive development swaps.
+Input intent lives outside the ten slots and is never serialized.
+
+Only an explicit ON load with eligible actions can arm the
+[one-command adapter](Native/CollisionViewer/src/player_state_input_apply.h).
+The game rebuilds input after the frame callback. The adapter temporarily
+substitutes the verified local generator's dispatch table for one generation.
+It preserves the original producer and returns control before merging the
+allowlisted actions. The next game callback checks actual consumption before
+arming another command. The first use pins that build until process exit so
+an in-flight dispatch can finish safely. In development, switching revisions
+retires the adapter and never carries an active hold through handoff.
+
+[Player HUD synchronization](Native/CollisionViewer/src/player_state_hud.h) runs
+after the inventory readback. The HUD receives deltas during play. Its counters
+can drift across repeated restores. Rebind the current right-hand item, clips,
+shared pool and local HUD elements for each refresh. Verify the layout and the
+1.1 redraw function before touching display values. Incompatible, ambiguous or
+unavailable displays yield a separate warning. Slots contain no UI pointers.
+
+Equipment uses the same validated local display independently of the weapon
+in hand. Match the live grenade selection to its declaration. Derive remaining
+time from the rebased recharge record, including the reuse-only Flame Belch
+case. Fuel uses the chainsaw's shared pool. The Crucible ammo entry on 1.1
+is a 1/1 placeholder. Use the owned sword's judgement meter for the charges
+and exclude the placeholder from scalar writes. Update the cached counts and cooldown times. Request a redraw by
+setting the corresponding native update bits after readback. The game retains
+ownership of widget visibility, capacities and equipment selection.
+
+[Ability snapshots](Native/CollisionViewer/src/player_state_abilities.h)
+store charges and timing for granted abilities. The dash meter pre-exists
+the actual inventory grant. Bind the ability, player and meter owner before
+accessing its cooldown. Preserve remaining pause durations and rebase game
+time deadlines. Saving mid-dash is unavailable. A compatible load requests
+the normal dash exit once and waits for both the ability and physics to
+confirm it before placement. Only the game handles repeated dash input.
+The glory kill upgrade handler
+holds the charge for Blood Punch. The power strike meter can remain at zero
+with a full Blood Punch. Verify the actual grant before restoring either
+charge or the last use time.
+
+[Hand animation samples](Native/CollisionViewer/src/player_state_phase.h)
+retain the original game tick, transition phase, visible item token and
+two event cursors. The [reader](Native/CollisionViewer/src/player_state_animation.h)
+checks layout, ownership, route and update stamps at capture. The
+[base model reader](Native/CollisionViewer/src/player_state_clips.h) verifies
+the graph twice and records up to eight contributing clips. Inconsistent
+observations leave the optional section empty. Development transfers use the
+oldest lossless schema, 5 for phase data, 6 for clips, 7 for item selection
+8 for the map census, 9 for actor animations and 10 for Destroyer Blade.
+Restore never writes event cursors.
+The [actor animation reader](Native/CollisionViewer/src/player_state_actor_animation.h)
+checks stack ownership and graph identity twice. Store one ordered sample per
+eligible living actor, with one synchronization record per contributing clip.
+The world tick remains the sample clock after rebasing player timers.
+The [charge reader](Native/CollisionViewer/src/player_state_blade.h) observes
+the equipped Ballista, its mod, charge history, event parameters and the
+second model. Charge duration and the phase of the hands are separate clocks.
+Event parameters have different units and must be finite.
+The [graph reader](Native/CollisionViewer/src/player_state_graph.h) samples
+routes, edges and pending notifications for both actor and hands graphs.
+The hands item resolves its own model from the declaration hierarchy. Capture
+the route twice and check the owner and clock before publishing the slot.
+Compare the visible item, action, route and individual clip clocks on the
+first observed step. A missing measurement remains unknown.
+The [loop reader](Native/CollisionViewer/src/player_state_idle.h) checks the
+live graph, inherited markers and handlers for a matching event-free loop.
+The [clock transaction](Native/CollisionViewer/src/player_state_idle_apply.h)
+includes zero-weight contributors and the item model. It compares each clock
+at the point of use and rolls back only its own writes on conflict. Verify the
+updated phase and clip identity at the next simulation step. When an instant
+selection creates a new model, make one attempt to bind the idle graph on the
+first step, anchored to the original load time. Skip it on a newer request.
+The [Destroyer Blade reader](Native/CollisionViewer/src/player_state_charge_seek.h)
+can seek in either direction within a verified live wind-up.
+It checks the two model trees and event owners and updates charge, clocks and
+the current shot parameters in one conditional batch. The engine reconciles
+its own tracked events on the next step. These experimental seeks live in the
+signed development module. They do not reconstruct an absent graph or
+simulate held input.
+[Weapon selection](Native/CollisionViewer/src/player_state_selection.h) distinguishes
+the visible item from the selected primary. Resolve owned items by spawn ID.
+The game consumes its own pending switch and clears its instant-selection flag.
+Request immediate selection independently of saved animation eligibility.
+Verify the visible item separately on the following simulation step. To
+interrupt an in-progress switch, verify the live route and equipped item, apply
+the validated quick slot order and let the native hands reset select the
+primary. On the first simulation step, rebind the ammo display to the current
+weapon. Never replay saved ammo as part of this display refresh.
+
+[World samples](Native/CollisionViewer/src/player_state_world.h) are immutable,
+pointer-free records tied to the source tick. The [map reader](Native/CollisionViewer/src/player_state_world_reader.h)
+checks the entity table twice, reads selected AI, encounter, mover, prop and
+projectile fields, and rejects a different map or clock. Compare the saved
+and live sets by map index and generation before applying player values.
+The [event reader](Native/CollisionViewer/src/player_state_event_reader.h)
+borrows event and receiver pointers during two observations on the game thread.
+It omits cancelled rows, binds recipients to world indices where possible
+and orders the retained descriptors by relative deadline and insertion serial.
+An unavailable queue and an observed empty queue have distinct representations.
+The current descriptors support comparison only. Replay requires typed
+arguments, ownership and a coordinated restore of the whole simulation.
+Transfer version 11 preserves graph routes, item clips and event descriptors.
+Older snapshots retain their original coverage when crossing revisions.
+[Actor health](Native/CollisionViewer/src/player_state_actors.h) compares
+living incarnations only. Its [adapter](Native/CollisionViewer/src/player_state_actors_live.h)
+rechecks identity, pool, birth time, class, life flags, threshold and component
+limits before each conditional scalar update. A failed batch rolls back only
+its own changes. Missing actors are reported separately.
+[Actor motion](Native/CollisionViewer/src/player_state_actor_motion.h)
+distinguishes controller velocity from the rigid body's linear velocity.
+Only newly tagged samples of the same living, unbound actor are eligible.
+After health readback, verify the calling thread, native methods, entity and
+Havok body generations before requesting a position or velocity change.
+The pre-frame callback can migrate among engine workers. Resolve the current
+worker at the point of use. Only the main thread owns queue zero. For a known
+worker, check its own queue and the simulation task, then use the engine's
+setters. LAB Plus never writes directly into a physics queue.
+The controller can update before Havok processes its queue. Check the completed
+job generation, AI work flag and signal lists before using the engine's body
+placement method. Confirm the controller and physical transform immediately
+and monitor steps 1, 10 and 60 in development. Stop on uncertain readback.
+A submitted move cannot be rolled back by the scalar health transaction.
+Orientation, AI decisions, creation
+and removal remain outside the prototype.
+The development transfer encodes
+columns against the previous slot and rejects an oversized or incomplete
+handoff without displacing the current module.
+
+Health and armor use the same local warning elements and a separate health
+display. Keep floating-point values in the counters and round up only for
+the native bar redraw. Skip manual fills, Sentinel Armor and demon HUDs.
+The adapter checks the redraw code and runtime element identities before use.
+
+The physics sample includes the last ground position and ground-plane flag.
+After placement an airborne snapshot clears residual contact even if the player
+only walked off a ledge. A ground snapshot cannot fabricate a landing in air.
+The physics step remains responsible for ground entities and collision traces.
+The console resolves an active-slot bind to a number before queuing it.
+Selection is local to the running companion session and uses the HUD stack.
+
+[The preview publisher](Native/CollisionViewer/src/player_state_preview.h)
+associates the next eligible Vulkan frame with a specific slot revision.
+Only a fixed-size projection of slot metadata, HP and thumbnails crosses the
+process boundary. [PlayerStateGallery](Game/PlayerStateGallery.cs) validates the
+mapping for the selected PID. The active Saves page prepares JPEG cards off the
+UI thread and discards late results when its owner or process changes. Loading
+does not depend on image availability. See the [scope and test plan](docs/save-states-plan.ru.md).
+
+### Optional development host
+
+The opt-in [developer host](Native/CollisionViewer/dev/state_host.h) retains
+command registration and the Vulkan preview publisher. The game callback alone
+enters or swaps the player-state module. The module owns its ten slots, receives
+a small service table, and registers no Meathook callbacks. No module is replaced while
+a placement is pending. A private, size-bounded handoff carries the slot data
+and uncertain-restore latch across a compatible update within one process.
+A failed transfer leaves the prior module and previews intact. Legacy slots
+lack a support sample. A v1-only session can transfer in either direction.
+Ground support requires v2. Ability sections require v3. The dash gain lock
+requires v4. For a v3 dash, derive the lock from positive remaining pause
+time at import. A session exports
+the oldest format that preserves every slot. Loading a legacy slot leaves
+abilities unchanged and reports that omission. The loader rejects lossy
+downgrades.
+
+The host embeds a checkout-specific directory and a public key. An atomic local
+ticket selects a digest-named module. The host verifies its signature and hash
+before loading the new image and checks the ABI before handing off slots.
+The resident layer owns image swaps. The tool does not update an
+existing game from outside the game process. See [local builds](BUILD.md).
+
 ## Native scene and rendering boundary
 
 [vulkan_layer.cpp](Native/CollisionViewer/src/vulkan_layer.cpp) is the native

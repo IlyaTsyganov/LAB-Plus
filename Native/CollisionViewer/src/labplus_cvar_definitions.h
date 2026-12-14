@@ -1,6 +1,6 @@
 #pragma once
 
-struct LabCvarDefinition { const char* name; const wchar_t* setting; const char* request; int initial,minimum,maximum; const wchar_t* source=nullptr; const char* description=""; };
+struct LabCvarDefinition { const char* name; const wchar_t* setting; const char* request; int initial,minimum,maximum; const wchar_t* source=nullptr; const char* description=""; const char* const* completions=nullptr; };
 static constexpr LabCvarDefinition labCvarDefinitions[]{
     {"labplus_viewer_show",L"Enabled","labplus_viewer",0,0,1,nullptr,"Show the collision viewer and its enabled overlays."},
     {"labplus_triggers_show",L"ShowTriggers","labplus_triggers",1,0,1,nullptr,"Show trigger volumes."},
@@ -33,6 +33,7 @@ static const char* const* labCvarValueCompletions(const LabCvarDefinition& defin
     // The engine keeps this pointer. These are cvar values; the separate
     // engine command "toggle" must never be offered as a value argument.
     static const char* const booleanValues[]{"0","1",nullptr};
+    if (definition.completions) return definition.completions;
     return definition.minimum==0&&definition.maximum==1?booleanValues:nullptr;
 }
 static const std::vector<LabCvarDefinition>& nativeLabCvarDefinitions() {

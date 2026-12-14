@@ -99,6 +99,7 @@ The normal native build and fixture runner include these focused checks:
 
 | Suite | Boundary protected |
 | --- | --- |
+| `PlayerStateTests.exe` | Session identity, default-off input, per-action takeover, rapid load coalescing, bounded placement retries, timer rebasing, scalar rollback, health and armor HUD, ammo, equipment, dash exit and recharge, Blood Punch and Crucible charges, hand animation phase, event cursors, mixed clips, unstable graph rejection, inventory selection, instant switch conditions, same-tick world samples, entity reuse and changes, living AI health batches and rollback, controller velocity, Havok body identity, worker queue selection and lifetime, legacy motion exclusion, preview colors, revisions and expiry |
 | `GameTimerMathTests.exe` | Timer defaults, engine ticks, deadlines and charge queues |
 | `EnemyBarMathTests.exe` | Enemy observations, guarded phase health and family anchor heights |
 | `SyncTargetModelTests.exe` | Level identity, finisher defaults, sampled copies and shared geometry |
@@ -202,6 +203,79 @@ evidence, scaled clock and private mutation rejection. It uses Python's standard
 library and the adjacent PE reader; it exports no local EXE paths or game bytes.
 It does not establish in-game toggle/bind behavior. New console work follows the
 [project console-cvar skill](.agents/skills/labplus-console-cvars/SKILL.md).
+
+## Player states on retail 1.1
+
+After building the native probes, audit one local game image as data. Keep
+the generated reports in the ignored build directory.
+
+```powershell
+python Tools/PatchAudit/audit_executables.py '<retail-1.1-exe>' --out build/player-state-audit --probe Native/CollisionViewer/bin/RetailPatchPortProbe.exe --probe-arg=--player-states-only
+```
+
+This checks reflected fields, placement, HUD redraw code, synthetic equipment
+and Crucible bindings and rejection of changed inputs. The Launcher suite exercises the bounded gallery reader. VisualPreview
+with `--saves-only` checks the slot previews, enlargement, missing frames and
+cleanup with synthetic data. The [manual plan](docs/save-states-plan.ru.md)
+separates those checks from actual gameplay acceptance.
+
+## Local development host for player states
+
+This optional Windows x64 build uses PowerShell 7, MSVC and the normal LAB Plus
+dependencies. Keep the checkout in place during the test. The developer build
+is specific to this machine and checkout. Do not distribute or release it.
+
+```powershell
+$dev = '.\Native\CollisionViewer\dev\build.ps1'
+& $dev -Mode Host
+& $dev -Mode Build -Revision 1
+& $dev -Mode Build -Revision 2
+& $dev -Mode Test -Previous 1 -Revision 2
+& $dev -Mode Activate -Revision 1
+& $dev -Mode Package -Destination (Join-Path $PWD 'build/LABPlus-Dev')
+```
+
+Use the packaged launcher to start retail 1.1 once. A change to player-state
+code can now be built with a new revision, checked against the previous
+revision and activated without restarting the current game. For example, use
+`& $dev -Mode Activate -Revision 2` and check for the matching active revision
+in `VulkanViewer.log` or run `labplus_state_status`. Activate a previously tested
+revision to roll back. The test runs in a separate process with its own
+activation file and synthetic data. It does not update the running host.
+
+For the current save-state baseline use revision 43 or later on a clean
+checkout. Older revision numbers in these examples skip newer test cases.
+See the [development handoff](docs/save-states-handoff.ru.md).
+The test exercises mixed slots through schema 12 with new module pairs.
+Revision 30 added actor animations. Revision 31 added the Destroyer Blade
+charge record. Revision 32 accepts the full range of finite parameters seen
+at full charge. Revision 38 adds routes and world events. Revision 39 adds
+optional logical button samples. Revision 40 checks adapter re-entry after
+rolling back to a build with compatible input records. An older module that
+cannot import all slots is rejected.
+The running revision and previews remain intact. The host transfer limit
+remains 128 KiB. Check the printed handoff size on every format change.
+
+Keep the local signing key, loader configuration and modules under the ignored
+`build/player-state-dev` directory. They are never packaged or committed.
+Changing that directory, the resident Vulkan layer, the host contract, command
+registration or the launcher itself requires a new host build and restart.
+The ordinary launcher and release layer do not poll or load development modules.
+
+For graphics isolation, `& $dev -Mode Host -NoGraphics` builds a separate
+`build/player-state-dev/dev-host-no-graphics.dll`. With the game closed, use it
+as `Native/CollisionViewer/bin/labplus-layer.dll` only in the local developer
+package. The next launch logs `graphics passthrough active`. The layer registers
+commands and forwards the original present without intercepting image, depth,
+queue submission or swapchain operations. Collision rendering, the Vulkan
+lighting fix and screenshot capture are unavailable in this mode. Slot metadata
+and signed module reload stay available. Restore the package DLL from
+`build/player-state-dev/dev-host.dll` with the game closed for a normal run.
+For the intermediate test, use `& $dev -Mode Host -PreviewsOnly` to
+build `build/player-state-dev/dev-host-previews.dll`. This variant requests transfer
+access for 1.1 screenshots and submits copies on demand. It keeps depth tracking,
+lighting changes and layer rendering off. A clean run in either isolation mode
+does not establish a graphics driver fault or a fix.
 
 ## Full local build and output
 

@@ -199,12 +199,41 @@ internal sealed class PracticeSaveForm : LabPlusForm
         using var picker = new FolderBrowserDialog { Description = SteamSaveLocation.Pattern, SelectedPath = _remote };
         if (picker.ShowDialog(OwnerScreen) == DialogResult.OK) _ = Run(() => { UseSource(picker.SelectedPath); return Task.CompletedTask; });
     }
+    internal PlayerStateCard[] PlayerStates { get; private set; } = [];
+    private GalleryVersion _galleryVersion;
+    private Task? _galleryRefresh;
+    private int _galleryEpoch;
+
+    private async Task RefreshGallery(int process)
+    {
+        int epoch = _galleryEpoch;
+        var previous = _galleryVersion;
+        var result = await Task.Run(() =>
+        {
+            var gallery = PlayerStateGallery.Read(process, previous);
+            return (gallery.Version, Cards: gallery.Slots?.Select(PlayerStateCard.Create).ToArray());
+        });
+        if (IsDisposed || !_runtimePolling || epoch != _galleryEpoch || _gameProcess() != process) return;
+        _galleryVersion = result.Version;
+        if (result.Cards is not null) PlayerStates = result.Cards;
+    }
+
+    private void ClearGallery()
+    {
+        _galleryEpoch++;
+        _galleryVersion = default;
+        PlayerStates = [];
+    }
+
     private void Tick()
     {
         if (!_runtimePolling) return;
         if (Environment.TickCount64 >= _nextCloudRefresh && (_cloudRefresh is null || _cloudRefresh.IsCompleted))
         { _nextCloudRefresh = Environment.TickCount64 + 2000; _cloudRefresh = RefreshCloudSettings(); }
         int process = _gameProcess();
+        if (process != _galleryVersion.Process && _galleryVersion != default) ClearGallery();
+        if (process > 0 && (_galleryRefresh is null || _galleryRefresh.IsCompleted))
+            _galleryRefresh = RefreshGallery(process);
         if (!_busy && process != _lastProcess) { _lastProcess = process; _sourceGeneration++; _runtimeReady = false; _cloudDisabled = null; _slot = ""; _nextRuntimeRefresh = 0; Discover(); Populate(); }
         if (!_busy && process > 0 && SaveLocation() is not null && Environment.TickCount64 >= _nextRuntimeRefresh && (_runtimeRefresh is null || _runtimeRefresh.IsCompleted))
         { _nextRuntimeRefresh = Environment.TickCount64 + 2000; _runtimeRefresh = RefreshRuntime(); }
@@ -212,7 +241,9 @@ internal sealed class PracticeSaveForm : LabPlusForm
     }
     internal void SetRuntimePolling(bool active)
     {
-        if (_runtimePolling == active) return; _runtimePolling = active;
+        if (_runtimePolling == active) return;
+        _runtimePolling = active;
+        if (!active) ClearGallery();
         if (active) { _runtimeReady = false; _cloudDisabled = null; _nextRuntimeRefresh = _nextCloudRefresh = 0; Tick(); }
     }
     private async Task RefreshCloudSettings()

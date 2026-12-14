@@ -372,3 +372,34 @@ body{font-family:'LP UI';font-size:16px}
 #labplus-refined .lr-installation-controls .lr-path-field{flex:1;min-width:170px}
 #labplus-refined .lr-installation-controls .lr-btn{width:auto;min-width:max-content;flex:0 0 auto;white-space:nowrap}
 #labplus-refined #installation-path{overflow-wrap:anywhere;user-select:text}
+
+#player-states { margin-bottom: 20px; }
+#player-states[hidden], #checkpoint-heading[hidden] { display: none; }
+#player-states .lr-panel-title { margin-bottom: 6px; }
+#player-states .lr-small { margin: 0 0 14px; }
+.player-state-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(204px, 100%), 1fr));
+  gap: 14px;
+}
+.player-state-grid figure { margin: 0; min-width: 0; }
+.player-state-grid button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: zoom-in;
+}
+.player-state-grid button:is(:hover, :focus-visible) { outline: 2px solid #e48255; }
+.player-state-grid .expanded { grid-column: 1 / -1; }
+.player-state-grid .expanded button { max-width: 768px; cursor: zoom-out; }
+.player-state-grid img, .player-state-grid figure > div {
+  display: grid;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  place-items: center;
+  background: #08090a;
+  color: var(--lr-muted);
+}
+.player-state-grid figcaption { padding: 6px 0 0; font-size: 15px; font-weight: 700; }

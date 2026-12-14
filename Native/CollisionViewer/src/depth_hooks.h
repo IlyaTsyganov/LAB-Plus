@@ -14,10 +14,28 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateImage(VkDevice device,const VkImag
     }
     return result;
 }
+static void invalidateDepthBindings(const Device& device, VkImage image) {
+    // The driver can recycle the same VkImage handle after a resize. A cached
+    // descriptor for the old view is invalid even if the new handle matches.
+    for (auto& pair : swaps) {
+        auto& swap = *pair.second;
+        if (swap.device != &device) continue;
+        for (auto& frame : swap.frames) {
+            if (frame.boundDepth == image) frame.boundDepth = VK_NULL_HANDLE;
+        }
+    }
+}
+
 EXPORT VKAPI_ATTR void VKAPI_CALL vkDestroyImage(VkDevice device,VkImage image,const VkAllocationCallbacks* allocator) {
     std::lock_guard<std::recursive_mutex> lock(guard); Device& d=*findDevice(device);
     auto found=d.depth.images.find(image);
-    if(found!=d.depth.images.end()) { if(found->second.sampleView) d.DestroyImageView(device,found->second.sampleView,nullptr); d.depth.images.erase(found); }
+    if (found != d.depth.images.end()) {
+        if (found->second.sampleView) {
+            invalidateDepthBindings(d, image);
+            d.DestroyImageView(device, found->second.sampleView, nullptr);
+        }
+        d.depth.images.erase(found);
+    }
     d.DestroyImage(device,image,allocator);
 }
 EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateImageView(VkDevice device,const VkImageViewCreateInfo* info,const VkAllocationCallbacks* allocator,VkImageView* view) {

@@ -12,7 +12,47 @@ static void writeSettings(const std::wstring& path,const wchar_t* body) {
     CloseHandle(file);
     expect(ok&&written==content.size()*sizeof(wchar_t),"write settings fixture");
 }
+static void testPreviewResources() {
+    Device device{};
+    device.CreateCommandPool = [](VkDevice, const VkCommandPoolCreateInfo* pool, const VkAllocationCallbacks*, VkCommandPool* out) {
+        expect(pool->queueFamilyIndex == 2, "wrong family for preview commands");
+        *out = reinterpret_cast<VkCommandPool>(uintptr_t(1));
+        return VK_SUCCESS;
+    };
+    device.AllocateCommandBuffers = [](VkDevice, const VkCommandBufferAllocateInfo* info, VkCommandBuffer* out) {
+        for (uintptr_t i = 0; i < info->commandBufferCount; ++i)
+            out[i] = reinterpret_cast<VkCommandBuffer>(i + 2);
+        return VK_SUCCESS;
+    };
+    device.CreateSemaphore = [](VkDevice, const VkSemaphoreCreateInfo*, const VkAllocationCallbacks*, VkSemaphore* out) {
+        *out = reinterpret_cast<VkSemaphore>(out);
+        return VK_SUCCESS;
+    };
+    device.CreateFence = [](VkDevice, const VkFenceCreateInfo* info, const VkAllocationCallbacks*, VkFence* out) {
+        expect(info->flags == VK_FENCE_CREATE_SIGNALED_BIT, "first preview would block on an unsignaled fence");
+        *out = reinterpret_cast<VkFence>(out);
+        return VK_SUCCESS;
+    };
+    device.DestroyCommandPool = [](VkDevice, VkCommandPool, const VkAllocationCallbacks*) {};
+    device.DestroySemaphore = [](VkDevice, VkSemaphore, const VkAllocationCallbacks*) {};
+    device.DestroyFence = [](VkDevice, VkFence, const VkAllocationCallbacks*) {};
+
+    Swapchain swap{};
+    swap.device = &device;
+    swap.frames.resize(3);
+    swap.extent = {2560, 1440};
+    initializePresentation(swap, 2);
+    expect(swap.ready && !swap.overlayReady && !swap.pass && !swap.fontImage, "preview initialized the overlay");
+    for (const auto& frame : swap.frames) {
+        expect(frame.commands && frame.complete && frame.fence && !frame.framebuffer && !frame.viewerDepth &&
+            !frame.vertices, "preview initialization allocated overlay resources");
+    }
+    cleanup(swap);
+    expect(!swap.ready && !swap.pool && !swap.frames[0].commands, "preview cleanup retained resources");
+}
+
 int main() {
+    testPreviewResources();
     expect(ShapeContentsFilter::blocksShotsOnly(0x80),"SHOTCLIP is shot-only");
     for(uint32_t flags:{0u,1u,8u,0x4000u,0x800u,0x88u,0x81u,0x40000080u})
         expect(!ShapeContentsFilter::blocksShotsOnly(flags),"player, trigger, projectile entity and disabled contents are not shot-only blockers");
