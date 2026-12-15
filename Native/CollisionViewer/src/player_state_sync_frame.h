@@ -107,10 +107,12 @@ struct SyncFrame {
     std::vector<float> health;
     std::vector<SyncTrack> tracks;
 
-    const SyncTrack* track(size_t leaf) const {
-        for (const auto& t : tracks) if (t.leaf == leaf) return &t;
+    static const SyncTrack* findTrack(const std::vector<SyncTrack>& history, size_t leaf) {
+        for (const auto& t : history) if (t.leaf == leaf) return &t;
         return nullptr;
     }
+
+    const SyncTrack* track(size_t leaf) const { return findTrack(tracks, leaf); }
 
     bool validTrack(const SyncTrack& t) const {
         if (!t.owner || t.leaf >= window.leaves.size() || t.rows.size() > 256 ||
@@ -197,5 +199,21 @@ struct SyncFrame {
         }
         return true;
     }
+};
+
+// A requested clock position and the observed handler bindings can come
+// from different ticks. Only a verified repeat may pair them separately.
+class SyncSeekTarget {
+    friend class RepeatedPhase;
+    const std::vector<SyncTrack>& history;
+
+    SyncSeekTarget(const SyncFrame& clocks, const std::vector<SyncTrack>& owners)
+        : history(owners), phase(clocks) {}
+
+public:
+    const SyncFrame& phase;
+
+    SyncSeekTarget(const SyncFrame& frame) : SyncSeekTarget(frame, frame.tracks) {}
+    const SyncTrack* track(size_t leaf) const { return SyncFrame::findTrack(history, leaf); }
 };
 }

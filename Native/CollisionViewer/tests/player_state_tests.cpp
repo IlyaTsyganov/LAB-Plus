@@ -15,6 +15,7 @@
 #include "player_state_sync_event_checks.h"
 #include "player_state_sync_seek_checks.h"
 #include "player_state_sync_cue_checks.h"
+#include "player_state_sync_cancel_checks.h"
 #include "player_state_sync_history_checks.h"
 #include "player_state_sync_transfer_checks.h"
 #include "player_state_graph_tail_checks.h"
@@ -915,6 +916,22 @@ static void actorChecks() {
     expect(motion.moves.size() == 2 && motion.moves[0].originBefore.y == 5 &&
         motion.moves[1].actor.identity.index == 7 && motion.moves[1].velocityBefore.z == 3 &&
         motion.moves[1].velocity.z == 0 && !motion.motionUnavailable, "position or velocity-only change lost");
+    auto moved = now;
+    moved.entities.back().index = 12;
+    moved.details.back().index = 12;
+    auto rebound = planActorHealth(before, moved);
+    expect(rebound.rebound == 1 && rebound.moves.size() == 2 &&
+        rebound.moves[1].actor.identity.index == 12, "compacted actor must use current row");
+    auto replaced = moved;
+    replaced.entities.back().generation++;
+    expect(!planActorHealth(before, replaced).rebound, "foreign generation at new index");
+    replaced = moved;
+    replaced.details.back().time++;
+    expect(!planActorHealth(before, replaced).rebound, "recycled actor at new index");
+    moved.entities.push_back(moved.entities.back());
+    moved.entities.back().index = 13;
+    expect(!planActorHealth(before, moved).rebound &&
+        !planActorHealth(moved, before).rebound, "ambiguous spawn ID in either world");
     now.details[0].velocity.x = std::numeric_limits<float>::infinity();
     expect(planActorHealth(before, now).moves.size() == 1, "invalid actor motion accepted");
     float data[2]{170, 170};
@@ -1930,6 +1947,7 @@ int main() {
     syncEventChecks();
     sync_seek_fixture::checks();
     syncCueChecks();
+    syncCancelChecks();
     syncHistoryChecks();
     syncTransferChecks();
     graphTailChecks(expect);

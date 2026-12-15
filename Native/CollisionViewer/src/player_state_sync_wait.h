@@ -14,6 +14,8 @@ struct SyncWait {
     uint64_t started = 0, progressed = 0;
     int64_t released = -1;
     uint64_t nextDropPoll = 0;
+    uint32_t cancelledTarget = 0;
+    bool resetReturn = false, entering = false;
 
     SyncWait() = default;
     SyncWait(uint32_t token, int64_t birth, int64_t gameTick, uint64_t now)
@@ -21,6 +23,12 @@ struct SyncWait {
           started(now), progressed(now) {}
 
     bool active() const { return controller != 0; }
+
+    bool retryEntry(int64_t next, uint64_t now, int64_t limit) const {
+        return entering && !cancelledTarget && released < 0 && next > tick &&
+            next >= spawned && next - spawned <= limit &&
+            now >= started && now - started <= uint64_t(limit / 1000);
+    }
 
     uint64_t deadline() const {
         // Long, uninterrupted phase transitions can keep ownership for over 24 s.

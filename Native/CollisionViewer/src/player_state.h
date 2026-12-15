@@ -24,10 +24,13 @@
 #include <cstdint>
 #include <iomanip>
 #include <locale>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
+
+namespace player11 { class RepeatedPhase; }
 
 enum class PlayerAction { Save, Load, Status };
 struct PlayerRequest {
@@ -434,6 +437,7 @@ public:
         uint64_t operation = 0;
         int64_t tick = 0;
         std::vector<uint16_t> crossed;
+        std::shared_ptr<const player11::RepeatedPhase> repeated;
     } checkSync;
     std::array<uint64_t, slotCount> captureIds{};
     uint64_t loadId = 0;

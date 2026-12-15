@@ -4,6 +4,7 @@
 #include "player_state_layout.h"
 #include <algorithm>
 #include <optional>
+#include <unordered_map>
 
 // A matched actor is the same live incarnation in both branches. A pool
 // position alone never identifies an actor, even if its class is unchanged.
@@ -23,7 +24,7 @@ struct ActorPlan {
     std::vector<ActorChange> changes;
     std::vector<ActorMove> moves;
     size_t motionUnavailable = 0;
-    size_t unchanged = 0, unmatched = 0;
+    size_t unchanged = 0, unmatched = 0, rebound = 0;
 };
 
 inline const WorldObject* worldObject(const WorldFrame& frame, uint32_t index) {
@@ -32,23 +33,56 @@ inline const WorldObject* worldObject(const WorldFrame& frame, uint32_t index) {
     return it != frame.entities.end() && it->index == index ? &*it : nullptr;
 }
 
+// A sync can append and then remove several temporary entities. The
+// compacted table can put a living participant at a different index.
+// Matching by ID alone is insufficient even when the new row is unique.
+class ActorRows {
+    std::unordered_map<uint32_t, const WorldObject*> rows;
+
+public:
+    explicit ActorRows(const WorldFrame& frame) {
+        rows.reserve(frame.entities.size());
+        for (const auto& item : frame.entities) {
+            if (!item.id) continue;
+            const auto [it, unique] = rows.emplace(item.id, &item);
+            if (!unique) it->second = nullptr;
+        }
+    }
+
+    const WorldObject* find(const WorldObject& wanted) const {
+        const auto it = rows.find(wanted.id);
+        if (it == rows.end()) return nullptr;
+        const auto* row = it->second;
+        if (!row || row->generation != wanted.generation || row->type != wanted.type ||
+            row->pool != wanted.pool) return nullptr;
+        return row;
+    }
+};
+
+inline const WorldDetail* livingActor(const WorldFrame& world, uint32_t index) {
+    auto it = std::lower_bound(world.details.begin(), world.details.end(), index,
+        [](const WorldDetail& d, uint32_t key) { return d.index < key; });
+    if (it == world.details.end() || it->index != index || it->kind != WorldKind::Actor ||
+        it->state || !(it->health > 0) || (it->flags & ~aiController) != 4u) return nullptr;
+    return &*it;
+}
+
 inline ActorPlan planActorHealth(const WorldFrame& saved, const WorldFrame& now) {
     ActorPlan result;
+    const ActorRows source(saved), live(now);
     for (const auto& wanted : saved.details) {
         if (wanted.kind != WorldKind::Actor) continue;
         const auto* original = worldObject(saved, wanted.index);
         if (!original || original->pool == 1 || wanted.state || !(wanted.health > 0)) continue;
-        const auto* item = worldObject(now, wanted.index);
-        auto current = std::lower_bound(now.details.begin(), now.details.end(), wanted.index,
-            [](const WorldDetail& d, uint32_t key) { return d.index < key; });
-        if (!item || !item->sameIdentity(*original) || item->pool != original->pool ||
-            (item->pool != 0 && item->pool != 2) || current == now.details.end() ||
-            current->index != wanted.index || current->kind != WorldKind::Actor || current->state ||
-            !(current->health > 0) || wanted.time != current->time ||
-            (current->flags & ~aiController) != 4u || (wanted.flags & ~aiController) != 4u) {
+        const auto* item = live.find(*original);
+        const auto* current = item ? livingActor(now, item->index) : nullptr;
+        if (!current || (original->pool != 0 && original->pool != 2) ||
+            source.find(*original) != original || wanted.time != current->time ||
+            (wanted.flags & ~aiController) != 4u) {
             ++result.unmatched;
             continue;
         }
+        if (wanted.index != item->index) ++result.rebound;
         ActorChange actor{*item, wanted.time, current->health, wanted.health};
         if (actor.before != actor.after) result.changes.push_back(actor);
         else ++result.unchanged;

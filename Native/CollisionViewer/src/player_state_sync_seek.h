@@ -138,13 +138,14 @@ struct NoSyncCues {
 };
 
 template<class Memory, class IsCue = NoSyncCues>
-std::optional<SyncSeekPlan> planSyncSeek(const Memory& memory, const SyncFrame& saved,
+std::optional<SyncSeekPlan> planSyncSeek(const Memory& memory, const SyncSeekTarget& goal,
     const SyncFrame& live, const SyncBinding& binding, IsCue isCue = {}) {
+    const auto& saved = goal.phase;
     if (!sameSyncScene(saved, live) || binding.mask != live.bindings ||
         !event_detail::readableRange(binding.controller, 0x2ce0) ||
         binding.nodes.size() != live.window.leaves.size()) return {};
     SyncSeekPlan plan;
-    if (!syncCrossings(saved, live, isCue, plan.crossing)) return {};
+    if (!syncCrossings(goal, live, isCue, plan.crossing)) return {};
     const auto& a = saved.scene;
     const auto& b = live.scene;
     const auto web = binding.controller + 0x1da8;

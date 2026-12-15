@@ -21,6 +21,7 @@
 #include "player_state_sync.h"
 #include "player_state_sync_seek.h"
 #include "player_state_sync_history.h"
+#include "player_state_sync_reentry.h"
 #include "player_state_sync_drops.h"
 #include "player_state_graph_tail.h"
 #include "player_state_loop.h"
@@ -2842,6 +2843,75 @@ static std::optional<SyncFrame> readSyncFrame(const WallMemory& memory, uintptr_
     return result;
 }
 
+// The retail abort dispatcher uses the complete cleanup branch only
+// when abortPlayerOnly is clear. Never write the shared interaction decl.
+enum class CancelResult { Deferred, Entering, Submitted, Uncertain };
+
+static CancelResult invokeCancel(const WallMemory& memory, uintptr_t base, const sync_cancel::Binding& b) {
+    using SetInteraction = void (*)(uintptr_t, uintptr_t);
+    using Abort = void (*)(uintptr_t, bool);
+    __try {
+        const auto set = reinterpret_cast<SetInteraction>(base + sync_cancel::setInteraction);
+        set(b.actor, 0);
+        uintptr_t remaining = 0;
+        if (!memory.get(b.storage + sync_cancel::aiInteraction, remaining) || remaining) {
+            if (remaining == b.interaction) return CancelResult::Deferred;
+            return CancelResult::Uncertain;
+        }
+        // The controller can retire itself and its models here. Resolve
+        // everything again through the player on the next game callback.
+        reinterpret_cast<Abort>(base + sync_cancel::abortController)(b.controller, false);
+        return CancelResult::Submitted;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return CancelResult::Uncertain;
+    }
+}
+
+static CancelResult cancelToWorld(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& saved, const SyncScene& scene, const PlayerStateServices& services) {
+    using namespace sync_cancel;
+    if (saved.world && FirstSyncTick::unbuilt(scene)) return CancelResult::Entering;
+    const auto* actor = target(scene);
+    if (!saved.world || !actor || saved.tick > scene.controller.spawned) return CancelResult::Deferred;
+    const auto& life = saved.life;
+    SyncBinding binding;
+    if (!builtForExit(scene) || !syncEventLayoutMatches(lookup) ||
+        !bindSync(memory, life.player, scene, binding)) {
+        return FirstSyncTick::entering(scene) ? CancelResult::Entering : CancelResult::Deferred;
+    }
+    if (!(binding.mask & 2) || !sync_cancel::layout(lookup) || !syncDefinitionLayout(lookup) ||
+        !savedAlive(*saved.world, *actor)) return CancelResult::Deferred;
+    SyncFrame cast;
+    cast.scene = scene;
+    if (!syncVitals(memory, base, lookup, life, cast)) return CancelResult::Deferred;
+
+    const auto table = syncEventTable(memory, base, kProfile11);
+    const auto def = base + abortDefinition;
+    uintptr_t name = 0;
+    auto same = [&](uintptr_t at, auto expected) {
+        decltype(expected) value{};
+        return memory.get(at, value) && value == expected;
+    };
+    if (!table || !same(table + 8 * abortNumber, def) || !same(def + 0x34, abortNumber) ||
+        !same(def + 0x2c, 0) || !same(def + 0x38, 0) || !same(def + 0x3c, 0) ||
+        !memory.get(def, name) || readEntityText(memory, name, 32) != "abortSync" ||
+        !same(base + controllerTable + 0x30, base + dispatch) ||
+        !same(base + aiEntityTable + 0x1340, base + setInteraction) ||
+        !same(base + aiEntityTable + 0x13c0, base + aiEnd) ||
+        !hudExecutable(base, reinterpret_cast<void*>(base + abortController)) ||
+        !hudExecutable(base, reinterpret_cast<void*>(base + setInteraction)) ||
+        !codeMatches([&](uint32_t at, uint32_t size, uint64_t hash) {
+            return playerCodeMatches(memory, base + at, size, hash);
+        })) return CancelResult::Deferred;
+
+    const auto live = resolve(memory, base, life.player, binding.controller, scene);
+    const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+    if (!live || !clock.valid || clock.ticks != scene.tick || !samePlayer(memory, base, life) ||
+        !inputForeground() || !gameplayVisible(memory, base, kProfile11) ||
+        !labAppAvailable() || !services.idle()) return CancelResult::Deferred;
+    return invokeCancel(memory, base, *live);
+}
+
 #endif
 
 static void run(const MeathookHudApi& api, PlayerStateSession& session, const GameProfile* profile,
@@ -2897,10 +2967,12 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                     if (scene.scene) {
                         auto live = readSyncFrame(memory, base, lookup, life, *scene.scene, binding, why);
                         if (live) {
-                            outcome = syncProgressed(*snapshot->sync, *live, check.tick) ?
+                            const auto expected = check.repeated ? check.repeated->target() :
+                                SyncSeekTarget(*snapshot->sync);
+                            outcome = syncProgressed(expected.phase, *live, check.tick) ?
                                 "confirmed" : "different";
                             if (!check.crossed.empty())
-                                cues = syncCuesObserved(*snapshot->sync, *live, check.tick, check.crossed) ?
+                                cues = syncCuesObserved(expected, *live, check.tick, check.crossed) ?
                                     "confirmed" : "different";
                             if (blend_detail::layout(lookup)) blend = describeSyncBlend(memory, binding, *live);
                         }
@@ -3108,6 +3180,19 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     const auto requestedAt = GetTickCount64();
 
 #if defined(LABPLUS_STATE_MODULE)
+    auto tryCancel = [&](const SyncScene& scene) {
+        const auto result = cancelToWorld(memory, base, lookup, *saved, scene, services);
+        auto& wait = session.syncWait;
+        wait.entering = result == CancelResult::Entering;
+        if (result == CancelResult::Uncertain) {
+            reply("Scene cancellation uncertain. Reload the level before retrying.", true);
+        } else if (result == CancelResult::Submitted) {
+            wait.cancelledTarget = sync_cancel::target(scene)->entity.id;
+            services.log((audit.prefix("sync-cancel") + "target=" +
+                std::to_string(wait.cancelledTarget) + " release=pending").c_str());
+        }
+        return result != CancelResult::Deferred;
+    };
     if (session.syncWait.active()) {
         auto& wait = session.syncWait;
         const auto& life = saved->life;
@@ -3119,10 +3204,17 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         const auto state = pollSyncRelease(memory, life.player, wait.controller, wait.spawned, animationTick);
         if (!clock.valid || clock.ticks < wait.tick || state == ReleasePoll::Changed ||
             (wait.released >= 0 && state == ReleasePoll::Busy)) return reply("Sync ownership changed. Load cancelled.");
+        const bool retry = wait.retryEntry(clock.ticks, requestedAt, FirstSyncTick::limit);
         wait.polled = requestedAt;
         wait.tick = clock.ticks;
         if (state == ReleasePoll::Busy) {
             session.syncProgress(animationTick, requestedAt);
+            if (retry && services.idle()) {
+                const auto scene = samplePlayerSync(memory, base, life, clock.ticks, lookup, kProfile11,
+                    [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); });
+                if (scene.scene && scene.scene->controller.entity.id == wait.controller &&
+                    scene.scene->controller.spawned == wait.spawned) tryCancel(*scene.scene);
+            }
             return;
         }
         // The references clear before the next game update queues
@@ -3188,7 +3280,13 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             return;
         }
         const auto table = syncDefinitionLayout(lookup) ? syncEventTable(memory, base, kProfile11) : 0;
-        auto plan = planSyncSeek(memory, *saved->sync, *frame, binding, [&](int number) {
+        std::shared_ptr<const RepeatedPhase> repeated;
+        if (!saved->sync->scene.sameCast(*scene) && sync_cancel::layout(lookup) &&
+            sync_cancel::resolve(memory, base, life.player, binding.controller, *scene)) {
+            repeated = repeatedPhase(*saved->sync, *frame);
+        }
+        const auto desired = repeated ? repeated->target() : SyncSeekTarget(*saved->sync);
+        auto plan = planSyncSeek(memory, desired, *frame, binding, [&](int number) {
             return presentationCue(memory, base, kProfile11.imageSize, table, number,
                 [&](uintptr_t address) { return readEntityText(memory, address, 128); });
         });
@@ -3218,10 +3316,11 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             return;
         }
         reported = true;
-        session.checkSync = {slot, audit.id, tick, std::move(plan->crossing.markers)};
+        session.checkSync = {slot, audit.id, tick, std::move(plan->crossing.markers), std::move(repeated)};
         audit.applied = tick;
         services.log((audit.prefix("sync-seek") + "tracks=" +
             std::to_string(binding.nodes.size()) + " cues=" + std::to_string(session.checkSync.crossed.size()) +
+            " repeated=" + std::to_string(bool(session.checkSync.repeated)) +
             " edits=" + std::to_string(plan->edits.size()) +
             " from=" + std::to_string(tick - frame->window.leaves.front().clip.start) +
             " to=" + std::to_string(saved->tick - saved->sync->window.leaves.front().clip.start)).c_str());
@@ -3265,6 +3364,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                             session.waitForSync(
                                 scene.scene->controller.entity.id, scene.scene->controller.spawned,
                                 now.ticks, GetTickCount64())) {
+                            if (tryCancel(*scene.scene)) return false;
                             services.log(("Player state: " + label + " waiting for sync release.").c_str());
                             api.consolePrint("Player state: %s will load after the current sync.\n", label.c_str());
                             return false;
@@ -3309,9 +3409,24 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         const bool active = current.abilities && current.abilities->crucible && current.abilities->crucible->active;
         if (saved->selection && !active && !temporary) {
             const auto pose = sampleHandPhase(memory, player, current.tick);
-            if (!pose || pose->queued || pose->switching || pose->pathSize || pose->pathIndex != -1) return;
+            if (!pose || pose->queued || pose->switching) return;
             const auto roster = readWeapons(memory, base, player, readTimerInventory(memory, player, lookup), lookup);
-            if (!roster || !selectionReady(memory, player, current.tick, *roster, *pose)) return;
+            if (!roster) return;
+            auto& wait = session.syncWait;
+            // A cancelled scene queues a return path before accepting
+            // input. Keep the current selection and let the existing
+            // guarded reset rebuild that owner's hands once.
+            if (wait.cancelledTarget && !wait.resetReturn && pose->pathSize > 0 &&
+                pose->held == roster->selected.primary && pose->updated == current.tick &&
+                selectionLayoutMatches(lookup) && selectionCodeMatches(memory, base)) {
+                wait.resetReturn = true;
+                const auto result = interruptSwitch(memory, base, lookup, current, *roster,
+                    roster->selected, std::nullopt);
+                if (result == SelectionResult::Uncertain)
+                    return reply("Hands unconfirmed after scene cancellation. Load stopped.", true);
+                return;
+            }
+            if (!selectionReady(memory, player, current.tick, *roster, *pose)) return;
         }
         // Poll briefly and only on a deferred load that can re-enable pickup.
         auto& wait = session.syncWait;
@@ -3336,6 +3451,11 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                 wait.nextDropPoll = requestedAt + 40;
                 return;
             }
+        }
+        if (wait.cancelledTarget) {
+            services.log((audit.prefix("sync-release") + "target=" + std::to_string(wait.cancelledTarget) +
+                " elapsedMs=" + std::to_string(requestedAt - wait.started) +
+                " reset=" + std::to_string(wait.resetReturn)).c_str());
         }
         session.syncStopped(requestedAt);
         services.log(("Player state: " + label + " sync released.").c_str());
@@ -3540,6 +3660,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             healthResult = detail;
 #endif
             services.log(("Player actors: " + label + " " + detail + " changes=" + count +
+                " rebound=" + std::to_string(actors->rebound) +
                 " unchanged=" + std::to_string(actors->unchanged) + " unmatched=" + skipped).c_str());
             if (outcome == WriteResult::Uncertain)
                 return reply("Player applied. Enemy HP rollback uncertain. Reload the level before retrying.", true);

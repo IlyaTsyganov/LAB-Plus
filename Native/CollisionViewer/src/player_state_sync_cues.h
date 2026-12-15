@@ -58,13 +58,14 @@ struct SyncCrossing {
 };
 
 template<class IsCue>
-bool syncCrossings(const SyncFrame& saved, const SyncFrame& live, IsCue isCue, SyncCrossing& out) {
+bool syncCrossings(const SyncSeekTarget& goal, const SyncFrame& live, IsCue isCue, SyncCrossing& out) {
+    const auto& saved = goal.phase;
     SyncCrossing result;
     if (saved.window.markers.size() > 4096 || !saved.window.sameTimeline(live.window)) return false;
     for (size_t i = 0; i < saved.window.markers.size(); ++i) {
         const auto& marker = saved.window.markers[i];
         if (saved.window.passed(i) == live.window.passed(i)) continue;
-        const auto* target = saved.track(marker.leaf);
+        const auto* target = goal.track(marker.leaf);
         const auto* current = live.track(marker.leaf);
         if (!target || !current || target->owner != current->owner || target->local != current->local ||
             marker.leaf >= SyncFrame::maxLeaves || !isCue(marker.number)) return false;
@@ -77,15 +78,16 @@ bool syncCrossings(const SyncFrame& saved, const SyncFrame& live, IsCue isCue, S
 
 // Confirm both retirement on rewind and a newly delivered event on a
 // forward seek. A matching animation time alone cannot establish that.
-inline bool syncCuesObserved(const SyncFrame& saved, const SyncFrame& next, int64_t applied,
+inline bool syncCuesObserved(const SyncSeekTarget& goal, const SyncFrame& next, int64_t applied,
     const std::vector<uint16_t>& markers) {
+    const auto& saved = goal.phase;
     if (applied < saved.scene.tick || applied >= next.scene.tick ||
         !saved.scene.sameCast(next.scene) || saved.bindings != next.bindings ||
         !saved.window.sameTimeline(next.window)) return false;
     for (auto index : markers) {
         if (index >= saved.window.markers.size()) return false;
         const auto leaf = saved.window.markers[index].leaf;
-        const auto* a = saved.track(leaf);
+        const auto* a = goal.track(leaf);
         const auto* b = next.track(leaf);
         if (!a || !b || a->owner != b->owner || a->local != b->local || !next.validTrack(*b)) return false;
         const auto row = std::find_if(b->rows.begin(), b->rows.end(),
