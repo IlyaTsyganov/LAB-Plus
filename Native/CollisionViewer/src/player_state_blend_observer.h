@@ -102,13 +102,11 @@ bool stackLeaves(const Memory& memory, uintptr_t root, std::vector<Leaf>& out) {
 }
 
 template<class Memory>
-std::string model(const Memory& memory, uintptr_t stack, uintptr_t renderAt, int64_t tick) {
-    uintptr_t render = 0, joint = 0, owner = 0, parms = 0;
+std::string jointCommands(const Memory& memory, uintptr_t stack, uintptr_t joint, int64_t tick) {
+    uintptr_t parms = 0;
     int64_t last = 0, deferred = 0;
     int32_t busy = 0;
-    if (!memory.get(renderAt, render) || !idle_detail::pointer(render) ||
-        !memory.get(render + 0x4c0, joint) || !idle_detail::pointer(joint) ||
-        !memory.get(stack + 0x10, owner) || (owner && owner != joint) ||
+    if (!idle_detail::pointer(joint) ||
         !memory.get(joint + 0x4a8, last) || !memory.get(joint + 0x4b0, deferred) ||
         !memory.get(joint + 0x4bc, busy)) return "unavailable";
     std::ostringstream result;
@@ -183,6 +181,15 @@ std::string model(const Memory& memory, uintptr_t stack, uintptr_t renderAt, int
     if (empty) result << " empty=" << empty;
     if (invalid) result << " invalid=" << invalid;
     return result.str();
+}
+
+template<class Memory>
+std::string model(const Memory& memory, uintptr_t stack, uintptr_t renderAt, int64_t tick) {
+    uintptr_t render = 0, joint = 0, owner = 0;
+    if (!memory.get(renderAt, render) || !idle_detail::pointer(render) ||
+        !memory.get(render + 0x4c0, joint) || !idle_detail::pointer(joint) ||
+        !memory.get(stack + 0x10, owner) || (owner && owner != joint)) return "unavailable";
+    return jointCommands(memory, stack, joint, tick);
 }
 }
 

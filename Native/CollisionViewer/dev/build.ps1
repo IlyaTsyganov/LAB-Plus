@@ -41,7 +41,7 @@ function Invoke-DevCompiler([string] $Source, [string] $Name, [string] $Options)
     $project = Join-Path $native $Source
     $headers = Join-Path $repo 'third_party\Vulkan-Headers\include'
     $output = Join-Path $work $Name
-    $call = 'call "' + $vc + '" >nul && cl /nologo /std:c++17 /W4 /O2 /Gy /EHsc /MD /DNDEBUG ' +
+    $call = 'call "' + $vc + '" >nul && cl /nologo /std:c++17 /W4 /O2 /Gy /bigobj /EHsc /MD /DNDEBUG ' +
         $Options + ' /I"' + $headers + '" /I"' + $work + '" "' + $project + '" /Fo:"' +
         $output + '.obj" /Fe:"' + $output + '" user32.lib bcrypt.lib /link /INCREMENTAL:NO /OPT:REF'
     $log = "$output.log"

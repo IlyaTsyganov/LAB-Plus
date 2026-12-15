@@ -58,16 +58,18 @@ class Transfer {
         fields(sample.cursor, sample.processed, sample.built, sample.local, sample.ignoreEventTime);
     }
 
+    void clip(player11::HandClip& leaf) {
+        fields(leaf.path, leaf.name, leaf.start, leaf.ticksPerSecond, leaf.weight,
+            leaf.scales[0], leaf.scales[1], leaf.scales[2], leaf.fraction, leaf.rate,
+            leaf.lastEventFrame, leaf.frames, leaf.fps, leaf.wrap, leaf.counter);
+    }
+
     bool leaves(std::vector<player11::HandClip>& list) {
         auto count = static_cast<uint32_t>(list.size());
         field(count);
         if (!valid || !count || count > player11::HandClips::limit) return false;
         if (input) list.resize(count);
-        for (auto& clip : list) {
-            fields(clip.path, clip.name, clip.start, clip.ticksPerSecond, clip.weight,
-                clip.scales[0], clip.scales[1], clip.scales[2], clip.fraction, clip.rate,
-                clip.lastEventFrame, clip.frames, clip.fps, clip.wrap, clip.counter);
-        }
+        for (auto& leaf : list) clip(leaf);
         return valid;
     }
 
@@ -239,10 +241,88 @@ class Transfer {
                 [](const auto& a) { return a.route.has_value(); });
     }
 
+    template<class T>
+    bool syncCount(std::vector<T>& list, uint16_t limit) {
+        if (list.size() > limit) return false;
+        auto count = static_cast<uint16_t>(list.size());
+        field(count);
+        if (!valid || count > limit) return false;
+        if (input) list.resize(count);
+        return true;
+    }
+
+    void member(player11::SyncMember& m) {
+        auto& e = m.entity;
+        fields(e.index, e.id, e.generation, e.type, e.think, e.pool, m.spawned);
+    }
+
+    void member(std::optional<player11::SyncMember>& m) {
+        bool present = m.has_value();
+        field(present);
+        if (!valid || !present) return;
+        if (input) m.emplace();
+        member(*m);
+    }
+
+    bool syncLeaves(std::vector<player11::SyncEventLeaf>& list) {
+        if (!syncCount(list, 128)) return false;
+        for (auto& leaf : list) {
+            field(leaf.model);
+            clip(leaf.clip);
+        }
+        return valid;
+    }
+
+    bool syncFrame(PlayerState& s) {
+        field(s.tick);
+        if (!valid) return false;
+        if (input) s.sync.emplace();
+        auto& frame = *s.sync;
+        auto& scene = frame.scene;
+        member(scene.controller);
+        member(scene.player);
+        if (!syncCount(scene.participants, 128)) return false;
+        for (auto& role : scene.participants) {
+            fields(role.type, role.index, role.thirdPerson);
+            member(role.instance);
+            member(role.target);
+        }
+        fields(scene.tick, scene.start, scene.updated, scene.node, scene.camera);
+        events(scene.events);
+        bool sampled = scene.clips.has_value();
+        fields(scene.animation, sampled);
+        if (!valid) return false;
+        if (sampled) {
+            if (input) scene.clips.emplace();
+            if (!clips(*scene.clips)) return false;
+        }
+        fields(frame.bindings, frame.window.models);
+        if (!syncCount(frame.health, 257)) return false;
+        for (auto& hp : frame.health) field(hp);
+        auto& window = frame.window;
+        if (!syncLeaves(window.leaves) || !syncLeaves(window.silent)) return false;
+        if (!syncCount(window.markers, 4096)) return false;
+        for (auto& marker : window.markers) {
+            if (!input && marker.leaf >= window.leaves.size()) return false;
+            auto index = static_cast<uint8_t>(marker.leaf);
+            fields(index, marker.frame, marker.number, marker.id);
+            if (!valid || index >= window.leaves.size()) return false;
+            if (input) marker.leaf = index;
+        }
+        return valid && s.valid();
+    }
+
     bool player(PlayerState& s, uint32_t schema) {
         auto& life = s.life;
         fields(life.level.map, life.level.world, life.level.name, life.player, life.record, life.user,
             life.id, life.generation, life.respawns, life.spawned, life.campaignSlot);
+        if (schema >= 20) {
+            // Scene slots have no independent player/world payload.
+            bool scene = s.sync.has_value();
+            field(scene);
+            if (!valid) return false;
+            if (scene) return syncFrame(s);
+        }
         fields(s.tick, s.origin, s.angles, s.velocity, s.nonPushed, s.relativeVelocity, s.acceleration,
             s.previousVelocity, s.previousRelative, s.previousNonPushed, s.playerPrevious);
         fields(s.jumps, s.usedJump, s.usedDouble, s.extra, s.shape, s.needsRelease,
@@ -388,10 +468,11 @@ public:
         for (unsigned index = 1; index <= 10; ++index) {
             const auto* slot = session.get(index);
             if (!slot) continue;
-            if (slot->loopPrefix) {
-                schema = 19;
+            if (slot->sync) {
+                schema = 20;
                 break;
             }
+            if (slot->loopPrefix && schema < 19) schema = 19;
             if (slot->graphTail && schema < 18) schema = 18;
             if (slot->continuingAttack && schema < 17) schema = 17;
             if (slot->temporaryPose && schema < 16) schema = 16;
@@ -433,7 +514,7 @@ public:
         uint32_t schema = 0;
         bool blocked = false;
         transfer.fields(schema, blocked);
-        if (!transfer.valid || (schema < 1 || schema > 19)) return false;
+        if (!transfer.valid || (schema < 1 || schema > 20)) return false;
         std::array<std::optional<PlayerState>, 10> slots{};
         const PlayerLifetime* owner = nullptr;
         for (auto& state : slots) {

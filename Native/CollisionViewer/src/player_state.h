@@ -4,6 +4,7 @@
 #include "player_state_abilities.h"
 #include "player_state_deadlines.h"
 #include "player_state_phase.h"
+#include "player_state_sync_frame.h"
 #include "player_state_quick.h"
 #include "player_state_world.h"
 #include "player_state_events.h"
@@ -138,9 +139,10 @@ struct PlayerState {
     bool continuingAttack = false;
     std::optional<player11::GraphTail> graphTail;
     std::optional<player11::LoopPrefix> loopPrefix;
+    std::optional<player11::SyncFrame> sync;
 
     bool compatible(const PlayerState& current) const {
-        if (!(life == current.life) || tick > current.tick || shape != current.shape ||
+        if (sync || current.sync || !(life == current.life) || tick > current.tick || shape != current.shape ||
             maxHealth != current.maxHealth || maxArmor != current.maxArmor) return false;
         if (abilities && (!current.abilities || !abilities->compatible(*current.abilities))) return false;
         if (ammo.size() != current.ammo.size()) return false;
@@ -155,6 +157,16 @@ struct PlayerState {
 
     bool valid() const {
         constexpr int64_t hour = 3600LL * int64_t(gameTimerTicksPerSecond);
+        if (sync) {
+            const auto& player = sync->scene.player;
+            return life.level && life.player && life.record && !life.campaignSlot.empty() &&
+                tick >= 0 && tick <= hour * 24 * 365 && sync->scene.tick == tick &&
+                player.entity.id == life.id && player.entity.generation == life.generation &&
+                sync->valid() && ammo.empty() && !abilities &&
+                !support && !handPhase && !selection && !blade && !world && actorAnimations.empty() &&
+                !events && !held && !actionDeadlines && !moduleAction && !quickAction &&
+                !temporaryPose && !continuingAttack && !graphTail && !loopPrefix;
+        }
         auto bounded = [](Vec3 value, float limit) {
             return std::abs(value.x) < limit && std::abs(value.y) < limit && std::abs(value.z) < limit;
         };
@@ -357,6 +369,8 @@ public:
         playback = {};
         perkSwitch = {};
         inspectedInventory = false;
+        checkSync = {};
+        firstSync = {};
         captureIds = {};
         loadId = 0;
         loadSlot = 0;
@@ -392,6 +406,7 @@ public:
         statusWait = statusSent = changeReturn = false;
         quickSent = false;
         perkSwitch = {};
+        firstSync = {};
         syncWait = {};
 #endif
         disabled = disabled || block;
@@ -414,6 +429,11 @@ public:
     player11::PlaybackWindow playback;
     // Diagnostic identity is local to this module. Imported slots have no
     // capture id in schemas 1-19. Never manufacture a source revision for them.
+    struct {
+        unsigned slot = 0;
+        uint64_t operation = 0;
+        int64_t tick = 0;
+    } checkSync;
     std::array<uint64_t, slotCount> captureIds{};
     uint64_t loadId = 0;
     unsigned loadSlot = 0;
@@ -421,6 +441,7 @@ public:
     unsigned pendingItem = 0;
     player11::PendingHold resumeAttack;
     player11::SyncWait syncWait;
+    player11::FirstSyncTick firstSync;
     bool waitForSync(uint32_t token, int64_t spawned, int64_t tick, uint64_t now) {
         if (!token || !loading || placed() || waitingForDash() || syncWait.active() ||
             expired(now) || spawned < 0 || spawned > tick) return false;
@@ -533,6 +554,7 @@ public:
         if (slot == chargeEntry.slot) chargeEntry = {};
         if (slot == moduleEntry.slot) moduleEntry = {};
         if (slot == playback.slot) playback = {};
+        if (checkSync.slot == slot) checkSync = {};
         captureIds[slot - 1] = 0;
 #endif
         owner = state.life;
@@ -599,7 +621,7 @@ public:
     std::string status() {
         std::string result = "Player only | Slots:";
         for (unsigned i = 1; i <= slots.size(); ++i) {
-            if (get(i)) result += " " + std::to_string(i);
+            if (const auto* slot = get(i)) result += " " + std::to_string(i) + (slot->sync ? "(sync)" : "");
         }
         result += owner ? " | " + owner->level.name : " empty";
         result += " | " + input.status() + " | " + last;

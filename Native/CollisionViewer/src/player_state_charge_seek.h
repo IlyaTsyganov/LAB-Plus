@@ -287,9 +287,9 @@ std::optional<WindupPlan> planWindup(const Memory& memory, uintptr_t player, con
     return plan;
 }
 
-template<class Matches, class Exchange>
+template<size_t limit = 24, class Matches, class Exchange>
 WriteResult applyWindup(const WindupPlan& plan, Matches matches, Exchange exchange) {
-    if (plan.edits.empty() || plan.edits.size() > 24) return WriteResult::Refused;
+    if (plan.edits.empty() || plan.edits.size() > limit) return WriteResult::Refused;
     for (size_t i = 0; i < plan.edits.size(); ++i) {
         const auto& x = plan.edits[i];
         if ((x.width != 4 && x.width != 8) || !x.at || x.at % x.width || x.at > UINTPTR_MAX - x.width ||

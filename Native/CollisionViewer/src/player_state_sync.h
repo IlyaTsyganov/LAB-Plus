@@ -1,6 +1,7 @@
 #pragma once
 
 #include "player_state_clips.h"
+#include "player_state_sync_frame.h"
 #include "player_state_event_capture.h"
 #include "player_state_observation.h"
 #include <algorithm>
@@ -12,52 +13,6 @@
 #include <vector>
 
 namespace player11 {
-// The map slot and the managed reference are separate identity checks.
-// No address or event dispatch crosses this boundary.
-struct SyncMember {
-    WorldObject entity;
-    int64_t spawned = 0;
-
-    bool same(const SyncMember& other) const {
-        // The entity table is compacted during a scene. Each sample
-        // resolves the managed reference again before comparing identities.
-        return entity.id == other.entity.id && entity.generation == other.entity.generation &&
-            entity.type == other.entity.type && entity.pool == other.entity.pool && spawned == other.spawned;
-    }
-};
-
-struct SyncRole {
-    int type = -1, index = -1;
-    bool thirdPerson = false;
-    std::optional<SyncMember> instance, target;
-};
-
-struct SyncScene {
-    SyncMember controller, player;
-    std::vector<SyncRole> participants;
-    int64_t tick = 0, start = 0, updated = 0;
-    int16_t node = -1;
-    int camera = -1;
-    AnimEventSample events;
-    std::string animation;
-    std::optional<HandClips> clips;
-
-    bool sameCast(const SyncScene& other) const {
-        if (!controller.same(other.controller) || !player.same(other.player) ||
-            participants.size() != other.participants.size()) return false;
-        auto same = [](const auto& a, const auto& b) {
-            return a && b ? a->same(*b) : !a && !b;
-        };
-        for (size_t i = 0; i < participants.size(); ++i) {
-            const auto& a = participants[i];
-            const auto& b = other.participants[i];
-            if (a.type != b.type || a.index != b.index || a.thirdPerson != b.thirdPerson ||
-                !same(a.instance, b.instance) || !same(a.target, b.target)) return false;
-        }
-        return true;
-    }
-};
-
 struct PlayerSyncSample {
     enum class State { Missing, Idle, Active };
     State state = State::Missing;

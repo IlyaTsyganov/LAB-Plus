@@ -19,6 +19,7 @@
 #include "player_state_blend_observer.h"
 #include "player_state_marker_history.h"
 #include "player_state_sync.h"
+#include "player_state_sync_seek.h"
 #include "player_state_sync_drops.h"
 #include "player_state_graph_tail.h"
 #include "player_state_loop.h"
@@ -2757,6 +2758,76 @@ static WriteResult apply(const WallMemory& memory, uintptr_t base, const PlayerS
     });
 }
 
+#if defined(LABPLUS_STATE_MODULE)
+// Read the HP of participants from the same generation that was validated
+// by samplePlayerSync. Role props have no health component. A dead target
+// must not be made alive by merely rewinding its model.
+static bool syncVitals(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerLifetime& life, SyncFrame& frame) {
+    const auto layout = resolveEnemyTelemetryLayout(lookup);
+    uintptr_t slots = 0, owner = 0;
+    uint32_t count = 0;
+    const auto table = life.level.map + kProfile11.mapEntitiesOffset;
+    const auto playerHP = life.player + health;
+    uint8_t dead = 0;
+    float hp = 0;
+    if (!layout.valid || !memory.get(table, slots) || !memory.get(table + 8, count) ||
+        !count || count > 32768 || !event_detail::readableRange(slots, count * sizeof(event_detail::Slot)) ||
+        !memory.get(playerHP + 0xe0, owner) || owner != life.player ||
+        !memory.get(playerHP + 0xe8, dead) || dead || !memory.get(playerHP + 28, hp) || !(hp > 0)) return false;
+    frame.health.push_back(hp);
+    std::unordered_map<uint32_t, float> values;
+    for (const auto& role : frame.scene.participants) {
+        for (const auto* ref : {&role.instance, &role.target}) {
+            auto& current = frame.health.emplace_back(0.f);
+            if (!*ref) continue;
+            const auto& id = (**ref).entity;
+            const auto [it, fresh] = values.try_emplace(id.index);
+            if (fresh) {
+                event_detail::Slot row{};
+                uintptr_t vt = 0;
+                if (id.index >= count || !memory.read(slots + id.index * sizeof(row), &row, sizeof(row)) ||
+                    row.id != id.id || row.generation != id.generation || !row.entity ||
+                    !memory.get(row.entity, vt) || vt != base + id.type) return false;
+                const auto type = readEntityClass(memory, vt, base, kProfile11);
+                if (type.empty()) return false;
+                if (type == "idAI2") {
+                    float maximum = 0;
+                    if (!memory.get(row.entity + layout.health + layout.dead, dead) || dead ||
+                        !readEnemyTelemetryHealthComponent(memory, row.entity, layout, 0, it->second, maximum) ||
+                        !(it->second > 0)) return false;
+                }
+            }
+            current = it->second;
+        }
+    }
+    return true;
+}
+
+static std::optional<SyncFrame> readSyncFrame(const WallMemory& memory, uintptr_t base,
+    const GraphLookup& lookup, const PlayerLifetime& life, const SyncScene& scene,
+    SyncBinding& binding, const char*& reason, bool* blending = nullptr) {
+    reason = "unbound controller";
+    if (!syncEventLayoutMatches(lookup) || !bindSync(memory, life.player, scene, binding)) return {};
+    auto events = sampleSyncEvents(memory, binding.controller, scene.tick,
+        [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); }, &reason, &binding.nodes);
+    if (!events) return {};
+    SyncFrame result{scene, std::move(*events), binding.mask, {}};
+    reason = "participant unavailable";
+    if (!syncVitals(memory, base, lookup, life, result)) return {};
+    reason = "unstable animation graph";
+    if (!result.valid()) {
+        if (blending) *blending = result.blendingIn();
+        return {};
+    }
+    reason = "scene changed";
+    const auto after = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+    if (!after.valid || after.ticks != scene.tick || !samePlayer(memory, base, life)) return {};
+    return result;
+}
+
+#endif
+
 static void run(const MeathookHudApi& api, PlayerStateSession& session, const GameProfile* profile,
     const PlayerStateServices& services) {
     const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
@@ -2789,6 +2860,37 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         return it->second;
     };
 #if defined(LABPLUS_STATE_MODULE)
+    if (session.checkSync.slot && session.lifetime() && profile == &kProfile11 && api.findClass) {
+        const auto check = session.checkSync;
+        const auto* snapshot = session.get(check.slot);
+        const auto& life = *session.lifetime();
+        const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+        if (!clock.valid || clock.ticks != check.tick) {
+            session.checkSync = {};
+            if (snapshot && snapshot->sync) {
+                const loss::Operation seek{check.operation, check.slot, session.captureIds[check.slot - 1],
+                    snapshot->tick, check.tick};
+                const char* outcome = "unavailable";
+                std::string blend;
+                if (clock.valid && clock.ticks > check.tick) {
+                    const auto scene = samplePlayerSync(memory, base, life, clock.ticks, lookup, kProfile11,
+                        [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); });
+                    SyncBinding binding;
+                    const char* why = "";
+                    if (scene.scene) {
+                        auto live = readSyncFrame(memory, base, lookup, life, *scene.scene, binding, why);
+                        if (live) {
+                            outcome = syncProgressed(*snapshot->sync, *live, check.tick) ?
+                                "confirmed" : "different";
+                            if (blend_detail::layout(lookup)) blend = describeSyncBlend(memory, binding, *live);
+                        }
+                    }
+                }
+                services.log((seek.prefix("sync-next") + "clocks=" + outcome +
+                    " tick=" + std::to_string(clock.ticks) + " " + blend).c_str());
+            }
+        }
+    }
     if (!session.inspectedInventory && session.lifetime() && !session.hasRequest() && !session.pending() &&
         !session.input.active.buttons && !session.blocked() && profile == &kProfile11 && api.findClass &&
         services.idle() && labAppAvailable()) {
@@ -2943,6 +3045,10 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         }
     }
     auto action = session.take();
+#if defined(LABPLUS_STATE_MODULE)
+    const auto& first = session.firstSync;
+    if (first.slot) action = PlayerRequest{PlayerAction::Save, first.slot};
+#endif
     if (!action && !session.pending()) return;
     if (action && action->action == PlayerAction::Status) {
         api.consolePrint("%s\n", session.status().c_str());
@@ -2954,7 +3060,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     auto* saved = session.get(slot);
 #if defined(LABPLUS_STATE_MODULE)
     if (saving) {
-        audit = {nextOperationId(), slot, 0, -1};
+        audit = {first.slot ? first.operation : nextOperationId(), slot, 0, -1};
     } else {
         if (action && (!session.waitingForDash() || session.loadSlot != slot)) {
             session.loadId = nextOperationId();
@@ -3012,6 +3118,90 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     if (!saving && action) session.beginLoad(slot, requestedAt);
     PlayerState current;
     LiveResources live;
+#if defined(LABPLUS_STATE_MODULE)
+    // Graph slots never fall back to the ordinary placement path.
+    auto processSync = [&](const std::optional<SyncScene>& scene, const PlayerLifetime& life, int64_t tick) {
+        if (!scene || !inputForeground() || !gameplayVisible(memory, base, kProfile11) ||
+            (!saving && !(saved->life == life))) {
+            reply(saving ? "Sync not ready. Previous slot kept." :
+                "Saved sync no longer active. No change.");
+            return;
+        }
+        auto deferEntry = [&] {
+            if (!first.slot)
+                session.firstSync = {slot, audit.id, requestedAt, scene->controller, scene->player};
+        };
+        if (saving && FirstSyncTick::unbuilt(*scene)) return deferEntry();
+        SyncBinding binding;
+        const char* reason = "";
+        bool blending = false;
+        auto frame = readSyncFrame(memory, base, lookup, life, *scene, binding, reason, &blending);
+        if (!frame) {
+            // Replaying the clip clock alone cannot reproduce a changing
+            // mix. Keep a request at entry on the first fully weighted pose.
+            if (saving && blending && FirstSyncTick::entering(*scene)) return deferEntry();
+            reply(label + " sync unavailable (" + reason + "). " +
+                (saving ? "Previous slot kept." : "No change."));
+            return;
+        }
+        if (saving) {
+            PlayerState snapshot;
+            snapshot.life = life;
+            snapshot.tick = tick;
+            snapshot.sync = std::move(*frame);
+            if (!session.store(slot, snapshot)) {
+                reply("Sync capture rejected. Previous slot kept.");
+                return;
+            }
+            session.captureIds[slot - 1] = audit.id;
+            audit.source = tick;
+            audit.revision = audit.id;
+            services.preview(slot, snapshot.sync->health.front(), GetTickCount64());
+            reported = true;
+            services.log((audit.prefix("sync-save") + "tracks=" +
+                std::to_string(snapshot.sync->window.leaves.size()) + " markers=" +
+                std::to_string(snapshot.sync->window.markers.size()) + " entryDelayMs=" +
+                std::to_string(first.slot ? requestedAt - first.requested : 0)).c_str());
+            reply(label + (first.slot ? " saved at first stable pose" : " saved") +
+                " (current sync and event interval only).");
+            return;
+        }
+        const auto plan = planSyncSeek(memory, *saved->sync, *frame, binding);
+        if (!plan) {
+            reply(label + " sync participants, graph or event interval changed. No change.");
+            return;
+        }
+        if (plan->edits.empty()) {
+            reply(label + " already at saved sync frame.");
+            return;
+        }
+        SyncBinding fresh;
+        if (!bindSync(memory, life.player, *scene, fresh) || fresh.controller != binding.controller ||
+            fresh.mask != binding.mask || !inputForeground() || !services.idle()) {
+            reply("Sync owner is no longer available. No change.");
+            return;
+        }
+        const auto result = applyWindup<2 * SyncFrame::maxLeaves + 1>(*plan, [&](const WindupEdit& edit, int64_t expected) {
+            int64_t value = 0;
+            return writableScalar(edit.at, edit.width) &&
+                memory.read(edit.at, &value, edit.width) && value == expected;
+        }, exchangeWindup);
+        if (result != WriteResult::Confirmed) {
+            const bool uncertain = result == WriteResult::Uncertain;
+            reply(uncertain ? "Sync rollback uncertain. Reload the level before retrying." :
+                "Sync changed during seek. No changes retained.", uncertain);
+            return;
+        }
+        reported = true;
+        session.checkSync = {slot, audit.id, tick};
+        audit.applied = tick;
+        services.log((audit.prefix("sync-seek") + "tracks=" +
+            std::to_string(binding.nodes.size()) + " edits=" + std::to_string(plan->edits.size()) +
+            " from=" + std::to_string(tick - frame->window.leaves.front().clip.start) +
+            " to=" + std::to_string(saved->tick - saved->sync->window.leaves.front().clip.start)).c_str());
+        reply(label + " sync clocks restored.");
+    };
+#endif
     auto readCurrent = [&] {
         // The render thread briefly owns the checkpoint lock even while
         // polling an empty queue. Defer a load, never a time-sensitive save.
@@ -3035,9 +3225,13 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                         [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); });
                     const auto end = readGameTimerClock(memory, base, kProfile11, life.level, flame);
                     if (end.valid && end.ticks == now.ticks && samePlayer(memory, base, life)) {
-                        services.log((audit.prefix("sync") + scene.describe()).c_str());
-                        if (saving && scene.blocksPlacement()) {
-                            reply("Cannot capture an active or unresolved sync. Previous slot kept.");
+                        if (!first.slot) services.log((audit.prefix("sync") + scene.describe()).c_str());
+                        if (first.slot && (!scene.scene || !first.matches(*scene.scene, requestedAt))) {
+                            reply("First sync tick changed. Previous slot kept.");
+                            return false;
+                        }
+                        if ((saving && scene.blocksPlacement()) || (!saving && saved->sync)) {
+                            processSync(scene.scene, life, now.ticks);
                             return false;
                         }
                         if (!saving && action && saved->life == life && inputForeground() &&
@@ -3074,6 +3268,10 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         return true;
     };
     if (!readCurrent()) return;
+#if defined(LABPLUS_STATE_MODULE)
+    if (first.slot) return reply("Sync ended before graph was built. Previous slot kept.");
+#endif
+    if (!saving && saved->sync) return reply(label + " sync ended. No change.");
 #if defined(LABPLUS_STATE_MODULE)
     if (session.syncWait.active()) {
         // After the scene the engine can queue a return to the last

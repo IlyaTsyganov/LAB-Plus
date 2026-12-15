@@ -627,6 +627,55 @@ static void checkLoopPrefix(const Path& root, Loader& loader, const Ticket& one,
         "loop prefix identity, placement or active input changed on rollback");
 }
 
+static constexpr uint64_t syncFrameRevision = 167;
+
+static void checkSyncFrame(const Path& root, Loader& loader, const Ticket& one, const Ticket& two,
+    unsigned char* data, uint32_t& length) {
+    using namespace player11;
+    PlayerStateSession slots;
+    check(data[0] == 19 && Transfer::restore(slots, data, length) && slots.get(1), "v19 before scene");
+    const std::vector<unsigned char> original(data, data + length);
+    PlayerState state;
+    state.life = slots.get(1)->life;
+    state.tick = 100000;
+    auto& frame = state.sync.emplace();
+    frame.bindings = 6;
+    auto& scene = frame.scene;
+    scene.player.entity.id = state.life.id;
+    scene.player.entity.generation = state.life.generation;
+    scene.controller.entity.id = 20;
+    scene.participants.push_back({0, 0, false, scene.player, {}});
+    scene.node = 4;
+    scene.animation = "test/paired-motion";
+    scene.updated = scene.events.built = scene.tick = state.tick;
+    frame.health = {100, 0, 0};
+    HandClip clip;
+    clip.name = scene.animation;
+    clip.frames = 90;
+    clip.fps = 30;
+    clip.path = 1;
+    clip.ticksPerSecond = 999960;
+    clip.scales[0] = clip.scales[1] = clip.scales[2] = clip.weight = clip.rate = 1;
+    clip.lastEventFrame = 3;
+    scene.clips.emplace().leaves.push_back(clip);
+    frame.window.models = 4;
+    frame.window.leaves = {{0, clip}, {3, clip}};
+    frame.window.markers = {{1, 10.5f, 27, 170}};
+    check(slots.store(9, state) && Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 20,
+        "v20 can coexist with loop prefixes");
+    check(!resolve(two).copyIn(data, length - 1), "truncated scene handoff");
+    check(resolve(two).copyOut(data, maxTransferBytes, &length) && length == original.size() &&
+        std::memcmp(data, original.data(), length) == 0, "failed scene import displaced old slots");
+    check(Transfer::save(slots, data, maxTransferBytes, &length) &&
+        resolve(two).copyIn(data, length), "v20 import after truncation");
+    const std::vector<unsigned char> expected(data, data + length);
+    checkGalleryRollback(root, loader, one, two, syncFrameRevision, 41, expected, data, length);
+    PlayerStateSession result;
+    check(Transfer::restore(result, data, length) && result.get(9) && result.get(9)->sync &&
+        result.get(9)->sync->scene.sameCast(scene) && result.get(9)->sync->window.sameInterval(frame.window) &&
+        result.get(10) && result.get(10)->loopPrefix, "restored scene or loop changed");
+}
+
 int wmain(int argc, wchar_t** argv) {
     try {
         check(argc == 4, "test requires an isolated folder and two revision tickets");
@@ -650,6 +699,8 @@ int wmain(int argc, wchar_t** argv) {
         PlayerState saved;
         saved.life.level = {1, 2, "game/sp/test/test"};
         saved.life.player = 3;
+        saved.life.id = 7;
+        saved.life.generation = 1;
         saved.life.record = 4;
         saved.life.campaignSlot = "GAME-AUTOSAVE0";
         saved.tick = 100000;
@@ -1106,6 +1157,8 @@ int wmain(int argc, wchar_t** argv) {
                                 }
                                 if (two.revision >= loopPrefixRevision) {
                                     checkLoopPrefix(root, loader, one, two, data.get(), length);
+                                    if (two.revision >= syncFrameRevision)
+                                        checkSyncFrame(root, loader, one, two, data.get(), length);
                                 }
                                 loader.close(services, api);
                             }
