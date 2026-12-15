@@ -12,6 +12,16 @@ struct SyncCueDefinition {
     int32_t arguments = 0, kind = 0, flags = 0;
     std::string name, format, types, names;
 
+    // Only on a newly created cast moving forward. These initial model
+    // callbacks are not reversible and never authorize a regular seek.
+    bool initializesModel() const {
+        if (kind != 2 || flags != 4 || arguments != 2) return false;
+        return (name == "ae_hideParticipant_ByIndex" && format == "4i" &&
+                types == "idMD6Anim*;int;" && names == "anim;index;") ||
+            (name == "ae_goreEnableByName" && format == "4s" &&
+                types == "idMD6Anim*;char*;" && names == "anim;goreName;");
+    }
+
     bool presentation() const {
         if (kind != 2 || flags != 4) return false;
         if (name == "ae_startFX")
@@ -29,7 +39,7 @@ struct SyncCueDefinition {
 // table. Read only the fields of the particular crossed declaration.
 template<class Memory, class Text>
 bool presentationCue(const Memory& memory, uintptr_t base, size_t span, uintptr_t table,
-    int number, Text text) {
+    int number, Text text, bool initial = false) {
     if (!base || base > UINTPTR_MAX - span || span < 4096 * 8 ||
         table < base || table - base > span - 4096 * 8 || number < 0 || number >= 4096) return false;
     StateObservation<Memory> observed{memory, {}};
@@ -47,7 +57,7 @@ bool presentationCue(const Memory& memory, uintptr_t base, size_t span, uintptr_
         observed.get(def + 0x2c, d.arguments) && observed.get(def + 0x38, d.flags) &&
         observed.get(def + 0x3c, d.kind) && read(def, d.name) && read(def + 8, d.format) &&
         read(def + 0x10, d.types) && read(def + 0x18, d.names) &&
-        d.presentation() && observed.unchanged();
+        (d.presentation() || (initial && d.initializesModel())) && observed.unchanged();
 }
 
 // Same actor generation, same declared point, same actual handler. Compare

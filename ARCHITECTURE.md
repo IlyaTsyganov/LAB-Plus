@@ -465,8 +465,16 @@ the controller and active roles through managed entity references. Map
 compaction can change row indices while identity stays the same. A deferred
 load checks the same controller until both the player and the scene are
 released, then revalidates the hand binding and the ordinary load conditions.
-Waiting state belongs to the session. A save inside a scene leaves the
-existing slot untouched. The controller and participants are not restored.
+Waiting state belongs to the session. The development module captures a
+stable joint graph in a dedicated slot. Its [entry reader](Native/CollisionViewer/src/player_state_sync_start.h)
+resolves the saved interaction against the same living actor and checks
+the engine's new controller before binding an empty cast. The runtime
+calls the single-player engine on the game thread. The session only
+keeps the request number, controller ID and birth tick while awaiting
+the first stable update. [Role matching](Native/CollisionViewer/src/player_state_sync_reentry.h)
+pairs the saved phase with the new event histories. Neither temporary
+model pointers nor an in-flight start cross module replacement. A scene
+slot does not recreate missing actors or undo world events.
 
 The session verifies the primary item, the temporary hand owner and the
 return item independently. A verified forward seek can stop just before

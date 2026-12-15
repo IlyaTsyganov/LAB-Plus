@@ -22,6 +22,7 @@
 #include "player_state_sync_seek.h"
 #include "player_state_sync_history.h"
 #include "player_state_sync_reentry.h"
+#include "player_state_sync_start.h"
 #include "player_state_sync_drops.h"
 #include "player_state_graph_tail.h"
 #include "player_state_loop.h"
@@ -2912,6 +2913,142 @@ static CancelResult cancelToWorld(const WallMemory& memory, uintptr_t base, cons
     return invokeCancel(memory, base, *live);
 }
 
+// Submit once on the main game callback. The engine creates the controller
+// for the existing participants and processes its own interaction request.
+static bool executeSyncEntry(uintptr_t base, uintptr_t player, uintptr_t actor, const sync_start::Request& offer) {
+    using Execute = void (*)(uintptr_t, uintptr_t, uintptr_t, const sync_start::Request*, bool);
+    __try {
+        reinterpret_cast<Execute>(base + sync_start::execute)(
+            player + sync_start::melee, player, actor, &offer, false);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Single-player event consumer used for an already allocated, unbound
+// controller. Variant zero is the sole entry checked by singleVariant().
+static bool bindSyncEntry(uintptr_t base, uintptr_t player, uintptr_t actor,
+    const sync_start::Request& offer, int request) {
+    using Bind = void (*)(uintptr_t, int, uintptr_t, uintptr_t, uintptr_t, int,
+        const float*, const float*, float);
+    const auto* pos = offer.transform.data();
+    __try {
+        reinterpret_cast<Bind>(base + sync_start::bindLocal)(
+            player + sync_start::melee, request, player, actor, offer.declaration, 0, pos, pos + 3, 0.f);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+static std::optional<ActorChange> findSyncTarget(const WallMemory& memory, uintptr_t base, const LevelIdentity& level,
+    const GraphLookup& lookup, const SyncMember& wanted, float hp) {
+    const auto at = level.map + kProfile11.mapEntitiesOffset;
+    uintptr_t slots = 0;
+    uint32_t count = 0;
+    if (!memory.get(at, slots) || !memory.get(at + 8, count) || !count || count > 32768 ||
+        !event_detail::readableRange(slots, count * sizeof(event_detail::Slot))) return {};
+    std::vector<event_detail::Slot> rows(count);
+    if (!memory.read(slots, rows.data(), count * sizeof(rows[0]))) return {};
+    std::optional<ActorChange> actor;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (rows[i].id != wanted.entity.id) continue;
+        uintptr_t vt = 0;
+        const auto entity = rows[i].entity;
+        if (actor || rows[i].generation != wanted.entity.generation ||
+            !event_detail::readableRange(entity, 0x64b8) || !memory.get(entity, vt) || vt != base + aiEntityTable)
+            return {};
+        const auto layout = resolveEnemyTelemetryLayout(lookup);
+        float before = 0, maximum = 0;
+        if (!layout.valid || !readEnemyTelemetryHealthComponent(memory, rows[i].entity, layout, 0,
+            before, maximum) || !(before > 0)) return {};
+        actor = ActorChange{wanted.entity, wanted.spawned, before, hp};
+        actor->identity.index = i;
+    }
+    return actor;
+}
+
+static bool eligibleSyncEntry(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const SyncFrame& frame) {
+    if (!sync_start::layout(lookup) || !syncDefinitionLayout(lookup)) return false;
+    const auto table = syncEventTable(memory, base, kProfile11);
+    return table && sync_start::canStart(frame, [&](int number) {
+        return presentationCue(memory, base, kProfile11.imageSize, table, number,
+            [&](uintptr_t address) { return readEntityText(memory, address, 128); }, true);
+    });
+}
+
+enum class SyncStartResult { Unsupported, TargetChanged, Busy, Submitted, Uncertain };
+
+static SyncStartResult startSyncEntry(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const SyncFrame& saved, const PlayerState& current, const PlayerStateServices& services,
+    PlayerStateSession::StartingSync& receipt) {
+    const auto& life = current.life;
+    const auto player = life.player;
+    const auto attack = player + sync_start::melee;
+    const auto* target = sync_cancel::target(saved.scene);
+    if (!target || saved.scene.tick >= current.tick || !eligibleSyncEntry(memory, base, lookup, saved) ||
+        !actorLayoutMatches(lookup) || !syncEventLayoutMatches(lookup) ||
+        life.level.name.rfind("game/sp/", 0) != 0 ||
+        !hudExecutable(base, reinterpret_cast<void*>(base + sync_start::execute)) ||
+        !hudExecutable(base, reinterpret_cast<void*>(base + sync_start::bindLocal)) ||
+        !sync_start::codeMatches([&](uint32_t offset, uint32_t size, uint64_t expected) {
+            return playerCodeMatches(memory, base + offset, size, expected);
+        })) return SyncStartResult::Unsupported;
+    if (current.health != saved.health.front() || !ordinaryGameplay(memory, player) ||
+        samplePlayerSync(memory, base, life, current.tick, lookup, kProfile11,
+            [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); }).blocksPlacement())
+        return SyncStartResult::Busy;
+
+    const auto wanted = findSyncTarget(memory, base, life.level, lookup, *target, saved.health[3]);
+    const ActorHealthBindings actors{memory, life.level, base};
+    uintptr_t actor = 0;
+    if (!wanted || !actors.address(*wanted, wanted->before, &actor)) return SyncStartResult::TargetChanged;
+    const auto offer = sync_start::prepare(memory, player, actor, *saved.entry,
+        [&](uintptr_t at) { return readEntityText(memory, at, 256); });
+    int id = 0;
+    uintptr_t again = 0;
+    const auto tick = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+    if (!offer || !memory.get(attack + 0x4b8, id) || id < 0 || id >= INT_MAX ||
+        !tick.valid || tick.ticks != current.tick || !samePlayer(memory, base, life) ||
+        !actors.address(*wanted, wanted->before, &again) || again != actor ||
+        !inputForeground() || !gameplayVisible(memory, base, kProfile11) ||
+        !labAppAvailable() || !services.idle()) return SyncStartResult::Busy;
+
+    // A finisher may have changed the victim's HP on entry. Only the
+    // original live actor is eligible for the existing verified HP write.
+    if (wanted->before != wanted->after) {
+        ActorPlan health;
+        health.changes.push_back(*wanted);
+        const auto changed = restoreActors(memory, base, lookup, current, health);
+        if (changed == WriteResult::Uncertain) return SyncStartResult::Uncertain;
+        if (changed != WriteResult::Confirmed) return SyncStartResult::TargetChanged;
+    }
+    if (!executeSyncEntry(base, player, actor, *offer)) return SyncStartResult::Uncertain;
+    const int accepted = id + 1;
+    auto inspect = [&](uint32_t& owner) {
+        return sync_start::admission(memory, base, player, actor, offer->declaration,
+            saved.scene, accepted, current.tick, owner);
+    };
+    uint32_t token = 0;
+    const auto state = inspect(token);
+    if (state == sync_start::Admission::Empty) {
+        // A new melee request can miss the original eligibility window.
+        // Consume its prepared local state once, on the same tick, without
+        // sending another input or creating another controller.
+        uint32_t verified = 0;
+        const auto now = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+        if (!now.valid || now.ticks != current.tick || !samePlayer(memory, base, life) ||
+            !actors.address(*wanted, wanted->after, &again) || again != actor ||
+            !bindSyncEntry(base, player, actor, *offer, accepted) ||
+            inspect(verified) != sync_start::Admission::Running || verified != token)
+            return SyncStartResult::Uncertain;
+    } else if (state != sync_start::Admission::Running) return SyncStartResult::Uncertain;
+    receipt = {token, current.tick, accepted};
+    return SyncStartResult::Submitted;
+}
+
 #endif
 
 static void run(const MeathookHudApi& api, PlayerStateSession& session, const GameProfile* profile,
@@ -3166,6 +3303,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     if (session.blocked()) return reply("Previous restore uncertain. Reload the level first.");
     if (session.expired(GetTickCount64())) {
 #if defined(LABPLUS_STATE_MODULE)
+        if (session.startingSync.controller) return reply("Scene started but saved phase timed out.");
         if (session.syncWait.active()) return reply("Sync release timed out. No position change requested.");
         if (session.quickSent) return reply("Temporary hand pose timed out.");
         if (session.statusWait) return reply("Temporary item transition timed out.");
@@ -3244,6 +3382,8 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                 session.firstSync = {slot, audit.id, requestedAt, scene->controller, scene->player};
         };
         if (saving && FirstSyncTick::unbuilt(*scene)) return deferEntry();
+        const bool starting = session.startingSync.controller != 0;
+        if (starting && FirstSyncTick::unbuilt(*scene)) return;
         SyncBinding binding;
         const char* reason = "";
         bool blending = false;
@@ -3252,14 +3392,23 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             // Replaying the clip clock alone cannot reproduce a changing
             // mix. Keep a request at entry on the first fully weighted pose.
             if (saving && blending && FirstSyncTick::entering(*scene)) return deferEntry();
+            if (starting && FirstSyncTick::entering(*scene)) return;
             reply(label + " sync unavailable (" + reason + "). " +
-                (saving ? "Previous slot kept." : "No change."));
+                (saving ? "Previous slot kept." : starting ? "Scene started without phase restore." : "No change."));
             return;
         }
         if (saving) {
             PlayerState snapshot;
             snapshot.life = life;
             snapshot.tick = tick;
+            if (!frame->tracks.empty() && sync_start::layout(lookup)) {
+                const auto cast = sync_cancel::resolve(memory, base, life.player, binding.controller, *scene);
+                if (cast) {
+                    frame->entry = sync_start::capture(memory, life.player, *cast, *scene,
+                        [&](uintptr_t at) { return readEntityText(memory, at, 256); });
+                    if (frame->entry && !eligibleSyncEntry(memory, base, lookup, *frame)) frame->entry.reset();
+                }
+            }
             snapshot.sync = std::move(*frame);
             if (!session.store(slot, snapshot)) {
                 reply("Sync capture rejected. Previous slot kept.");
@@ -3273,10 +3422,11 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             services.log((audit.prefix("sync-save") + "tracks=" +
                 std::to_string(snapshot.sync->window.leaves.size()) + " markers=" +
                 std::to_string(snapshot.sync->window.markers.size()) + " histories=" +
-                std::to_string(snapshot.sync->tracks.size()) + " entryDelayMs=" +
+                std::to_string(snapshot.sync->tracks.size()) + " entry=" +
+                std::to_string(bool(snapshot.sync->entry)) + " entryDelayMs=" +
                 std::to_string(first.slot ? requestedAt - first.requested : 0)).c_str());
             reply(label + (first.slot ? " saved at first stable pose" : " saved") +
-                " (current sync only).");
+                (snapshot.sync->entry ? " (sync, same live target)." : " (active sync only)."));
             return;
         }
         const auto table = syncDefinitionLayout(lookup) ? syncEventTable(memory, base, kProfile11) : 0;
@@ -3286,12 +3436,18 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             repeated = repeatedPhase(*saved->sync, *frame);
         }
         const auto desired = repeated ? repeated->target() : SyncSeekTarget(*saved->sync);
+        if (starting && (!repeated || !sync_start::forwardOnly(desired.phase, *frame))) {
+            if (!repeated && FirstSyncTick::entering(*scene)) return;
+            reply("Scene started but its graph crossed the saved interval.");
+            return;
+        }
         auto plan = planSyncSeek(memory, desired, *frame, binding, [&](int number) {
             return presentationCue(memory, base, kProfile11.imageSize, table, number,
-                [&](uintptr_t address) { return readEntityText(memory, address, 128); });
+                [&](uintptr_t address) { return readEntityText(memory, address, 128); }, starting);
         });
         if (!plan) {
-            reply(label + " sync participants, graph or event interval changed. No change.");
+            reply(starting ? "Scene started but the event interval changed." :
+                label + " sync participants, graph or event interval changed. No change.");
             return;
         }
         if (plan->edits.empty()) {
@@ -3301,7 +3457,8 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         SyncBinding fresh;
         if (!bindSync(memory, life.player, *scene, fresh) || fresh.controller != binding.controller ||
             fresh.mask != binding.mask || !inputForeground() || !services.idle()) {
-            reply("Sync owner is no longer available. No change.");
+            reply(starting ? "Scene started but its owner changed before phase restore." :
+                "Sync owner is no longer available. No change.");
             return;
         }
         const auto result = applyWindup<2 * SyncFrame::maxLeaves + 1>(*plan, [&](const WindupEdit& edit, int64_t expected) {
@@ -3312,6 +3469,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         if (result != WriteResult::Confirmed) {
             const bool uncertain = result == WriteResult::Uncertain;
             reply(uncertain ? "Sync rollback uncertain. Reload the level before retrying." :
+                starting ? "Scene started but the phase restore failed." :
                 "Sync changed during seek. No changes retained.", uncertain);
             return;
         }
@@ -3321,11 +3479,28 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         services.log((audit.prefix("sync-seek") + "tracks=" +
             std::to_string(binding.nodes.size()) + " cues=" + std::to_string(session.checkSync.crossed.size()) +
             " repeated=" + std::to_string(bool(session.checkSync.repeated)) +
+            " starting=" + std::to_string(starting) +
             " edits=" + std::to_string(plan->edits.size()) +
             " from=" + std::to_string(tick - frame->window.leaves.front().clip.start) +
             " to=" + std::to_string(saved->tick - saved->sync->window.leaves.front().clip.start)).c_str());
         reply(label + " sync clocks restored.");
     };
+    if (session.startingSync.controller) {
+        const auto& life = saved->life;
+        const auto tick = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+        int request = 0;
+        if (!saved->sync || !tick.valid || !samePlayer(memory, base, life) ||
+            !inputForeground() || !gameplayVisible(memory, base, kProfile11) || !labAppAvailable() ||
+            !memory.get(life.player + sync_start::melee + 0x260, request))
+            return reply("Scene started. Player unavailable for phase restore.");
+        if (tick.ticks == session.startingSync.spawned || !services.idle()) return;
+        const auto liveScene = samplePlayerSync(memory, base, life, tick.ticks, lookup, kProfile11,
+            [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); });
+        if (!liveScene.scene || !session.startingSync.matches(*liveScene.scene, request))
+            return reply("Scene started. Controller changed before phase restore.");
+        processSync(liveScene.scene, life, tick.ticks);
+        return;
+    }
 #endif
     auto readCurrent = [&] {
         // The render thread briefly owns the checkpoint lock even while
@@ -3396,6 +3571,22 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     if (!readCurrent()) return;
 #if defined(LABPLUS_STATE_MODULE)
     if (first.slot) return reply("Sync ended before graph was built. Previous slot kept.");
+    if (!saving && saved->sync && saved->sync->entry && saved->life == current.life) {
+        const auto result = startSyncEntry(memory, base, lookup, *saved->sync, current, services,
+            session.startingSync);
+        if (result == SyncStartResult::Submitted) {
+            services.log((audit.prefix("sync-start") + "controller=" +
+                std::to_string(session.startingSync.controller) + " tick=" +
+                std::to_string(session.startingSync.spawned)).c_str());
+            return;
+        }
+        if (result == SyncStartResult::Uncertain)
+            return reply("Scene start unconfirmed. Target HP or scene may have changed. Reload the level before retrying.", true);
+        if (result == SyncStartResult::TargetChanged)
+            return reply("Saved target absent or health unavailable. No change.");
+        return reply(result == SyncStartResult::Busy ? "Player or sync interaction unavailable. No change." :
+            "Unsupported sync entry. No change.");
+    }
 #endif
     if (!saving && saved->sync) return reply(label + " sync ended. No change.");
 #if defined(LABPLUS_STATE_MODULE)

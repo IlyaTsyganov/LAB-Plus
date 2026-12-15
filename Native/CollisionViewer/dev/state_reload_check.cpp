@@ -711,6 +711,42 @@ static void checkSyncTracks(const Path& root, Loader& loader, const Ticket& one,
         "v21 rollback changed a fired event or an empty resolved track");
 }
 
+static constexpr uint64_t syncEntryRevision = 207;
+
+static void checkSyncEntry(const Path& root, Loader& loader, const Ticket& one, const Ticket& two,
+    unsigned char* data, uint32_t& length) {
+    PlayerStateSession slots;
+    check(data[0] == 21 && Transfer::restore(slots, data, length) && slots.get(9) && slots.get(9)->sync &&
+        !slots.get(9)->sync->entry, "v21 import invented a scene entry");
+    const std::vector<unsigned char> original(data, data + length);
+    auto state = *slots.get(9);
+    auto& entry = state.sync->entry.emplace();
+    entry.interaction = "test/interaction";
+    entry.subweb = "test/paired";
+    entry.state = "start";
+    entry.transform = {1, 2, 3, 1, 0, 0, 0, 1, 0, 0, 0, 1};
+    entry.priority = 1.25f;
+    entry.slowMotion = false;
+    check(slots.store(9, state) && Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 22,
+        "scene entry requires v22");
+    const std::vector<unsigned char> expected(data, data + length);
+    check(!resolve(two).copyIn(data, length - 1) &&
+        resolve(two).copyOut(data, maxTransferBytes, &length) && length == original.size() &&
+        std::memcmp(data, original.data(), length) == 0, "failed v22 import displaced v21 slots");
+    check(resolve(two).copyIn(expected.data(), static_cast<uint32_t>(expected.size())), "v22 import after truncation");
+
+    checkGalleryRollback(root, loader, one, two, syncEntryRevision, 45, expected, data, length);
+    PlayerStateSession result;
+    check(Transfer::restore(result, data, length) && result.get(10) && result.get(10)->loopPrefix &&
+        result.get(9) && result.get(9)->sync && result.get(9)->sync->tracks.size() == 2 &&
+        result.get(9)->sync->entry, "lost scene entry, events or adjacent loop on v22 rollback");
+    const auto& restored = *result.get(9)->sync->entry;
+    check(restored.interaction == entry.interaction && restored.subweb == entry.subweb &&
+        restored.state == entry.state && restored.transform == entry.transform &&
+        restored.priority == entry.priority && restored.slowMotion == entry.slowMotion,
+        "v22 rollback changed scene entry");
+}
+
 int wmain(int argc, wchar_t** argv) {
     try {
         check(argc == 4, "test requires an isolated folder and two revision tickets");
@@ -1196,6 +1232,8 @@ int wmain(int argc, wchar_t** argv) {
                                         checkSyncFrame(root, loader, one, two, data.get(), length);
                                     if (two.revision >= syncTrackRevision)
                                         checkSyncTracks(root, loader, one, two, data.get(), length);
+                                    if (two.revision >= syncEntryRevision)
+                                        checkSyncEntry(root, loader, one, two, data.get(), length);
                                 }
                                 loader.close(services, api);
                             }

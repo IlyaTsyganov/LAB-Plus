@@ -378,6 +378,7 @@ public:
         loadId = 0;
         loadSlot = 0;
         syncWait = {};
+        startingSync = {};
         statusWait = statusSent = changeReturn = false;
         quickSent = false;
         pendingItem = 0;
@@ -411,6 +412,7 @@ public:
         perkSwitch = {};
         firstSync = {};
         syncWait = {};
+        startingSync = {};
 #endif
         disabled = disabled || block;
         dashDeadline = 0;
@@ -445,6 +447,16 @@ public:
     bool inspectedInventory = false;
     unsigned pendingItem = 0;
     player11::PendingHold resumeAttack;
+    struct StartingSync {
+        uint32_t controller = 0;
+        int64_t spawned = 0;
+        int request = 0;
+
+        bool matches(const player11::SyncScene& scene, int id) const {
+            return controller && controller == scene.controller.entity.id && request == id &&
+                scene.controller.spawned == spawned && player11::FirstSyncTick::entering(scene);
+        }
+    } startingSync;
     player11::SyncWait syncWait;
     player11::FirstSyncTick firstSync;
     bool waitForSync(uint32_t token, int64_t spawned, int64_t tick, uint64_t now) {
@@ -460,6 +472,7 @@ public:
     }
     void syncStopped(uint64_t now) {
         syncWait = {};
+        startingSync = {};
         deadline = now + 250;
     }
     bool quickSent = false;
@@ -590,6 +603,7 @@ public:
         input.clear("idle");
 #if defined(LABPLUS_STATE_MODULE)
         syncWait = {};
+        startingSync = {};
         bindIdle.reset();
         verifyBoundIdle.reset();
         windup = {};

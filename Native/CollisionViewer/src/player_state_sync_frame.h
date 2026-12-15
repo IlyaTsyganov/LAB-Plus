@@ -3,6 +3,8 @@
 #include "player_state_world.h"
 #include "player_state_sync_event_window.h"
 #include <algorithm>
+#include <array>
+#include <string>
 #include <bitset>
 #include <cmath>
 #include <optional>
@@ -97,6 +99,38 @@ struct SyncTrack {
     bool local = false;
 };
 
+// Only values from the accepted interaction survive controller teardown.
+// The engine must create a new request ID, participants and animation web.
+struct SyncEntry {
+    std::string interaction, subweb, state;
+    std::array<float, 12> transform{}; // position followed by the three basis vectors
+    float priority = 0;
+    bool slowMotion = false;
+
+    static bool name(const std::string& value) {
+        return !value.empty() && value.size() <= 255 &&
+            std::all_of(value.begin(), value.end(), [](unsigned char ch) {
+                return ch >= 32 && ch < 127 && ch != '?';
+            });
+    }
+
+    bool valid() const {
+        if (!name(interaction) || !name(subweb) || !name(state) || slowMotion ||
+            !(priority >= 0 && priority <= 1e6f)) return false;
+        const auto& t = transform;
+        for (auto v : t) if (!(std::abs(v) <= 1e6f)) return false;
+        for (int i = 3; i < 12; i += 3) {
+            for (int j = i; j < 12; j += 3) {
+                const auto dot = t[i] * t[j] + t[i + 1] * t[j + 1] + t[i + 2] * t[j + 2];
+                if (std::abs(dot - (i == j ? 1.f : 0.f)) > .002f) return false;
+            }
+        }
+        const auto determinant = t[3] * (t[7] * t[11] - t[8] * t[10]) -
+            t[4] * (t[6] * t[11] - t[8] * t[9]) + t[5] * (t[6] * t[10] - t[7] * t[9]);
+        return std::abs(determinant - 1.f) <= .003f;
+    }
+};
+
 // A live-scene slot carries no physics checkpoint and no engine addresses.
 // Bindings disambiguate master, melee and saved references to the same owner.
 struct SyncFrame {
@@ -106,6 +140,7 @@ struct SyncFrame {
     uint8_t bindings = 0;
     std::vector<float> health;
     std::vector<SyncTrack> tracks;
+    std::optional<SyncEntry> entry;
 
     static const SyncTrack* findTrack(const std::vector<SyncTrack>& history, size_t leaf) {
         for (const auto& t : history) if (t.leaf == leaf) return &t;
@@ -135,7 +170,11 @@ struct SyncFrame {
         for (const auto& row : t.rows) {
             if (row.marker >= window.markers.size() || seen[row.marker] ||
                 window.markers[row.marker].leaf != t.leaf || !window.passed(row.marker) ||
-                row.start < scene.controller.spawned || row.start > row.triggered || row.triggered > scene.tick)
+                row.start < 0 || row.start > row.triggered || row.triggered > scene.tick ||
+                row.triggered < scene.controller.spawned) return false;
+            // Advancing a fresh controller shifts its clip start behind its
+            // birth. Only the exact play clock can explain an earlier start.
+            if (row.start < scene.controller.spawned && row.start != window.leaves[t.leaf].clip.start)
                 return false;
             seen.set(row.marker);
         }
@@ -191,7 +230,7 @@ struct SyncFrame {
                 marker.number < 0 || marker.number > 4095 ||
                 !(marker.frame >= 0 && marker.frame < window.leaves[marker.leaf].clip.frames)) return false;
         }
-        if (tracks.size() > 33) return false;
+        if (tracks.size() > 33 || (entry && (tracks.empty() || !entry->valid()))) return false;
         std::bitset<maxLeaves> seen;
         for (const auto& t : tracks) {
             if (!validTrack(t) || seen[t.leaf]) return false;

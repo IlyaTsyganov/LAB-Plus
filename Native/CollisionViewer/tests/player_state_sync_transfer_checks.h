@@ -68,7 +68,7 @@ inline void syncTransferChecks() {
         check(!Transfer::restore(restored, data.data(), length) && !restored.active(), message);
         data[at] = original;
     };
-    reject(0, 22, "unknown schema");
+    reject(0, 23, "unknown schema");
     reject(tag, 2, "nonbinary scene discriminator");
     reject(tag + 1, static_cast<unsigned char>(data[tag + 1] ^ 1), "slot and scene clock mismatch");
     constexpr size_t markerBytes = sizeof(uint8_t) + sizeof(float) + sizeof(int16_t) + sizeof(uint32_t);
@@ -146,6 +146,46 @@ inline void syncTransferChecks() {
         restored.get(10)->sync && restored.get(10)->sync->tracks.size() == 2 &&
         restored.get(10)->sync->tracks[1].local && !restored.get(10)->sync->tracks[0].local,
         "clock domains survive v21 handoff");
+    check(!restored.get(10)->sync->entry, "old scene acquired an entry on v21 import");
+    restored.reset();
+    const auto plain = *source.get(9);
+    check(source.store(9, scene) && source.store(10, plain) && save(source) && data[0] == 21,
+        "a later v20 scene cannot lower the schema");
+    check(source.store(10, scene) && save(source) && data[0] == 21, "both scenes have tracks");
+    const std::vector<unsigned char> tracked(data.begin(), data.begin() + length);
+    auto& entry = frame.entry.emplace();
+    entry.interaction = "test/interaction";
+    entry.subweb = "test/subweb";
+    entry.state = "start";
+    entry.transform = {1, 2, 3, 1, 0, 0, 0, 1, 0, 0, 0, 1};
+    entry.priority = 1.25f;
+    entry.slowMotion = false;
+    check(source.store(10, scene) && save(source) && data[0] == 22, "v21 slot hid a later v22 entry");
+    // Slot nine gains an absent-entry flag before the final scene.
+    const auto present = tracked.size() + 1;
+    check(present < length && data.at(present) == 1, "missing scene entry flag");
+    reject(present, 2, "nonbinary entry flag");
+    reject(present + 1 + sizeof(uint32_t), 0, "embedded null in interaction name");
+    reject(length - 1, 2, "nonbinary slow motion flag");
+    check(!Transfer::restore(restored, data.data(), length - 1) && !restored.active(),
+        "truncated entry accepted earlier slots");
+    const std::vector<unsigned char> keyed(data.begin(), data.begin() + length);
+    check(!Transfer::save(source, data.data(), length - 1, &rejected), "short v22 buffer accepted");
+    check(Transfer::restore(restored, keyed.data(), length) && restored.get(9) && restored.get(9)->sync &&
+        !restored.get(9)->sync->entry && restored.get(10) && restored.get(10)->sync &&
+        restored.get(10)->sync->entry, "mixed v21 and v22 entry presence lost");
+    const auto& key = *restored.get(10)->sync->entry;
+    check(key.interaction == entry.interaction && key.subweb == entry.subweb && key.state == entry.state &&
+        key.transform == entry.transform && key.priority == entry.priority && key.slowMotion == entry.slowMotion,
+        "scene entry changed on import");
+    check(save(restored) && length == keyed.size() && std::equal(keyed.begin(), keyed.end(), data.begin()),
+        "v22 changed on repeat handoff");
+    check(source.store(9, scene) && source.store(10, plain) && save(source) && data[0] == 22,
+        "later v20 scene displaced entry");
+    frame.entry.reset();
+    check(source.store(9, scene) && source.store(10, scene) && save(source) && length == tracked.size() &&
+        std::equal(tracked.begin(), tracked.end(), data.begin()), "removing entries must recover v21 exactly");
+    check(source.store(9, plain), "restore untracked neighbor");
     frame.tracks.resize(1);
     check(source.store(10, scene) && save(source) && data[0] == 21,
         "a resolved track with no prior marker still needs v21");

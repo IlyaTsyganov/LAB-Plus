@@ -318,6 +318,18 @@ class Transfer {
                 for (auto& row : track.rows) fields(row.marker, row.start, row.triggered);
             }
         }
+        if (schema >= 22) {
+            bool present = frame.entry.has_value();
+            field(present);
+            if (!valid) return false;
+            if (present) {
+                if (input) frame.entry.emplace();
+                auto& entry = *frame.entry;
+                fields(entry.interaction, entry.subweb, entry.state);
+                for (auto& value : entry.transform) field(value);
+                fields(entry.priority, entry.slowMotion);
+            }
+        }
         return valid && s.valid();
     }
 
@@ -478,11 +490,12 @@ public:
             const auto* slot = session.get(index);
             if (!slot) continue;
             if (slot->sync) {
-                if (!slot->sync->tracks.empty()) {
-                    schema = 21;
+                if (slot->sync->entry) {
+                    schema = 22;
                     break;
                 }
-                schema = 20;
+                if (!slot->sync->tracks.empty()) schema = 21;
+                if (schema < 20) schema = 20;
                 continue;
             }
             if (slot->loopPrefix && schema < 19) schema = 19;
@@ -527,7 +540,7 @@ public:
         uint32_t schema = 0;
         bool blocked = false;
         transfer.fields(schema, blocked);
-        if (!transfer.valid || (schema < 1 || schema > 21)) return false;
+        if (!transfer.valid || (schema < 1 || schema > 22)) return false;
         std::array<std::optional<PlayerState>, 10> slots{};
         const PlayerLifetime* owner = nullptr;
         for (auto& state : slots) {
