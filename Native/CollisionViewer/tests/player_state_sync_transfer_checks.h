@@ -68,7 +68,7 @@ inline void syncTransferChecks() {
         check(!Transfer::restore(restored, data.data(), length) && !restored.active(), message);
         data[at] = original;
     };
-    reject(0, 21, "unknown schema");
+    reject(0, 22, "unknown schema");
     reject(tag, 2, "nonbinary scene discriminator");
     reject(tag + 1, static_cast<unsigned char>(data[tag + 1] ^ 1), "slot and scene clock mismatch");
     constexpr size_t markerBytes = sizeof(uint8_t) + sizeof(float) + sizeof(int16_t) + sizeof(uint32_t);
@@ -94,4 +94,62 @@ inline void syncTransferChecks() {
     source.reset();
     check(source.store(1, *first) && save(source) && length == legacy.size() &&
         std::equal(legacy.begin(), legacy.end(), data.begin()), "ordinary v19 wire format changed");
+
+    // Both clips are on frame three. The first owner is resolved before
+    // its first event. The second has already crossed two of its markers.
+    restored.reset();
+    window.markers = {{0, 7.f, 27, 170}, {1, 1.f, 27, 171}, {1, 2.f, 27, 172}, {1, 8.f, 27, 173}};
+    check(source.store(9, scene) && source.store(10, scene) && save(source) && data[0] == 20,
+        "unresolved scene histories retain v20");
+    const std::vector<unsigned char> untracked(data.begin(), data.begin() + length);
+    const auto start = frame.scene.start;
+    const auto controller = frame.scene.controller.entity.id;
+    const auto participant = frame.scene.participants.at(0).instance.value().entity.id;
+    frame.tracks = {{0, controller, {}}, {1, participant, {{1, start, start + 33332}, {2, start, start + 66664}}}};
+    check(source.store(10, scene) && save(source) && data[0] == 21,
+        "a later resolved scene selects v21 after an earlier v20 scene");
+    constexpr size_t header = 2 * sizeof(uint16_t) + sizeof(uint32_t) + sizeof(uint8_t);
+    constexpr size_t row = sizeof(uint16_t) + 2 * sizeof(int64_t);
+    const auto trackCount = untracked.size() + sizeof(uint16_t); // empty track list in slot nine
+    const auto firstTrack = trackCount + sizeof(uint16_t);
+    const auto secondTrack = firstTrack + header;
+    const auto rows = secondTrack + header;
+    check(length == rows + 2 * row, "unexpected size of v21 track records");
+    reject(trackCount, 34, "too many tracks");
+    reject(firstTrack, 2, "track without a matching leaf");
+    reject(firstTrack + 2, 34, "a target without an instance cannot own a track");
+    reject(secondTrack, 0, "duplicate leaf");
+    reject(firstTrack + 6, 2, "invalid clock domain");
+    reject(firstTrack + 6, 1, "unanchored local clock");
+    reject(secondTrack + header - 1, 2, "oversized occurrence list");
+    reject(rows, 2, "duplicated occurrence hides an earlier marker");
+    reject(rows + row, 3, "future event in history");
+    reject(rows + 9, 255, "occurrence before controller birth");
+    reject(rows + row - 1, 1, "occurrence after snapshot");
+    check(!Transfer::restore(restored, data.data(), length - 1) && !restored.active(),
+        "truncated history cannot import earlier slots");
+    check(Transfer::restore(restored, data.data(), length) && restored.get(9) && restored.get(9)->sync &&
+        restored.get(9)->sync->tracks.empty() && restored.get(10) && restored.get(10)->sync,
+        "mixed scene histories lost slot boundaries");
+    const auto& tracks = restored.get(10)->sync->tracks;
+    check(tracks.size() == 2 && tracks[0].leaf == 0 && tracks[0].owner == controller &&
+        tracks[0].rows.empty() && tracks[1].leaf == 1 && tracks[1].owner == participant &&
+        tracks[1].rows.size() == 2 && tracks[1].rows[0].marker == 1 && tracks[1].rows[0].start == start &&
+        tracks[1].rows[1].marker == 2 && tracks[1].rows[1].triggered == start + 66664,
+        "owner, marker or occurrence clocks changed in v21");
+    restored.reset();
+    auto& local = frame.tracks[1];
+    local.local = true;
+    local.rows.front().start = frame.scene.controller.spawned;
+    check(source.store(10, scene) && save(source) && data[0] == 21 &&
+        Transfer::restore(restored, data.data(), length) && restored.get(10) &&
+        restored.get(10)->sync && restored.get(10)->sync->tracks.size() == 2 &&
+        restored.get(10)->sync->tracks[1].local && !restored.get(10)->sync->tracks[0].local,
+        "clock domains survive v21 handoff");
+    frame.tracks.resize(1);
+    check(source.store(10, scene) && save(source) && data[0] == 21,
+        "a resolved track with no prior marker still needs v21");
+    frame.tracks.clear();
+    check(source.store(10, scene) && save(source) && length == untracked.size() &&
+        std::equal(untracked.begin(), untracked.end(), data.begin()), "removing tracks must recover v20 exactly");
 }

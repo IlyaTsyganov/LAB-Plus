@@ -5,20 +5,26 @@
 // The release-event lookup is read, never called. This is the original
 // idEventDef indexed getter on the independently audited timer builds. Its
 // release callback takes the source idMD6Anim pointer on the audited EXEs.
-static int syncReleaseEventNumber(const WallMemory& memory,uintptr_t base,const GameProfile& profile,const GraphLookup& lookup) {
+static uintptr_t syncEventTable(const WallMemory& memory,uintptr_t base,const GameProfile& profile) {
     uintptr_t getter=0;
     if(profile.timestamp==0x5e794131&&profile.imageSize==0x1e706000)getter=0x44b2f0;
     if(profile.timestamp==0x5ec7deca&&profile.imageSize==0x1d551000)getter=0x44f870;
     if(profile.timestamp==0x607e69b0&&profile.imageSize==0x1b5dd000)getter=0x474360;
     if(const auto* code=observationCodeProfile(profile))getter=code->event;
-    if(!getter)return -1;
+    if(!getter)return 0;
     unsigned char code[31]{};
     const unsigned char prefix[]{0x48,0x83,0xec,0x28,0x81,0xfa,0xff,0x0f,0,0,0x77,0x13,0x48,0x63,0xc2,0x48,0x8d,0x0d};
     const unsigned char tail[]{0x48,0x8b,0x04,0xc1,0x48,0x83,0xc4,0x28,0xc3};
-    if(!memory.read(base+getter,code,sizeof(code))||memcmp(code,prefix,sizeof(prefix))||memcmp(code+22,tail,sizeof(tail)))return -1;
+    if(!memory.read(base+getter,code,sizeof(code))||memcmp(code,prefix,sizeof(prefix))||memcmp(code+22,tail,sizeof(tail)))return 0;
     int32_t relative=0;memcpy(&relative,code+18,4);
     const uintptr_t table=base+getter+22+relative;
-    if(table<base||table-base>=profile.imageSize||4096*8>profile.imageSize-(table-base))return -1;
+    if(table<base||table-base>=profile.imageSize||4096*8>profile.imageSize-(table-base))return 0;
+    return table;
+}
+
+static int syncReleaseEventNumber(const WallMemory& memory,uintptr_t base,const GameProfile& profile,const GraphLookup& lookup) {
+    const auto table=syncEventTable(memory,base,profile);
+    if(!table)return -1;
     auto name=timerField(lookup,"idEventDef","name"),number=timerField(lookup,"idEventDef","eventnum"),
          type=timerField(lookup,"idEventDef","type"),args=timerField(lookup,"idEventDef","numargs"),
          format=timerField(lookup,"idEventDef","formatspec"),argTypes=timerField(lookup,"idEventDef","argTypes"),argNames=timerField(lookup,"idEventDef","argNames");

@@ -20,6 +20,7 @@
 #include "player_state_marker_history.h"
 #include "player_state_sync.h"
 #include "player_state_sync_seek.h"
+#include "player_state_sync_history.h"
 #include "player_state_sync_drops.h"
 #include "player_state_graph_tail.h"
 #include "player_state_loop.h"
@@ -2804,6 +2805,19 @@ static bool syncVitals(const WallMemory& memory, uintptr_t base, const GraphLook
     return true;
 }
 
+static bool syncDefinitionLayout(const GraphLookup& lookup) {
+    constexpr auto def = "idEventDef";
+    return lookup(def).size == 0x60 &&
+        hudField(lookup, def, "name", "char*", 0, 8) &&
+        hudField(lookup, def, "formatspec", "char*", 8, 8) &&
+        hudField(lookup, def, "argTypes", "char*", 0x10, 8) &&
+        hudField(lookup, def, "argNames", "char*", 0x18, 8) &&
+        hudField(lookup, def, "numargs", "int", 0x2c, 4) &&
+        hudField(lookup, def, "eventnum", "int", 0x34, 4) &&
+        hudField(lookup, def, "flags", "int", 0x38, 4) &&
+        hudField(lookup, def, "type", "eventType_t", 0x3c, 4);
+}
+
 static std::optional<SyncFrame> readSyncFrame(const WallMemory& memory, uintptr_t base,
     const GraphLookup& lookup, const PlayerLifetime& life, const SyncScene& scene,
     SyncBinding& binding, const char*& reason, bool* blending = nullptr) {
@@ -2812,7 +2826,7 @@ static std::optional<SyncFrame> readSyncFrame(const WallMemory& memory, uintptr_
     auto events = sampleSyncEvents(memory, binding.controller, scene.tick,
         [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); }, &reason, &binding.nodes);
     if (!events) return {};
-    SyncFrame result{scene, std::move(*events), binding.mask, {}};
+    SyncFrame result{scene, std::move(*events), binding.mask, {}, {}};
     reason = "participant unavailable";
     if (!syncVitals(memory, base, lookup, life, result)) return {};
     reason = "unstable animation graph";
@@ -2820,6 +2834,8 @@ static std::optional<SyncFrame> readSyncFrame(const WallMemory& memory, uintptr_
         if (blending) *blending = result.blendingIn();
         return {};
     }
+    if (syncHistoryLayoutMatches(lookup))
+        result.tracks = sampleSyncHistory(memory, binding.controller, result, binding.nodes);
     reason = "scene changed";
     const auto after = readGameTimerClock(memory, base, kProfile11, life.level, flame);
     if (!after.valid || after.ticks != scene.tick || !samePlayer(memory, base, life)) return {};
@@ -2871,6 +2887,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                 const loss::Operation seek{check.operation, check.slot, session.captureIds[check.slot - 1],
                     snapshot->tick, check.tick};
                 const char* outcome = "unavailable";
+                const char* cues = check.crossed.empty() ? "none" : "unavailable";
                 std::string blend;
                 if (clock.valid && clock.ticks > check.tick) {
                     const auto scene = samplePlayerSync(memory, base, life, clock.ticks, lookup, kProfile11,
@@ -2882,12 +2899,15 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                         if (live) {
                             outcome = syncProgressed(*snapshot->sync, *live, check.tick) ?
                                 "confirmed" : "different";
+                            if (!check.crossed.empty())
+                                cues = syncCuesObserved(*snapshot->sync, *live, check.tick, check.crossed) ?
+                                    "confirmed" : "different";
                             if (blend_detail::layout(lookup)) blend = describeSyncBlend(memory, binding, *live);
                         }
                     }
                 }
                 services.log((seek.prefix("sync-next") + "clocks=" + outcome +
-                    " tick=" + std::to_string(clock.ticks) + " " + blend).c_str());
+                    " cues=" + cues + " tick=" + std::to_string(clock.ticks) + " " + blend).c_str());
             }
         }
     }
@@ -3160,13 +3180,18 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             reported = true;
             services.log((audit.prefix("sync-save") + "tracks=" +
                 std::to_string(snapshot.sync->window.leaves.size()) + " markers=" +
-                std::to_string(snapshot.sync->window.markers.size()) + " entryDelayMs=" +
+                std::to_string(snapshot.sync->window.markers.size()) + " histories=" +
+                std::to_string(snapshot.sync->tracks.size()) + " entryDelayMs=" +
                 std::to_string(first.slot ? requestedAt - first.requested : 0)).c_str());
             reply(label + (first.slot ? " saved at first stable pose" : " saved") +
-                " (current sync and event interval only).");
+                " (current sync only).");
             return;
         }
-        const auto plan = planSyncSeek(memory, *saved->sync, *frame, binding);
+        const auto table = syncDefinitionLayout(lookup) ? syncEventTable(memory, base, kProfile11) : 0;
+        auto plan = planSyncSeek(memory, *saved->sync, *frame, binding, [&](int number) {
+            return presentationCue(memory, base, kProfile11.imageSize, table, number,
+                [&](uintptr_t address) { return readEntityText(memory, address, 128); });
+        });
         if (!plan) {
             reply(label + " sync participants, graph or event interval changed. No change.");
             return;
@@ -3193,10 +3218,11 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             return;
         }
         reported = true;
-        session.checkSync = {slot, audit.id, tick};
+        session.checkSync = {slot, audit.id, tick, std::move(plan->crossing.markers)};
         audit.applied = tick;
         services.log((audit.prefix("sync-seek") + "tracks=" +
-            std::to_string(binding.nodes.size()) + " edits=" + std::to_string(plan->edits.size()) +
+            std::to_string(binding.nodes.size()) + " cues=" + std::to_string(session.checkSync.crossed.size()) +
+            " edits=" + std::to_string(plan->edits.size()) +
             " from=" + std::to_string(tick - frame->window.leaves.front().clip.start) +
             " to=" + std::to_string(saved->tick - saved->sync->window.leaves.front().clip.start)).c_str());
         reply(label + " sync clocks restored.");

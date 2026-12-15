@@ -3,6 +3,7 @@
 #include "player_state_world.h"
 #include "player_state_sync_event_window.h"
 #include <algorithm>
+#include <bitset>
 #include <cmath>
 #include <optional>
 
@@ -81,6 +82,21 @@ inline bool mutedSyncInput(const HandClip& c, int64_t tick) {
     return c.valid(tick, true) || (c.lastEventFrame == -1 && c.start >= 0 && c.start <= tick);
 }
 
+// A row identifies one occurrence in the declaration, never an address.
+// Its timestamps belong to the simulation in which the event was observed.
+// They can predate the current leaf start after a previous rewind.
+struct SyncOccurrence {
+    uint16_t marker = 0;
+    int64_t start = 0, triggered = 0;
+};
+
+struct SyncTrack {
+    uint16_t leaf = 0;
+    uint32_t owner = 0;
+    std::vector<SyncOccurrence> rows;
+    bool local = false;
+};
+
 // A live-scene slot carries no physics checkpoint and no engine addresses.
 // Bindings disambiguate master, melee and saved references to the same owner.
 struct SyncFrame {
@@ -89,6 +105,40 @@ struct SyncFrame {
     SyncEventWindow window;
     uint8_t bindings = 0;
     std::vector<float> health;
+    std::vector<SyncTrack> tracks;
+
+    const SyncTrack* track(size_t leaf) const {
+        for (const auto& t : tracks) if (t.leaf == leaf) return &t;
+        return nullptr;
+    }
+
+    bool validTrack(const SyncTrack& t) const {
+        if (!t.owner || t.leaf >= window.leaves.size() || t.rows.size() > 256 ||
+            window.markers.size() > 4096) return false;
+        if (t.owner != scene.controller.entity.id && std::none_of(scene.participants.begin(),
+            scene.participants.end(), [&](const SyncRole& role) {
+                return role.instance && role.instance->entity.id == t.owner;
+            })) return false;
+        size_t expected = 0;
+        for (size_t i = 0; i < window.markers.size(); ++i)
+            if (window.markers[i].leaf == t.leaf && window.passed(i)) ++expected;
+        if (expected != t.rows.size()) return false;
+        // Some participants use client-local time. Only recognize an
+        // aligned clock when the handler still has a row starting exactly
+        // at controller birth. The reader also checks its current tick.
+        if (t.local && std::none_of(t.rows.begin(), t.rows.end(), [&](const auto& row) {
+            return row.start == scene.controller.spawned;
+        })) return false;
+        std::bitset<4096> seen;
+        for (const auto& row : t.rows) {
+            if (row.marker >= window.markers.size() || seen[row.marker] ||
+                window.markers[row.marker].leaf != t.leaf || !window.passed(row.marker) ||
+                row.start < scene.controller.spawned || row.start > row.triggered || row.triggered > scene.tick)
+                return false;
+            seen.set(row.marker);
+        }
+        return true;
+    }
 
     bool blendingIn() const {
         return std::any_of(window.leaves.begin(), window.leaves.end(), [](const auto& leaf) {
@@ -138,6 +188,12 @@ struct SyncFrame {
             if (marker.leaf >= window.leaves.size() || marker.id == UINT32_MAX ||
                 marker.number < 0 || marker.number > 4095 ||
                 !(marker.frame >= 0 && marker.frame < window.leaves[marker.leaf].clip.frames)) return false;
+        }
+        if (tracks.size() > 33) return false;
+        std::bitset<maxLeaves> seen;
+        for (const auto& t : tracks) {
+            if (!validTrack(t) || seen[t.leaf]) return false;
+            seen.set(t.leaf);
         }
         return true;
     }

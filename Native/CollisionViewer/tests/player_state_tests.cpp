@@ -14,6 +14,8 @@
 #include "player_state_sync_checks.h"
 #include "player_state_sync_event_checks.h"
 #include "player_state_sync_seek_checks.h"
+#include "player_state_sync_cue_checks.h"
+#include "player_state_sync_history_checks.h"
 #include "player_state_sync_transfer_checks.h"
 #include "player_state_graph_tail_checks.h"
 #include "player_state_marker_history_checks.h"
@@ -1927,6 +1929,8 @@ int main() {
     sync_fixture::checks(expect);
     syncEventChecks();
     sync_seek_fixture::checks();
+    syncCueChecks();
+    syncHistoryChecks();
     syncTransferChecks();
     graphTailChecks(expect);
     markerHistoryChecks();

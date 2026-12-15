@@ -273,7 +273,7 @@ class Transfer {
         return valid;
     }
 
-    bool syncFrame(PlayerState& s) {
+    bool syncFrame(PlayerState& s, uint32_t schema) {
         field(s.tick);
         if (!valid) return false;
         if (input) s.sync.emplace();
@@ -309,6 +309,15 @@ class Transfer {
             if (!valid || index >= window.leaves.size()) return false;
             if (input) marker.leaf = index;
         }
+        if (schema >= 21) {
+            // A resolved leaf with no past markers still has an owner.
+            if (!syncCount(frame.tracks, 33)) return false;
+            for (auto& track : frame.tracks) {
+                fields(track.leaf, track.owner, track.local);
+                if (!syncCount(track.rows, 256)) return false;
+                for (auto& row : track.rows) fields(row.marker, row.start, row.triggered);
+            }
+        }
         return valid && s.valid();
     }
 
@@ -321,7 +330,7 @@ class Transfer {
             bool scene = s.sync.has_value();
             field(scene);
             if (!valid) return false;
-            if (scene) return syncFrame(s);
+            if (scene) return syncFrame(s, schema);
         }
         fields(s.tick, s.origin, s.angles, s.velocity, s.nonPushed, s.relativeVelocity, s.acceleration,
             s.previousVelocity, s.previousRelative, s.previousNonPushed, s.playerPrevious);
@@ -469,8 +478,12 @@ public:
             const auto* slot = session.get(index);
             if (!slot) continue;
             if (slot->sync) {
+                if (!slot->sync->tracks.empty()) {
+                    schema = 21;
+                    break;
+                }
                 schema = 20;
-                break;
+                continue;
             }
             if (slot->loopPrefix && schema < 19) schema = 19;
             if (slot->graphTail && schema < 18) schema = 18;
@@ -514,7 +527,7 @@ public:
         uint32_t schema = 0;
         bool blocked = false;
         transfer.fields(schema, blocked);
-        if (!transfer.valid || (schema < 1 || schema > 20)) return false;
+        if (!transfer.valid || (schema < 1 || schema > 21)) return false;
         std::array<std::optional<PlayerState>, 10> slots{};
         const PlayerLifetime* owner = nullptr;
         for (auto& state : slots) {

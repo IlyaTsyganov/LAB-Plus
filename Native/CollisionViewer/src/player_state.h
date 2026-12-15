@@ -433,6 +433,7 @@ public:
         unsigned slot = 0;
         uint64_t operation = 0;
         int64_t tick = 0;
+        std::vector<uint16_t> crossed;
     } checkSync;
     std::array<uint64_t, slotCount> captureIds{};
     uint64_t loadId = 0;

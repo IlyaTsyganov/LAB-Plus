@@ -676,6 +676,41 @@ static void checkSyncFrame(const Path& root, Loader& loader, const Ticket& one, 
         result.get(10) && result.get(10)->loopPrefix, "restored scene or loop changed");
 }
 
+static constexpr uint64_t syncTrackRevision = 182;
+
+static void checkSyncTracks(const Path& root, Loader& loader, const Ticket& one, const Ticket& two,
+    unsigned char* data, uint32_t& length) {
+    PlayerStateSession slots;
+    check(data[0] == 20 && Transfer::restore(slots, data, length) && slots.get(9) && slots.get(9)->sync &&
+        slots.get(9)->sync->tracks.empty(), "v20 import invented a resolved event history");
+    const std::vector<unsigned char> original(data, data + length);
+    auto state = *slots.get(9);
+    auto& frame = *state.sync;
+    frame.window.markers = {{0, 1.f, 27, 170}, {1, 10.5f, 27, 171}};
+    frame.tracks = {{0, frame.scene.controller.entity.id, {{0, 0, 33332}}},
+        {1, frame.scene.player.entity.id, {}}};
+    check(slots.store(9, state) && Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 21,
+        "scene event history requires v21");
+    const std::vector<unsigned char> expected(data, data + length);
+    check(!resolve(two).copyIn(data, length - 1) &&
+        resolve(two).copyOut(data, maxTransferBytes, &length) && length == original.size() &&
+        std::memcmp(data, original.data(), length) == 0, "failed v21 import displaced v20 slots");
+    check(resolve(two).copyIn(expected.data(), static_cast<uint32_t>(expected.size())), "v21 import after truncation");
+
+    // A v20 candidate must leave the current image loaded. Both directions
+    // between v21 modules must preserve the gallery byte for byte.
+    checkGalleryRollback(root, loader, one, two, syncTrackRevision, 43, expected, data, length);
+    PlayerStateSession result;
+    check(Transfer::restore(result, data, length) && result.get(10) && result.get(10)->loopPrefix &&
+        result.get(9) && result.get(9)->sync, "lost scene or adjacent loop on v21 rollback");
+    const auto& tracks = result.get(9)->sync->tracks;
+    check(tracks.size() == 2 && tracks[0].leaf == 0 && tracks[0].owner == frame.scene.controller.entity.id &&
+        tracks[0].rows.size() == 1 && tracks[0].rows[0].marker == 0 && tracks[0].rows[0].start == 0 &&
+        tracks[0].rows[0].triggered == 33332 && tracks[1].leaf == 1 &&
+        tracks[1].owner == frame.scene.player.entity.id && tracks[1].rows.empty(),
+        "v21 rollback changed a fired event or an empty resolved track");
+}
+
 int wmain(int argc, wchar_t** argv) {
     try {
         check(argc == 4, "test requires an isolated folder and two revision tickets");
@@ -1159,6 +1194,8 @@ int wmain(int argc, wchar_t** argv) {
                                     checkLoopPrefix(root, loader, one, two, data.get(), length);
                                     if (two.revision >= syncFrameRevision)
                                         checkSyncFrame(root, loader, one, two, data.get(), length);
+                                    if (two.revision >= syncTrackRevision)
+                                        checkSyncTracks(root, loader, one, two, data.get(), length);
                                 }
                                 loader.close(services, api);
                             }

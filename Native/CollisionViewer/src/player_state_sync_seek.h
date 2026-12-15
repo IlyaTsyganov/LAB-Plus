@@ -2,6 +2,7 @@
 
 #include "player_state_charge_seek.h"
 #include "player_state_sync_events.h"
+#include "player_state_sync_cues.h"
 #include "player_state_blend_observer.h"
 
 namespace player11 {
@@ -52,14 +53,18 @@ bool bindSync(const Memory& memory, uintptr_t player, const SyncScene& scene, Sy
     return true;
 }
 
-inline bool sameSyncInterval(const SyncFrame& saved, const SyncFrame& live) {
+inline bool sameSyncScene(const SyncFrame& saved, const SyncFrame& live) {
     const auto& a = saved.scene;
     const auto& b = live.scene;
     return saved.valid() && live.valid() && a.tick <= b.tick && a.sameCast(b) &&
         saved.bindings == live.bindings && saved.health == live.health &&
         a.node == b.node && a.camera == b.camera && a.animation == b.animation &&
         (a.start < 0) == (b.start < 0) && a.events.ignoreEventTime == b.events.ignoreEventTime &&
-        saved.window.sameInterval(live.window);
+        saved.scene.events.local == live.scene.events.local;
+}
+
+inline bool sameSyncInterval(const SyncFrame& saved, const SyncFrame& live) {
+    return sameSyncScene(saved, live) && saved.window.sameInterval(live.window);
 }
 
 // Compare every active clock on the first advancing engine tick. This
@@ -124,13 +129,22 @@ std::string describeSyncBlend(const Memory& raw, const SyncBinding& binding, con
 
 // Preserve relative phase, even on a second seek. The identity / spawn time
 // of the controller and the world's simulation clock must never be edited.
-template<class Memory>
-std::optional<WindupPlan> planSyncSeek(const Memory& memory, const SyncFrame& saved,
-    const SyncFrame& live, const SyncBinding& binding) {
-    if (!sameSyncInterval(saved, live) || binding.mask != live.bindings ||
+struct SyncSeekPlan : WindupPlan {
+    SyncCrossing crossing;
+};
+
+struct NoSyncCues {
+    bool operator()(int) const { return false; }
+};
+
+template<class Memory, class IsCue = NoSyncCues>
+std::optional<SyncSeekPlan> planSyncSeek(const Memory& memory, const SyncFrame& saved,
+    const SyncFrame& live, const SyncBinding& binding, IsCue isCue = {}) {
+    if (!sameSyncScene(saved, live) || binding.mask != live.bindings ||
         !event_detail::readableRange(binding.controller, 0x2ce0) ||
         binding.nodes.size() != live.window.leaves.size()) return {};
-    WindupPlan plan;
+    SyncSeekPlan plan;
+    if (!syncCrossings(saved, live, isCue, plan.crossing)) return {};
     const auto& a = saved.scene;
     const auto& b = live.scene;
     const auto web = binding.controller + 0x1da8;
@@ -145,7 +159,11 @@ std::optional<WindupPlan> planSyncSeek(const Memory& memory, const SyncFrame& sa
             !memory.get(node + 12, type) || type != 2 ||
             !memory.get(node + 0x1e, counter) || counter != from.counter) return {};
         plan.add(node + 0x28, from.start, to.start + delta);
-        plan.add(node + 0x48, from.lastEventFrame, to.lastEventFrame);
+        // On rewind the builder retires future occurrences at its next
+        // update. On forward seeks it needs the old event cursor to emit
+        // the crossed cues. Never edit its lists or call handlers manually.
+        if (!plan.crossing.advance[i])
+            plan.add(node + 0x48, from.lastEventFrame, to.lastEventFrame);
     }
     return plan;
 }

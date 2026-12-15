@@ -26,9 +26,8 @@ struct SyncEventWindow {
     std::vector<SyncEventLeaf> silent;
     std::vector<SyncEventMarker> markers;
 
-    // Compare the side of every point event, in both playback directions.
     // Marker order and identity matter even when the totals are identical.
-    bool sameInterval(const SyncEventWindow& other) const {
+    bool sameTimeline(const SyncEventWindow& other) const {
         if (models < 1 || models > 64 || models != other.models || leaves.empty() ||
             leaves.size() != other.leaves.size() || silent.size() != other.silent.size() ||
             markers.size() != other.markers.size()) return false;
@@ -51,9 +50,20 @@ struct SyncEventWindow {
             const auto& b = other.markers[i];
             if (a.leaf >= leaves.size() || a.leaf != b.leaf || a.frame != b.frame ||
                 a.number != b.number || a.id != b.id) return false;
-            const bool passed = leaves[a.leaf].clip.lastEventFrame >= a.frame;
-            if (passed != (other.leaves[b.leaf].clip.lastEventFrame >= b.frame)) return false;
         }
+        return true;
+    }
+
+    // Only called after validating both the leaf index and its marker.
+    bool passed(size_t index) const {
+        const auto& m = markers[index];
+        return leaves[m.leaf].clip.lastEventFrame >= m.frame;
+    }
+
+    bool sameInterval(const SyncEventWindow& other) const {
+        if (!sameTimeline(other)) return false;
+        for (size_t i = 0; i < markers.size(); ++i)
+            if (passed(i) != other.passed(i)) return false;
         return true;
     }
 };
