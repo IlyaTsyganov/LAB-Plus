@@ -2900,18 +2900,45 @@ static CancelResult cancelToWorld(const WallMemory& memory, uintptr_t base, cons
         !same(base + controllerTable + 0x30, base + dispatch) ||
         !same(base + aiEntityTable + 0x1340, base + setInteraction) ||
         !same(base + aiEntityTable + 0x13c0, base + aiEnd) ||
+        !same(base + aiEntityTable + 0xc70, base + showActor) ||
+        !hudExecutable(base, reinterpret_cast<void*>(base + showActor)) ||
+        !hudExecutable(base, reinterpret_cast<void*>(base + hideModel)) ||
         !hudExecutable(base, reinterpret_cast<void*>(base + abortController)) ||
         !hudExecutable(base, reinterpret_cast<void*>(base + setInteraction)) ||
         !codeMatches([&](uint32_t at, uint32_t size, uint64_t hash) {
             return playerCodeMatches(memory, base + at, size, hash);
         })) return CancelResult::Deferred;
 
+    for (const auto& role : scene.participants) {
+        if (role.type != 2 || !role.instance) continue;
+        const auto& id = role.instance->entity;
+        if (id.type == aiEntityTable || (id.pool != 0 && id.pool != 2) ||
+            id.type >= kProfile11.imageSize - 0x108 ||
+            !same(base + id.type + 0x100, base + hideModel)) return CancelResult::Deferred;
+    }
     const auto live = resolve(memory, base, life.player, binding.controller, scene);
     const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
     if (!live || !clock.valid || clock.ticks != scene.tick || !samePlayer(memory, base, life) ||
         !inputForeground() || !gameplayVisible(memory, base, kProfile11) ||
         !labAppAvailable() || !services.idle()) return CancelResult::Deferred;
     return invokeCancel(memory, base, *live);
+}
+
+static bool invokeVisibility(uintptr_t base, sync_cancel::Visual visual) {
+    using Show = void (*)(uintptr_t);
+    using Hide = void (*)(uintptr_t, bool, bool);
+    __try {
+        if (visual.state == sync_cancel::Visibility::Show) {
+            reinterpret_cast<Show>(base + sync_cancel::showActor)(visual.instance);
+        } else if (visual.state == sync_cancel::Visibility::Hide) {
+            reinterpret_cast<Hide>(base + sync_cancel::hideModel)(visual.instance, true, true);
+        } else {
+            return false;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
 }
 
 // Submit once on the main game callback. The engine creates the controller
@@ -3319,6 +3346,22 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     const auto requestedAt = GetTickCount64();
 
 #if defined(LABPLUS_STATE_MODULE)
+    auto restoreCast = [&](SyncWait& wait) {
+        const auto table = saved->life.level.map + kProfile11.mapEntitiesOffset;
+        const auto report = sync_cancel::restoreVisibility(memory, base, table, wait.cancelledTarget,
+            wait.pendingVisibility, [&](uintptr_t actor) {
+                const auto layout = resolveEnemyTelemetryLayout(lookup);
+                float hp = 0, maximum = 0;
+                return layout.valid && sync_start::actorAvailable(memory, actor) &&
+                    readEnemyTelemetryHealthComponent(memory, actor, layout, 0, hp, maximum) && hp > 0;
+            }, [&](sync_cancel::Visual visual) { return invokeVisibility(base, visual); });
+        services.log((audit.prefix("sync-visibility") + "target=" + std::to_string(wait.cancelledTarget) +
+            " shown=" + std::to_string(report.shown) + " hidden=" + std::to_string(report.hidden) +
+            " retired=" + std::to_string(report.retired) + " confirmed=" + std::to_string(report.confirmed)).c_str());
+        wait.pendingVisibility.clear();
+        if (!report.confirmed) reply("Scene visibility unconfirmed. Load cancelled.");
+        return report.confirmed;
+    };
     auto tryCancel = [&](const SyncScene& scene) {
         const auto result = cancelToWorld(memory, base, lookup, *saved, scene, services);
         auto& wait = session.syncWait;
@@ -3328,9 +3371,20 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         } else if (result == CancelResult::Submitted) {
             const auto& actor = *sync_cancel::target(scene);
             wait.cancelledTarget = actor.entity.id;
+            wait.pendingVisibility.push_back(actor);
+            for (const auto& role : scene.participants) {
+                if (role.type == 2 && role.instance) wait.pendingVisibility.push_back(*role.instance);
+            }
             services.log((audit.prefix("sync-cancel") + "target=" +
                 std::to_string(wait.cancelledTarget) + " release=pending targetOrigin=" +
                 (actor.spawned > saved->tick ? "after-save" : "in-slot")).c_str());
+            // Complete a synchronous release before focus or the module can change.
+            // If the controller still owns the cast, the release poll will finish it.
+            int64_t updated = 0;
+            if (pollSyncRelease(memory, saved->life.player, wait.controller, wait.spawned, updated) ==
+                ReleasePoll::Released && samePlayer(memory, base, saved->life)) {
+                restoreCast(wait);
+            }
         }
         return result != CancelResult::Deferred;
     };
@@ -3358,6 +3412,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             }
             return;
         }
+        if (!wait.pendingVisibility.empty() && !restoreCast(wait)) return;
         // The references clear before the next game update queues
         // the return path. Never sample a pre-transition hand owner.
         if (wait.released < 0) wait.released = clock.ticks;

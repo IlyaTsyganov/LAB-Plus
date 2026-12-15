@@ -76,6 +76,70 @@ inline void syncCancelChecks() {
     const auto bound = resolve();
     check(bound && bound->actor == ai && bound->controller == ctl && bound->storage == storage &&
         bound->interaction == decl && image.bytes == original, "borrowed cancel owners");
+    {
+        constexpr auto table = Image::map + Image::mapEntitiesOffset;
+        constexpr auto propRow = Image::slots + 96;
+        const event_detail::Slot standIn{model.entity.id, model.entity.generation, prop, 0, 0};
+        image.put(propRow, standIn);
+        image.put(ai + stop::flagsOffset, uint8_t{0x88});
+        image.put(prop + stop::flagsOffset, uint8_t{0x80});
+        const auto hiddenVictim = image.bytes;
+        const std::vector<SyncMember> cast{victim, model};
+        unsigned calls = 0;
+        auto restore = [&](bool available, bool effective) {
+            calls = 0;
+            return stop::restoreVisibility(image, base, table, victim.entity.id, cast,
+                [&](uintptr_t actor) { return actor == ai && available; },
+                [&](stop::Visual visual) {
+                    const bool show = visual.state == stop::Visibility::Show && visual.instance == ai;
+                    const bool hide = visual.state == stop::Visibility::Hide && visual.instance == prop;
+                    check(show || hide, "only show the victim and hide its own stand-in");
+                    ++calls;
+                    if (effective) image.put(visual.instance + stop::flagsOffset, uint8_t(show ? 0x80 : 0x88));
+                    return true;
+                });
+        };
+        auto result = restore(true, true);
+        check(result.confirmed && result.shown == 1 && result.hidden == 1 && calls == 2,
+            "a live victim and a delayed corpse require opposite visibility changes");
+        check(restore(true, true).confirmed && calls == 0, "an already restored cast needs no dispatch");
+        image.put(propRow, event_detail::Slot{});
+        result = restore(true, true);
+        check(result.confirmed && result.retired == 1 && !calls, "engine already removed a stand-in");
+        image.put(propRow, standIn);
+        image.put(prop + 0xa4, uint8_t{1});
+        check(restore(true, true).retired == 1 && !calls, "never touch a retiring model");
+        image.bytes = hiddenVictim;
+        check(!restore(false, true).confirmed && !calls, "no changes after death or another interaction");
+        check(!restore(true, false).confirmed && calls == 1, "a successful call alone cannot confirm visibility");
+        auto reject = [&](uintptr_t at, auto value) {
+            image.put(at, value);
+            check(!restore(true, true).confirmed && !calls, "do not reveal an unverified actor");
+            image.bytes = hiddenVictim;
+        };
+        reject(Image::slots + 68, victim.entity.generation + 1);
+        reject(ai + 0x298, victim.spawned + 1);
+        reject(ai + 0xac0, 1);
+        reject(ai + 0xa4, uint8_t{1});
+        reject(ai + stop::flagsOffset, uint8_t{0x89});
+        reject(propRow, victim.entity.id);
+        image.put(propRow + 4, model.entity.generation + 1);
+        check(!restore(true, true).confirmed && calls == 1, "never hide a replacement at a reused index");
+        image.bytes = hiddenVictim;
+        image.put(Image::slots + 64, standIn);
+        image.put(propRow, event_detail::Slot{victim.entity.id, victim.entity.generation, ai, 0, 0});
+        check(restore(true, true).confirmed && calls == 2, "table compaction preserves cast identity");
+        image.bytes = hiddenVictim;
+        image.unstable = ai + stop::flagsOffset;
+        check(!restore(true, true).confirmed && !calls, "reject a torn visibility sample");
+        image.unstable = 0;
+        image.reads = 0;
+        image.bytes = original;
+        for (auto method : {stop::showActor, stop::hideModel}) {
+            check(!stop::codeMatches([&](auto at, auto, auto) { return at != method; }),
+                "visibility methods must match before aborting");
+        }
+    }
     auto refuse = [&](uintptr_t at, auto value, const char* message) {
         image.put(at, value);
         check(!resolve(), message);

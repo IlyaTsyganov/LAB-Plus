@@ -85,8 +85,6 @@ inline bool layout(const GraphLookup& lookup) {
         hudField(lookup, decl, "isServerInitiated", "bool", 0x14c, 1) &&
         hudField(lookup, decl, "animations", data, 0x1b8, 32) &&
         hudField(lookup, data, "anims", "idList < syncAnimationInfo_t , TAG_IDLIST , false >", 0, 24) &&
-        hudField(lookup, "idAI2", "aiConstants", "idAI2::idAIConstant", 0x4bb0, 0x858) &&
-        hudField(lookup, "idAI2::idAIConstant", "syncMelee", attack, 0x200, 0x628) &&
         hudField(lookup, attack, "syncInteractionData",
             "idList < const idDeclSyncInteraction * , TAG_IDLIST , false >", 0x608, 24);
 }

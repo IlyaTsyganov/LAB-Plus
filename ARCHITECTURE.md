@@ -469,6 +469,10 @@ The [early exit check](Native/CollisionViewer/src/player_state_sync_cancel.h)
 accepts a matching live participant or a later spawn with no conflicting ID
 in the snapshot. Releasing a scene grants no right to move, delete or apply
 health to an unmatched actor. Waiting state belongs to the session.
+After a native abort the session retains only identities for the live target
+and the controller's temporary models until release. The game callback resolves
+each one again, restores model visibility through the engine and checks the
+result before placement. Delayed model removal stays with the engine.
 The development module captures a
 stable joint graph in a dedicated slot. Its [entry reader](Native/CollisionViewer/src/player_state_sync_start.h)
 resolves the saved interaction against the same living actor and checks

@@ -1,7 +1,9 @@
 #pragma once
 
+#include "player_state_sync_frame.h"
 #include <algorithm>
 #include <cstdint>
+#include <vector>
 
 namespace player11 {
 // A moving scene may outlive the stall timeout. Only its own animation
@@ -15,6 +17,8 @@ struct SyncWait {
     int64_t released = -1;
     uint64_t nextDropPoll = 0;
     uint32_t cancelledTarget = 0;
+    // The controller may retire and compact the map during abort.
+    std::vector<SyncMember> pendingVisibility;
     bool resetReturn = false, entering = false;
 
     SyncWait() = default;
