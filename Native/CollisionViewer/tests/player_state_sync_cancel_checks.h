@@ -102,12 +102,40 @@ inline void syncCancelChecks() {
     world.capacity = 16;
     world.entities = {victim.entity};
     world.details = {{victim.entity.index, WorldKind::Actor, {}, {}, 200, 0, victim.spawned, aiMotionFlags}};
-    check(stop::savedAlive(world, victim), "same live target");
+    auto canExit = [&](const SyncMember& actor) {
+        return stop::canReleaseTo(world, actor, scene.controller.spawned);
+    };
+    check(canExit(victim), "same live target");
+    auto newcomer = victim;
+    newcomer.entity.id = 55;
+    newcomer.entity.generation = 55;
+    newcomer.spawned = 8500;
+    check(canExit(newcomer), "load a slot saved before this target spawned at a reused index");
+    auto now = world;
+    now.tick = scene.tick;
+    now.entities.front() = newcomer.entity;
+    now.details.front().time = newcomer.spawned;
+    now.details.front().health = 100;
+    const auto plan = planActorHealth(world, now);
+    check(plan.changes.empty() && plan.moves.empty() && plan.unmatched == 1,
+        "an extra participant cannot inherit a saved actor's HP or motion");
+    newcomer.entity.pool = 1;
+    check(!canExit(newcomer), "pooled participant");
+    newcomer.entity.pool = 0;
+    newcomer.spawned = world.tick;
+    check(!canExit(newcomer), "missing actor at the snapshot boundary");
+    newcomer.spawned = victim.spawned;
+    check(!canExit(newcomer), "no evidence that the missing actor was spawned later");
+    newcomer.spawned = scene.controller.spawned + 1;
+    check(!canExit(newcomer), "replacement participant born after the scene");
+    newcomer.spawned = 8500;
+    newcomer.entity.id = victim.entity.id;
+    check(!canExit(newcomer), "conflicting saved ID even with a later birth");
     world.details.front().state = 1;
-    check(!stop::savedAlive(world, victim), "destination already dead");
+    check(!canExit(victim), "destination already dead");
     world.details.front().state = 0;
     world.entities.front().generation++;
-    check(!stop::savedAlive(world, victim), "another incarnation in destination");
+    check(!canExit(victim), "another incarnation in destination");
     check(!stop::layout(GraphLookup{}) && !stop::codeMatches([](auto at, auto, auto) {
         return at != stop::setInteraction;
     }), "no call without matching layout and AI writer");

@@ -2873,7 +2873,8 @@ static CancelResult cancelToWorld(const WallMemory& memory, uintptr_t base, cons
     using namespace sync_cancel;
     if (saved.world && FirstSyncTick::unbuilt(scene)) return CancelResult::Entering;
     const auto* actor = target(scene);
-    if (!saved.world || !actor || saved.tick > scene.controller.spawned) return CancelResult::Deferred;
+    if (!saved.world || !actor || saved.world->tick != saved.tick || saved.tick > scene.controller.spawned)
+        return CancelResult::Deferred;
     const auto& life = saved.life;
     SyncBinding binding;
     if (!builtForExit(scene) || !syncEventLayoutMatches(lookup) ||
@@ -2881,7 +2882,7 @@ static CancelResult cancelToWorld(const WallMemory& memory, uintptr_t base, cons
         return FirstSyncTick::entering(scene) ? CancelResult::Entering : CancelResult::Deferred;
     }
     if (!(binding.mask & 2) || !sync_cancel::layout(lookup) || !syncDefinitionLayout(lookup) ||
-        !savedAlive(*saved.world, *actor)) return CancelResult::Deferred;
+        !canReleaseTo(*saved.world, *actor, scene.controller.spawned)) return CancelResult::Deferred;
     SyncFrame cast;
     cast.scene = scene;
     if (!syncVitals(memory, base, lookup, life, cast)) return CancelResult::Deferred;
@@ -3325,9 +3326,11 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         if (result == CancelResult::Uncertain) {
             reply("Scene cancellation uncertain. Reload the level before retrying.", true);
         } else if (result == CancelResult::Submitted) {
-            wait.cancelledTarget = sync_cancel::target(scene)->entity.id;
+            const auto& actor = *sync_cancel::target(scene);
+            wait.cancelledTarget = actor.entity.id;
             services.log((audit.prefix("sync-cancel") + "target=" +
-                std::to_string(wait.cancelledTarget) + " release=pending").c_str());
+                std::to_string(wait.cancelledTarget) + " release=pending targetOrigin=" +
+                (actor.spawned > saved->tick ? "after-save" : "in-slot")).c_str());
         }
         return result != CancelResult::Deferred;
     };

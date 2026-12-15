@@ -465,7 +465,11 @@ the controller and active roles through managed entity references. Map
 compaction can change row indices while identity stays the same. A deferred
 load checks the same controller until both the player and the scene are
 released, then revalidates the hand binding and the ordinary load conditions.
-Waiting state belongs to the session. The development module captures a
+The [early exit check](Native/CollisionViewer/src/player_state_sync_cancel.h)
+accepts a matching live participant or a later spawn with no conflicting ID
+in the snapshot. Releasing a scene grants no right to move, delete or apply
+health to an unmatched actor. Waiting state belongs to the session.
+The development module captures a
 stable joint graph in a dedicated slot. Its [entry reader](Native/CollisionViewer/src/player_state_sync_start.h)
 resolves the saved interaction against the same living actor and checks
 the engine's new controller before binding an empty cast. The runtime

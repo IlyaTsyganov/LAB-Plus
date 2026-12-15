@@ -2,6 +2,7 @@
 
 #include "player_state_actors.h"
 #include "player_state_sync.h"
+#include <algorithm>
 #include <bitset>
 #include <optional>
 
@@ -108,6 +109,19 @@ inline bool savedAlive(const WorldFrame& saved, const SyncMember& actor) {
     const auto* detail = row ? livingActor(saved, row->index) : nullptr;
     return detail && detail->time == actor.spawned && saved.tick >= actor.spawned &&
         (row->pool == 0 || row->pool == 2);
+}
+
+// A target born after the snapshot needs no matching health or motion
+// record. Only release the live interaction. Never substitute a different
+// actor for a missing row or remove the new actor from the map.
+inline bool canReleaseTo(const WorldFrame& saved, const SyncMember& actor, int64_t controllerBirth) {
+    const auto& id = actor.entity;
+    if (!id.id || id.type != aiEntityTable || (id.pool != 0 && id.pool != 2) ||
+        saved.tick < 0 || saved.tick > controllerBirth || actor.spawned < 0 || actor.spawned > controllerBirth)
+        return false;
+    if (actor.spawned <= saved.tick) return savedAlive(saved, actor);
+    return std::none_of(saved.entities.begin(), saved.entities.end(),
+        [&](const WorldObject& row) { return row.id == id.id; });
 }
 
 // Borrowed only for a synchronous call. The session keeps no addresses.
