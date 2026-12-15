@@ -16,6 +16,7 @@
 #include "player_state_sync_seek_checks.h"
 #include "player_state_sync_cue_checks.h"
 #include "player_state_sync_cancel_checks.h"
+#include "player_state_population_checks.h"
 #include "player_state_sync_start_checks.h"
 #include "player_state_sync_history_checks.h"
 #include "player_state_sync_transfer_checks.h"
@@ -1949,6 +1950,7 @@ int main() {
     sync_seek_fixture::checks();
     syncCueChecks();
     syncCancelChecks();
+    populationChecks();
     syncStartChecks();
     syncHistoryChecks();
     syncTransferChecks();

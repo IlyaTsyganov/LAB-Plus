@@ -145,6 +145,17 @@ inline void syncCancelChecks() {
         check(!resolve(), message);
         image.bytes = original;
     };
+    for (int action : {0, 3, 4}) {
+        image.put(ctl + 0x1c90, action);
+        for (int finish : {0, 3}) {
+            image.put(Image::roles + 184 + 0x90, finish);
+            check(resolve().has_value(), "non-removing participant lifecycle");
+        }
+    }
+    image.bytes = original;
+    for (int action : {-1, 1, 2, 5}) refuse(ctl + 0x1c90, action, "unsafe controller lifetime");
+    for (int action : {-1, 1, 2, 4, 5})
+        refuse(Image::roles + 184 + 0x90, action, "unsafe victim lifetime");
     refuse(ctl + 0x1cd5, uint8_t{1}, "player-only abort is not a full release");
     refuse(ctl + 0x2ba8, uintptr_t{1}, "scripted controller");
     refuse(ctl + 0x2c58, 2, "short list of owned models");

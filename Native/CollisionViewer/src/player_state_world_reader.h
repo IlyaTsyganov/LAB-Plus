@@ -103,6 +103,7 @@ static std::shared_ptr<const WorldFrame> sampleWorld(const WallMemory& memory, u
     static_assert(sizeof(Entry) == 32);
     if (!level || !worldLayoutMatches(lookup)) return {};
     const auto ai = resolveEnemyTelemetryLayout(lookup);
+    const bool modelFlags = hudField(lookup, "idBloatedEntity", "flags", "idBloatedEntity::entityFlags_t", 0x2a2, 4);
     const auto at = level.map + kProfile11.mapEntitiesOffset;
     uintptr_t list = 0, check = 0;
     uint32_t count = 0, length = 0;
@@ -136,7 +137,11 @@ static std::shared_ptr<const WorldFrame> sampleWorld(const WallMemory& memory, u
         if (!worldDetail(memory, ai, level.map, row.entity, detail)) return {};
         if (kind == WorldKind::Actor && !detail.state && detail.health > 0 && object.pool != 1) {
             ActorBody body;
-            if (readActorBody(memory, base, level.map, row.entity, body) &&
+            uint8_t flags = 0;
+            if (modelFlags && !object.think && object.type == aiEntityTable &&
+                memory.get(row.entity + 0x2a2, flags) && (flags & 13) == 9) {
+                detail.flags = aiSuspended;
+            } else if (readActorBody(memory, base, level.map, row.entity, body) &&
                 sameVector(body.origin, detail.origin)) {
                 detail.velocity = body.velocity;
                 detail.flags = aiMotionFlags;

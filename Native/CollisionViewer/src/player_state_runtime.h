@@ -23,6 +23,7 @@
 #include "player_state_sync_history.h"
 #include "player_state_sync_reentry.h"
 #include "player_state_sync_start.h"
+#include "player_state_population_live.h"
 #include "player_state_sync_drops.h"
 #include "player_state_graph_tail.h"
 #include "player_state_loop.h"
@@ -2627,6 +2628,10 @@ static void auditFrame(const WallMemory& memory, uintptr_t base, const GraphLook
     services.log((prefix + loss::compare(saved, live, anchor) + " actionSample=" + action +
         " serializer=" + serializer).c_str());
     if (!before && (step <= 1 || step == 10 || step == 60)) {
+        if (live.world && saved.world && op.applied >= 0) {
+            services.log((op.prefix("population-check") + "step=" + std::to_string(step) + " " +
+                population::compare(*saved.world, *live.world).describe()).c_str());
+        }
         const auto history = live.handPhase ? observeMarkerHistory(memory, live.life.player, lookup,
             *live.handPhase, [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); }) :
             MarkerHistory::unavailable("missing.phase");
@@ -2683,7 +2688,8 @@ static std::string appliedSections(const PlayerStateSession& session, SelectionR
         else ++actorClocks;
     }
     std::ostringstream out;
-    out << "player=confirmed world=skipped events=skipped selection=" << selectionOutcome(selection)
+    out << "player=confirmed world=" << (actors ? "partial" : "skipped")
+        << " events=skipped selection=" << selectionOutcome(selection)
         << " hands=" << (handsApplied || session.windup.slot ? "clocks" :
             session.bindIdle.slot || session.chargeEntry.slot ? "pending" : "skipped")
         << " actorHp=" << actorHealth << " hpChanges=" << (actors ? actors->changes.size() : 0)
@@ -2898,6 +2904,7 @@ static CancelResult cancelToWorld(const WallMemory& memory, uintptr_t base, cons
         !same(def + 0x2c, 0) || !same(def + 0x38, 0) || !same(def + 0x3c, 0) ||
         !memory.get(def, name) || readEntityText(memory, name, 32) != "abortSync" ||
         !same(base + controllerTable + 0x30, base + dispatch) ||
+        !same(base + controllerTable + 0x100, base + hideModel) ||
         !same(base + aiEntityTable + 0x1340, base + setInteraction) ||
         !same(base + aiEntityTable + 0x13c0, base + aiEnd) ||
         !same(base + aiEntityTable + 0xc70, base + showActor) ||
@@ -3089,6 +3096,13 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
 #endif
     auto reply = [&](const std::string& message, bool block = false) {
 #if defined(LABPLUS_STATE_MODULE)
+        if (!session.population.submitted.empty() && session.lifetime()) {
+            const auto& life = *session.lifetime();
+            const population::Access access{memory, base, life.level};
+            const bool restored = samePlayer(memory, base, life) && population::rollback(session.population, access);
+            services.log((audit.prefix("population-rollback") + "restored=" + std::to_string(restored)).c_str());
+            if (!restored) block = true;
+        }
         if (audit.id && !reported)
             services.log((audit.prefix("stop") + "placedRequest=" + std::to_string(session.placed()) +
                 " blocked=" + std::to_string(block) + " " + message).c_str());
@@ -3372,6 +3386,9 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             const auto& actor = *sync_cancel::target(scene);
             wait.cancelledTarget = actor.entity.id;
             wait.pendingVisibility.push_back(actor);
+            // The controller can carry its own animated model. Detachment
+            // does not imply that this model was hidden on release.
+            wait.pendingVisibility.push_back(scene.controller);
             for (const auto& role : scene.participants) {
                 if (role.type == 2 && role.instance) wait.pendingVisibility.push_back(*role.instance);
             }
@@ -3629,9 +3646,63 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     if (!readCurrent()) return;
 #if defined(LABPLUS_STATE_MODULE)
     if (first.slot) return reply("Sync ended before graph was built. Previous slot kept.");
+    auto preparePopulation = [&](const SyncMember* target) {
+        auto& batch = session.population;
+        const auto& life = current.life;
+        if (batch.ready || (!target && !saved->world)) return true;
+        population::Plan plan;
+        if (batch.tick < 0) {
+            const auto now = sampleWorld(memory, base, lookup, life.level, current.tick);
+            if (!now) {
+                services.log((audit.prefix("population") + "unavailable").c_str());
+                batch.ready = true;
+                return true;
+            }
+            if (target) {
+                const auto* row = WorldRows(*now).find(target->entity);
+                const auto* liveActor = row ? population::detail(*now, row->index) : nullptr;
+                if (liveActor && liveActor->time == target->spawned && liveActor->flags == aiSuspended &&
+                    population::supported(*row, *liveActor, now->tick)) {
+                    plan.changes.push_back({*row, target->spawned, true});
+                }
+            } else {
+                plan = population::compare(*saved->world, *now);
+            }
+            services.log((audit.prefix("population") + plan.describe()).c_str());
+            if (plan.changes.empty()) {
+                batch.ready = true;
+                return true;
+            }
+        }
+        const population::Access access{memory, base, life.level};
+        const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+        if (!clock.valid || clock.ticks != current.tick || !samePlayer(memory, base, life) ||
+            !ordinaryGameplay(memory, life.player) || !gameplayVisible(memory, base, kProfile11) ||
+            !labAppAvailable() || !inputForeground() || !services.idle() || life.level.name.rfind("game/sp/", 0) != 0 ||
+            !hudExecutable(base, reinterpret_cast<void*>(base + population::suspendActor)) ||
+            !hudExecutable(base, reinterpret_cast<void*>(base + population::resumeActor)) ||
+            !population::verified(memory, base, lookup)) {
+            reply("Enemy population preflight failed. Load cancelled.");
+            return false;
+        }
+        const auto result = population::prepare(batch, plan.changes, current.tick, access);
+        if (result == population::Phase::Waiting) return false;
+        if (result == population::Phase::Refused) {
+            reply("Enemy identity or activity changed. Load cancelled.");
+            return false;
+        }
+        services.log((audit.prefix("population-ready") + "confirmed=" + std::to_string(batch.submitted.size()) +
+            " ticks=" + std::to_string(current.tick - batch.tick)).c_str());
+        return true;
+    };
     if (!saving && saved->sync && saved->sync->entry && saved->life == current.life) {
+        const auto* target = sync_cancel::target(saved->sync->scene);
+        if (target && eligibleSyncEntry(memory, base, lookup, *saved->sync) &&
+            current.health == saved->sync->health.front() && !preparePopulation(target)) return;
         const auto result = startSyncEntry(memory, base, lookup, *saved->sync, current, services,
             session.startingSync);
+        if (result == SyncStartResult::Submitted || result == SyncStartResult::Uncertain)
+            session.population = {};
         if (result == SyncStartResult::Submitted) {
             services.log((audit.prefix("sync-start") + "controller=" +
                 std::to_string(session.startingSync.controller) + " tick=" +
@@ -3841,6 +3912,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         return reply("Module change uncertain. Reload the level before retrying.", true);
     if (module == ModuleSelection::Waiting) return;
     if (module == ModuleSelection::Cancelled) return reply("Module change interrupted. Load cancelled.");
+    if (!preparePopulation(nullptr)) return;
 #endif
     if (!saved->atPose(current)) {
         const bool retry = session.placed();
@@ -3890,6 +3962,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         session.recordApplied(slot, current.tick);
         std::string scope = " (player only, world unchanged). ";
 #if defined(LABPLUS_STATE_MODULE)
+        session.population = {};
         audit.applied = current.tick;
         session.playback.operation = audit.id;
         const char* healthResult = "skipped";

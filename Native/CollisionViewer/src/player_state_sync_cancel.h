@@ -72,6 +72,7 @@ bool codeMatches(Verify verify) {
         {dispatch, 0x1ef, 0x8b9fdcec08ec5957ull},
         {0x1d917bc, 0x20, 0xa3c212f025ea62b7ull},
         {0x11746e0, 0x19, 0xc97a9f6c6cb00d92ull},
+        {0x1175dc0, 0x444, 0xb5ad22d5730677c4ull},
         {abortController, 0x49d, 0x44a8a63c6ddd00ceull},
         {0x117a850, 0x80, 0x2b49c2011a7eaf13ull},
         {0x117f6d0, 0x44e, 0xc4e0cbf4013cabc5ull},
@@ -117,7 +118,7 @@ inline bool builtForExit(const SyncScene& scene) {
 }
 
 inline bool savedAlive(const WorldFrame& saved, const SyncMember& actor) {
-    const auto* row = ActorRows(saved).find(actor.entity);
+    const auto* row = WorldRows(saved).find(actor.entity);
     const auto* detail = row ? livingActor(saved, row->index) : nullptr;
     return detail && detail->time == actor.spawned && saved.tick >= actor.spawned &&
         (row->pool == 0 || row->pool == 2);
@@ -177,6 +178,7 @@ Visual visual(const Memory& raw, uintptr_t base, uintptr_t table, const SyncMemb
         !same(at + 8, address) || !memory.get(address, type) || type != base + id.type ||
         !same(address + 0x298, member.spawned) || !same(address + 0xac0, id.pool) ||
         !memory.get(address + 0xa4, removed) || !memory.get(address + flagsOffset, flags) ||
+        (id.type == controllerTable && !removed && !same(address + 0x27e8, uint8_t{})) ||
         !memory.unchanged()) return {};
     if (!actor && removed == 1) return {Visibility::Retired};
     if (removed || (actor && (flags & entityHidden))) return {};
@@ -237,6 +239,7 @@ std::optional<Binding> resolve(const Memory& raw, uintptr_t base, uintptr_t play
         return id && same(at, id) && same(at + 4, id) && same(at + 8, entity);
     };
     const auto melee = player + 0x70e8;
+    int finish = -1, controllerFinish = -1;
     uintptr_t roles = 0, role = 0, actor = 0, storage = 0, interaction = 0;
     if (!reference(melee + 0x378, scene.controller.entity.id, ctl) ||
         !same(ctl, base + controllerTable) || !same(ctl + 0x298, scene.controller.spawned) ||
@@ -245,14 +248,18 @@ std::optional<Binding> resolve(const Memory& raw, uintptr_t base, uintptr_t play
         !same(ctl + 0x1cd5, uint8_t{}) || !same(ctl + 0x2c44, uint8_t{}) ||
         !same(ctl + 0x2ba8, uintptr_t{}) || !same(ctl + 0x2b90, uintptr_t{}) ||
         !same(ctl + 0x1b28, uint8_t{1}) || !same(ctl + 0x1cab, uint8_t{1}) ||
-        !same(ctl + 0x1c90, 4) || !same(ctl + 0x1d98, int(scene.participants.size())) ||
+        !observed.get(ctl + 0x1c90, controllerFinish) ||
+        (controllerFinish != 0 && controllerFinish != 3 && controllerFinish != 4) ||
+        !same(ctl + 0x1d98, int(scene.participants.size())) ||
         !observed.get(ctl + 0x1d90, roles) || !readableRange(roles, 224 * scene.participants.size()) ||
         !reference(melee + 0x220, scene.player.entity.id, player) ||
         !observed.get(roles + 224 + 8, actor) || !readableRange(actor, 0x58a8) ||
         !reference(roles + 224, victim->entity.id, actor) ||
         !reference(melee + 0x240, victim->entity.id, actor) ||
         !observed.get(roles + 224 + 0xd8, role) || !readableRange(role, 184) ||
-        !same(role + 0xa0, 1) || !same(role + 0x90, 3) ||
+        // Default (0) resolves to detach (3) for a bound participant.
+        // Removal, scheduled removal and entity hiding cannot preserve a target.
+        !same(role + 0xa0, 1) || !observed.get(role + 0x90, finish) || (finish != 0 && finish != 3) ||
         !same(actor, base + aiEntityTable) || !same(actor + 0xa4, uint8_t{}) ||
         !same(actor + 0x298, victim->spawned) || !same(actor + 0xac0, victim->entity.pool) ||
         !observed.get(melee + 0x338, interaction) || !readableRange(interaction, 0x140) || !same(interaction + 0x120, 0) ||

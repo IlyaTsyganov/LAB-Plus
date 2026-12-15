@@ -13,6 +13,7 @@
 #include "player_state_action_event.h"
 #include "player_state_actor_motion.h"
 #include "player_state_idle_check.h"
+#include "player_state_population.h"
 #include "player_state_sync_wait.h"
 #endif
 #include "scene_model.h"
@@ -378,6 +379,7 @@ public:
         loadId = 0;
         loadSlot = 0;
         syncWait = {};
+        population = {};
         startingSync = {};
         statusWait = statusSent = changeReturn = false;
         quickSent = false;
@@ -412,6 +414,7 @@ public:
         perkSwitch = {};
         firstSync = {};
         syncWait = {};
+        population = {};
         startingSync = {};
 #endif
         disabled = disabled || block;
@@ -458,6 +461,7 @@ public:
         }
     } startingSync;
     player11::SyncWait syncWait;
+    player11::population::Batch population;
     player11::FirstSyncTick firstSync;
     bool waitForSync(uint32_t token, int64_t spawned, int64_t tick, uint64_t now) {
         if (!token || !loading || placed() || waitingForDash() || syncWait.active() ||
@@ -472,6 +476,7 @@ public:
     }
     void syncStopped(uint64_t now) {
         syncWait = {};
+        population = {};
         startingSync = {};
         deadline = now + 250;
     }
@@ -603,6 +608,7 @@ public:
         input.clear("idle");
 #if defined(LABPLUS_STATE_MODULE)
         syncWait = {};
+        population = {};
         startingSync = {};
         bindIdle.reset();
         verifyBoundIdle.reset();

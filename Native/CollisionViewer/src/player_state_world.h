@@ -1,7 +1,9 @@
 #pragma once
 
 #include "scene_model.h"
+#include <algorithm>
 #include <cmath>
+#include <unordered_map>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -76,6 +78,40 @@ struct WorldFrame {
             " AI=" + std::to_string(count[1]) + " encounters=" + std::to_string(count[2]) +
             " movers=" + std::to_string(count[3]) + " props=" + std::to_string(count[4]) +
             " projectiles=" + std::to_string(count[5]);
+    }
+};
+
+inline const WorldObject* worldObject(const WorldFrame& frame, uint32_t index) {
+    auto it = std::lower_bound(frame.entities.begin(), frame.entities.end(), index,
+        [](const WorldObject& item, uint32_t key) { return item.index < key; });
+    return it != frame.entities.end() && it->index == index ? &*it : nullptr;
+}
+
+// A sync can append and then remove several temporary entities. The
+// compacted table can put a living participant at a different index.
+// Matching by ID alone is insufficient even when the new row is unique.
+class WorldRows {
+    std::unordered_map<uint32_t, const WorldObject*> rows;
+
+public:
+    explicit WorldRows(const WorldFrame& frame) {
+        rows.reserve(frame.entities.size());
+        for (const auto& item : frame.entities) {
+            if (!item.id) continue;
+            const auto [it, unique] = rows.emplace(item.id, &item);
+            if (!unique) it->second = nullptr;
+        }
+    }
+
+    bool contains(uint32_t id) const { return rows.find(id) != rows.end(); }
+
+    const WorldObject* find(const WorldObject& wanted) const {
+        const auto it = rows.find(wanted.id);
+        if (it == rows.end()) return nullptr;
+        const auto* row = it->second;
+        if (!row || row->generation != wanted.generation || row->type != wanted.type ||
+            row->pool != wanted.pool) return nullptr;
+        return row;
     }
 };
 

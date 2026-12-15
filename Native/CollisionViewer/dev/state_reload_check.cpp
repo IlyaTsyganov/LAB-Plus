@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include "state_loader.h"
 #include "state_transfer.h"
+#include "../src/player_state_actor_motion.h"
 #include <state_dev_config.h>
 #include <cstdio>
 #include <fstream>
@@ -67,6 +68,16 @@ static std::shared_ptr<const player11::WorldFrame> sampleWorld(int64_t tick, uns
         frame->details.push_back({index, kind, {x, -x, 13.25f}, {0, 0, -.125f}, 37.5f,
             -int32_t(i), i ? (int64_t(i) << 34) + slot : -1, i ? (0x80000000u | i) : 0x104u});
     }
+    // Encode the same incarnation in active and suspended worlds. Validate
+    // both the flag and the scheduling mask through the normal delta codec.
+    auto& actor = frame->details.front();
+    auto& row = frame->entities.front();
+    row.type = player11::aiEntityTable;
+    row.id = row.generation = 90001;
+    row.pool = 0;
+    row.think = slot % 2 ? 0 : -1;
+    actor.time = 0;
+    actor.flags = slot % 2 ? player11::aiSuspended : player11::aiMotionFlags;
     return frame;
 }
 

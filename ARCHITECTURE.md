@@ -473,6 +473,19 @@ After a native abort the session retains only identities for the live target
 and the controller's temporary models until release. The game callback resolves
 each one again, restores model visibility through the engine and checks the
 result before placement. Delayed model removal stays with the engine.
+The controller may own a visible model of its own.
+
+The [population planner](Native/CollisionViewer/src/player_state_population.h)
+compares ordinary worlds by unique managed identity, pool and birth time.
+It can suspend a later spawn or resume a suspended incarnation. A joint
+entry can request its own participant. The [live adapter](Native/CollisionViewer/src/player_state_population_live.h)
+validates native bindings for the group and rebinds before each operation.
+The session retains only value identities while waiting for the engine to
+attach or detach the same physics bodies. A failed read is inconclusive.
+A failure before commit attempts to reverse submitted operations. World
+rows carry the inactive state through the existing transfer codec. Objects
+remain registered. The planner cannot rebuild a destroyed actor or its events.
+
 The development module captures a
 stable joint graph in a dedicated slot. Its [entry reader](Native/CollisionViewer/src/player_state_sync_start.h)
 resolves the saved interaction against the same living actor and checks

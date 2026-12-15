@@ -8,6 +8,8 @@
 namespace player11 {
 constexpr uint32_t aiController = 0x100u;
 constexpr uint32_t aiMotionFlags = 4u | aiController;
+// A suspended actor still has an identity and its original HP in the map.
+constexpr uint32_t aiSuspended = 4u | 0x200u;
 constexpr uint32_t aiEntityTable = 0x26e3348, aiPhysicsTable = 0x26fb210;
 constexpr uint32_t aiPlaceBody = 0xc21ae0;
 constexpr uint32_t aiSetOrigin = 0xa4adb0, aiSetVelocity = 0xd431d0, aiRefresh = 0x1022720;
