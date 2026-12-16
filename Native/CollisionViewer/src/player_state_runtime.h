@@ -24,7 +24,7 @@
 #include "player_state_sync_reentry.h"
 #include "player_state_sync_start.h"
 #include "player_state_population_live.h"
-#include "player_state_traversal_seek.h"
+#include "player_state_traversal_entry.h"
 #include "player_state_sync_drops.h"
 #include "player_state_graph_tail.h"
 #include "player_state_loop.h"
@@ -1022,9 +1022,15 @@ static bool restoreActorMotion(const WallMemory& memory, uintptr_t base, const G
     }
     const auto& level = current.life.level;
     const ActorHealthBindings actors{memory, level, base};
+    bool motionReady = ordinaryGameplay(memory, current.life.player);
+#if defined(LABPLUS_STATE_MODULE)
+    if (!motionReady && current.traversal && current.traversal->releaseKind())
+        motionReady = playerMotion(memory, current.life.player, 6) == PlayerMotion::Normal &&
+            traversal::pose_detail::current(memory, lookup, current.life.player, *current.traversal);
+#endif
     const bool ready = actorMotionLayoutMatches(lookup) &&
         actorMotionCodeMatches(memory, base) && samePlayer(memory, base, current.life) &&
-        labAppAvailable() && ordinaryGameplay(memory, current.life.player) && gameplayVisible(memory, base, kProfile11);
+        labAppAvailable() && motionReady && gameplayVisible(memory, base, kProfile11);
     const auto slot = ready ? actorQueueIndex(memory, base) : -1;
     if (slot < 0) {
         services.log(ready ? "Player motion: unknown worker." : "Player motion: AI physics context unavailable.");
@@ -2741,7 +2747,7 @@ static WriteResult releaseTraversal(const WallMemory& memory, uintptr_t base, co
 }
 
 static bool autoAttachWall(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
-    const PlayerLifetime& life, int64_t tick) {
+    const PlayerLifetime& life, int64_t tick, const traversal::ReleaseWait& release = {}) {
     using namespace traversal;
     const auto wall = life.player + owners[Climb].offset;
     uintptr_t table = 0, fsm = 0;
@@ -2757,7 +2763,21 @@ static bool autoAttachWall(const WallMemory& memory, uintptr_t base, const Graph
         !playerCodeMatches(memory, base + 0x16a665a, 0x97, 0x2423b264da25d480ull) ||
         !playerCodeMatches(memory, base + 0x16a6970, 0x240, 0x8903a2eca563eb8dull) ||
         !samePlayer(memory, base, life)) return false;
-    return callTraversal(base + 0x16a6880, wall, 80);
+    const auto type = owners[Climb].type;
+    int64_t disconnected = 0;
+    float delay = 0;
+    std::optional<int64_t> expired;
+    if (release.wallExit &&
+        hudField(lookup, type, "disconnectFromWallTime", timeType, 0x12e0, 8) &&
+        hudField(lookup, type, "reconnectToWallDelaySec", "float", 0x16a0, 4) &&
+        memory.get(wall + 0x12e0, disconnected) && memory.get(wall + 0x16a0, delay)) {
+        expired = release.reconnect(tick, disconnected, delay);
+        if (expired && (!writableScalar(wall + 0x12e0, 8) ||
+            !exchangeGameClock(wall + 0x12e0, disconnected, *expired))) return false;
+    }
+    if (callTraversal(base + 0x16a6880, wall, 80)) return true;
+    if (expired) exchangeGameClock(wall + 0x12e0, *expired, disconnected);
+    return false;
 }
 
 // A bar remembers the last trigger even after its controller has stopped.
@@ -2811,6 +2831,88 @@ static void advanceContact(PlayerStateSession& session) {
     if (q.pulse) ++q.impulses;
 }
 
+static WriteResult commitTraversal(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& live, const WindupPlan& plan, const PlayerStateServices& services) {
+    const auto now = readGameTimerClock(memory, base, kProfile11, live.life.level, flame);
+    const auto player = live.life.player;
+    if (!now.valid || now.ticks != live.tick || !samePlayer(memory, base, live.life) || !services.idle() ||
+        !inputForeground() || playerMotion(memory, player, 6) != PlayerMotion::Normal || !live.traversal ||
+        !traversal::pose_detail::current(memory, lookup, player, *live.traversal)) return WriteResult::Refused;
+    return applyWindup<128>(plan, [&](const WindupEdit& edit, int64_t expected) {
+        int64_t value = 0;
+        return writableScalar(edit.at, edit.width) && memory.read(edit.at, &value, edit.width) && value == expected;
+    }, exchangeWindup);
+}
+
+// Retain the current owner only if no placement, ability change, equipment
+// change, AI membership transition or health change is necessary. A failed
+// preflight falls back to the ordinary release and re-entry path.
+static WriteResult seekBoundTraversal(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& saved, unsigned slot, int64_t tick, PlayerStateSession& session,
+    const traversal::History::Activation& previousActivation, const PlayerStateServices& services,
+    std::string& scope) {
+    using namespace traversal;
+    PlayerState live;
+    LiveResources resources;
+    if (!saved.traversal || !saved.world || saved.temporaryPose ||
+        !capture(memory, base, lookup, live, resources, false, true).empty() ||
+        !live.traversal || !sameActivation(*saved.traversal, *live.traversal, previousActivation) ||
+        live.tick != tick || !saved.compatible(live) || !saved.atPose(live) ||
+        !resources.bound(memory, live)) return WriteResult::Refused;
+    const auto player = live.life.player;
+    auto resolve = [&](uintptr_t a) { return timerResourceName(memory, a, lookup); };
+    auto& b = *live.traversal;
+    b.aligned = sampleAligned(memory, lookup, player, b, tick, resolve);
+    b.contact = contact(memory, lookup, player, b, tick);
+    auto plan = planAligned(memory, lookup, player, saved, live, tick, resolve);
+    if (!plan.ready || !appendController(plan, *saved.traversal, b, player, saved.tick, tick))
+        return WriteResult::Refused;
+    captureHands(memory, base, lookup, live);
+    if (!sameEquipment(saved, live)) return WriteResult::Refused;
+    const auto pose = planPose(memory, lookup, player, saved, live, tick, resolve);
+    const bool liveBlend = (!std::strcmp(pose.handsStatus, "blend") ||
+        !std::strcmp(pose.handsStatus, "transition")) && sameHandBlend(saved, live);
+    if (!liveBlend && !pose.handsReady && std::strcmp(pose.handsStatus, "observed.end"))
+        return WriteResult::Refused;
+    if (!liveBlend) plan.edits.insert(plan.edits.end(), pose.edits.begin(), pose.edits.end());
+    const auto target = saved.atTick(tick);
+    if (!target.valid() || !visitRestorable(target, [&](auto field, const auto& value) {
+        const auto at = resources.address(field);
+        using T = std::decay_t<decltype(value)>;
+        T before{};
+        if (!at || !memory.get(at, before)) return false;
+        if (!std::memcmp(&before, &value, sizeof(value))) return true;
+        if constexpr (std::is_same_v<T, int64_t>) {
+            plan.add(at, before, value);
+            return true;
+        } else if constexpr (std::is_same_v<T, Vec3>) {
+            plan.add(at, before.x, value.x);
+            plan.add(at + 4, before.y, value.y);
+            plan.add(at + 8, before.z, value.z);
+            return true;
+        } else {
+            return false;
+        }
+    })) return WriteResult::Refused;
+    const auto world = sampleWorld(memory, base, lookup, live.life.level, tick);
+    if (!world || !population::compare(*saved.world, *world).changes.empty()) return WriteResult::Refused;
+    const auto actors = planActorHealth(*saved.world, *world);
+    if (!actors.changes.empty() || !resources.bound(memory, live) || !labAppAvailable())
+        return WriteResult::Refused;
+    const auto outcome = commitTraversal(memory, base, lookup, live, plan, services);
+    if (outcome != WriteResult::Confirmed) return outcome;
+    session.recordApplied(slot, tick);
+    session.resumeTraversal = {slot, tick, tick, session.captureIds[slot - 1]};
+    session.resumeTraversal.boundBody = !liveBlend && pose.bodyReady;
+    session.resumeTraversal.liveHandBlend = liveBlend;
+    const auto& life = live.life;
+    session.approaches.restored(*saved.traversal, tick - saved.tick, life.level.map, player, life.spawned);
+    live.traversal = readTraversal(memory, lookup, player, tick).frame;
+    if (!restoreActorMotion(memory, base, lookup, live, actors, services, session, scope))
+        return WriteResult::Uncertain;
+    return WriteResult::Confirmed;
+}
+
 static bool stepTraversal(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup, int64_t tick,
     PlayerStateSession& session, const PlayerStateServices& services) {
     using namespace traversal;
@@ -2827,7 +2929,9 @@ static bool stepTraversal(const WallMemory& memory, uintptr_t base, const GraphL
         q = {};
         return true;
     };
-    if (!saved || !saved->traversal || !enterable(*saved->traversal) ||
+    // Only re-entry needs an earlier approach. A bound controller can
+    // be checked even when the module first observed it after contact.
+    if (!saved || !saved->traversal || (!q.anchor && !enterable(*saved->traversal)) ||
         q.revision != session.captureIds[q.slot - 1] || tick < q.placed || session.hasRequest() ||
         session.pending() || session.blocked()) return stop("superseded");
     if (!inputForeground() || !labAppAvailable() || !samePlayer(memory, base, saved->life)) return stop("interrupted");
@@ -2854,7 +2958,11 @@ static bool stepTraversal(const WallMemory& memory, uintptr_t base, const GraphL
             b.aligned = sampleAligned(memory, lookup, player, b, tick, resolve);
             b.contact = contact(memory, lookup, player, b, tick);
             if (!clocksMatch(a, b, q.anchor - saved->tick)) check = "drift.controller";
-            else {
+            else if (q.liveHandBlend) {
+                captureHands(memory, base, lookup, live);
+                return stop(sameHandBlend(*saved, live) ? "controller.confirmed.hands.live" :
+                    "controller.confirmed.hands.changed");
+            } else {
                 captureHands(memory, base, lookup, live);
                 const auto pose = planPose(memory, lookup, player, *saved, live, q.anchor, resolve);
                 if (!pose.handsReady && std::strcmp(pose.handsStatus, "observed.end")) check = pose.handsStatus;
@@ -2876,43 +2984,82 @@ static bool stepTraversal(const WallMemory& memory, uintptr_t base, const GraphL
         if (std::string(check) == "verified" || tick - q.anchor > 50000) q = {};
         return true;
     }
-    if (!pose_detail::bound(a, b)) {
-        report("attachment");
-        return true;
-    }
     if (playerMotion(memory, player, 6) != PlayerMotion::Normal) return true;
     const char* status = nullptr;
     b.aligned = sampleAligned(memory, lookup, player, b, tick, resolve, &status);
     if (!b.aligned) { report(status); return true; }
     b.contact = contact(memory, lookup, player, b, tick);
     if (!b.contact) { report("missing.controller"); return true; }
-    captureHands(memory, base, lookup, live);
+
+    auto commit = [&](const WindupPlan& plan) {
+        return commitTraversal(memory, base, lookup, live, plan, services);
+    };
+    auto intermediate = [&](const WindupPlan& plan, const char* stage) {
+        const auto result = commit(plan);
+        if (result == WriteResult::Uncertain) {
+            stop("uncertain");
+            return false;
+        }
+        report(result == WriteResult::Confirmed ? stage : "entry.unchanged");
+        return true;
+    };
+    if (sameWall(a, b) && b.climb.attached >= q.placed) {
+        if (const auto step = mountStep(a, b, saved->tick, tick)) {
+            const auto plan = approachEvent(memory, lookup, player, live, step, resolve);
+            if (plan.ready) return intermediate(plan, "mount.advance");
+        }
+        const auto& spec = owners[Climb];
+        float delay = 0;
+        if (hudField(lookup, spec.type, "initialMovementDelaySec", "float", 0x16cc, 4) &&
+            memory.get(player + spec.offset + 0x16cc, delay) &&
+            restoreAttachment(a, b, saved->tick, tick, q.placed, delay)) {
+            WindupPlan age;
+            age.add(player + spec.offset + 0x12c0, b.climb.attached, a.climb.attached + (tick - saved->tick));
+            return intermediate(age, "contact.age");
+        }
+    }
+    if (!pose_detail::bound(a, b)) {
+        report("attachment");
+        return true;
+    }
     auto plan = planAligned(memory, lookup, player, *saved, live, tick, resolve);
-    if (!plan.ready) { report(plan.status); return true; }
+    if (!plan.ready) {
+        if (plan.beforeEvent && a.phases[Ledge]) {
+            const auto partial = approachEvent(memory, lookup, player, live, plan.beforeEvent, resolve);
+            if (partial.ready) return intermediate(partial, "event.approach");
+        }
+        report(plan.status);
+        return true;
+    }
+    captureHands(memory, base, lookup, live);
     const auto pose = planPose(memory, lookup, player, *saved, live, tick, resolve);
     if (!pose.handsReady && std::string(pose.handsStatus) != "observed.end") { report(pose.handsStatus); return true; }
+    Vec3 origin{};
+    if (!memory.get(player + motion + 12, origin)) return stop("missing.origin");
+    const auto d = saved->origin;
+    if (a.phases[Climb] && a.phases[Climb]->state != 3) {
+        const auto dir = a.climb.direction;
+        const float gap = (d.x - origin.x) * dir.x + (d.y - origin.y) * dir.y + (d.z - origin.z) * dir.z;
+        if (gap > .015f) {
+            if (!activationAxis(a, b.phases[Climb], q.impulses, tick - q.placed)) return stop("short.movement");
+            report("movement");
+            return true;
+        }
+    }
+    if (!nearPlacement(d, origin)) return stop("drift.placement");
     if (!appendController(plan, a, b, player, saved->tick, tick)) { report("controller"); return true; }
     plan.edits.insert(plan.edits.end(), pose.edits.begin(), pose.edits.end());
-    const auto now = readGameTimerClock(memory, base, kProfile11, saved->life.level, flame);
-    if (!now.valid || now.ticks != tick || !samePlayer(memory, base, saved->life) || !services.idle() ||
-        !pose_detail::current(memory, lookup, player, b)) return stop("unstable");
-    const auto outcome = applyWindup<128>(plan, [&](const WindupEdit& edit, int64_t expected) {
-        int64_t value = 0;
-        return writableScalar(edit.at, edit.width) && memory.read(edit.at, &value, edit.width) && value == expected;
-    }, exchangeWindup);
+    const auto outcome = commit(plan);
     if (outcome == WriteResult::Uncertain) { stop("uncertain"); return false; }
     if (outcome != WriteResult::Confirmed) return stop("unapplied");
     q.anchor = tick;
     q.boundBody = pose.bodyReady;
+    session.approaches.restored(a, tick - saved->tick, saved->life.level.map, player, saved->life.spawned);
     services.log(("Player traversal: slot " + std::to_string(q.slot) + " hands=" +
         pose.handsStatus + " body=" + pose.bodyStatus).c_str());
-    Vec3 origin{};
-    if (memory.get(player + motion + 12, origin)) {
-        const auto d = saved->origin;
-        services.log(("Player traversal: slot " + std::to_string(q.slot) + " placement delta=" +
-            std::to_string(origin.x - d.x) + "," + std::to_string(origin.y - d.y) + "," +
-            std::to_string(origin.z - d.z)).c_str());
-    }
+    services.log(("Player traversal: slot " + std::to_string(q.slot) + " placement delta=" +
+        std::to_string(origin.x - d.x) + "," + std::to_string(origin.y - d.y) + "," +
+        std::to_string(origin.z - d.z)).c_str());
     report("applied");
     return true;
 }
@@ -3783,6 +3930,11 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     if (!layoutMatches(lookup)) return reply("Unsupported player layout.");
     if (session.dashWaitExpired(requestedAt))
         return reply("Dash exit unconfirmed. No position change requested.");
+#if defined(LABPLUS_STATE_MODULE)
+    // beginLoad discards approach samples. Only carry the previous pair
+    // of controller stamps through this first attempt at an in-place load.
+    const auto previousActivation = session.approaches.activation;
+#endif
     if (!saving && action) session.beginLoad(slot, requestedAt);
     PlayerState current;
     LiveResources live;
@@ -3942,6 +4094,30 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                     if ((action || session.traversalWait.active) && !saving && !saved->sync && saved->life == life &&
                         inputForeground() && playerMotion(memory, life.player, 6) == PlayerMotion::Normal) {
                         const auto move = readTraversal(memory, lookup, life.player, now.ticks);
+                        if (action && move.frame && saved->traversal &&
+                            traversal::sameActivation(*saved->traversal, *move.frame, previousActivation)) {
+                            std::string scope;
+                            const auto result = seekBoundTraversal(memory, base, lookup, *saved, slot, now.ticks,
+                                session, previousActivation, services, scope);
+                            if (result == WriteResult::Uncertain) {
+                                reply("Traversal write uncertain. Reload the level before retrying.", true);
+                                return false;
+                            }
+                            if (result == WriteResult::Confirmed) {
+                                reported = true;
+                                audit.applied = now.ticks;
+                                session.playback.operation = audit.id;
+                                const bool liveBlend = session.resumeTraversal.liveHandBlend;
+                                services.log((audit.prefix(liveBlend ? "traversal-controller" : "traversal-direct") +
+                                    "tick=" + std::to_string(now.ticks)).c_str());
+                                if (liveBlend) {
+                                    reply(label + " traversal controller applied. Hands blend continues (partial world). " + scope);
+                                } else {
+                                    reply(label + " traversal clocks applied in place (partial world). " + scope);
+                                }
+                                return false;
+                            }
+                        }
                         if (move.frame && session.waitForTraversal(requestedAt)) {
                             if (action) services.log((audit.prefix("traversal-wait") + move.frame->describe()).c_str());
                             if (!session.traversalWait.attempted && move.frame->releaseKind()) {
@@ -3949,6 +4125,8 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                                 const auto exit = releaseTraversal(memory, base, lookup, *saved, now.ticks, services);
                                 services.log((audit.prefix("traversal-exit") + "tick=" + std::to_string(now.ticks) +
                                     (exit == WriteResult::Confirmed ? " requested" : " unavailable")).c_str());
+                                if (exit == WriteResult::Confirmed && move.frame->releaseKind() == traversal::Climb)
+                                    session.traversalWait.wallExit = now.ticks;
                                 if (exit == WriteResult::Uncertain)
                                     reply("Traversal release fault. Reload the level before retrying.", true);
                             }
@@ -4179,9 +4357,12 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                 history.birth == current.life.spawned ? &history.wall : nullptr;
             current.traversal->contact = traversal::contact(memory, lookup, current.life.player,
                 *current.traversal, current.tick, search);
+            current.traversal->handTree = traversal::sampleHandTree(memory, lookup, current,
+                [&](uintptr_t a) { return timerResourceName(memory, a, lookup); });
             const auto& c = current.traversal->contact;
             services.log((audit.prefix("aligned") + status + " contact=" + std::to_string(bool(c)) +
-                " search=" + std::to_string(c ? c->found : 0)).c_str());
+                " search=" + std::to_string(c ? c->found : 0) +
+                " handTree=" + std::to_string(current.traversal->handTree.size())).c_str());
         }
         if (current.traversal && current.traversal->entryTick() > 0) {
             const auto& life = current.life;
@@ -4508,7 +4689,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             samePlayer(memory, base, current.life)) {
             const auto& f = *saved->traversal;
             if (f.phases[traversal::Bar]) allowBarContact(memory, lookup, live.player, f, current.tick);
-            if (!f.phases[traversal::Climb] || autoAttachWall(memory, base, lookup, current.life, current.tick)) {
+            if (!f.phases[traversal::Climb] || autoAttachWall(memory, base, lookup, current.life, current.tick, session.traversalWait)) {
                 session.resumeTraversal = {slot, current.tick, 0, session.captureIds[slot - 1]};
                 services.log((audit.prefix("traversal-contact") + "tick=" + std::to_string(current.tick)).c_str());
             }

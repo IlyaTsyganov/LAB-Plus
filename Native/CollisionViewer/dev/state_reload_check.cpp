@@ -861,6 +861,20 @@ static void checkTraversal(const Path& root, Loader& loader, const Ticket& one, 
     check(Transfer::restore(contact, data, length) && contact.get(10) && contact.get(10)->traversal &&
         contact.get(10)->traversal->contact && contact.get(10)->traversal->contact->angles.x == -12.5f &&
         contact.get(10)->traversal->contact->found == player.tick - 2, "v26 lost contact");
+    if (two.revision < 309) return;
+    wall.handTree = aligned.leaves;
+    check(slots.store(10, player) && Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 27,
+        "an earlier contact hid the complete hands tree");
+    const std::vector<unsigned char> complete(data, data + length);
+    check(!resolve(two).copyIn(data, length - 1) && resolve(two).copyOut(data, maxTransferBytes, &length) &&
+        length == attached.size() && std::memcmp(data, attached.data(), length) == 0,
+        "truncated v27 displaced active slots");
+    check(resolve(two).copyIn(complete.data(), static_cast<uint32_t>(complete.size())), "v27 import failed");
+    checkGalleryRollback(root, loader, one, two, 309, 55, complete, data, length);
+    PlayerStateSession tree;
+    check(Transfer::restore(tree, data, length) && tree.get(10) && tree.get(10)->traversal &&
+        tree.get(10)->traversal->handTree.size() == 8 && !tree.get(10)->traversal->handTree.back().weight &&
+        tree.get(10)->traversal->handTree.back().path == 15, "v27 lost a silent hands leaf");
 }
 
 int wmain(int argc, wchar_t** argv) {

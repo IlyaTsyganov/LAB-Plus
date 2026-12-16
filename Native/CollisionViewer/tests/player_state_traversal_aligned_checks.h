@@ -127,7 +127,18 @@ inline void traversalAlignedChecks() {
     m.put(marker + 0x34, 6.f);
     m.put(marker + 0x38, int16_t{77});
     m.put(marker + 0x40, uint32_t{32});
-    check(!seek(saved, now).ready, "block an unprocessed frame crossing");
+    const auto pending = seek(saved, now);
+    check(!pending.ready && pending.edits.empty() && pending.beforeEvent > 0,
+        "an unprocessed frame cannot authorize a full seek");
+    const auto& clip = live.leaves.front();
+    check(aligned_detail::cursor(clip, now + pending.beforeEvent) == 5 &&
+        aligned_detail::cursor(clip, now + pending.beforeEvent + 1) == 6,
+        "stop one tick before a marker at double playback speed");
+    m.put(marker + 0x3a, int16_t{1});
+    check(!seek(saved, now).beforeEvent, "no intermediate step across a duration event");
+    m.put(marker + 0x3a, int16_t{});
+    m.put(marker + 0x34, 5.2f);
+    check(seek(saved, now).beforeEvent == pending.beforeEvent, "fractional marker precedes the same frame");
     m.put(marker + 0x34, 2.f);
     const auto handler = stack + 0x170;
     m.put(handler, record);

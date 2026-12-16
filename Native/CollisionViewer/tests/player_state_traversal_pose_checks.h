@@ -72,6 +72,26 @@ inline void traversalPoseChecks() {
     };
     auto saved = sample(source, 270000, 1.f, 19);
     auto live = sample(now, 142000, .65f, 52);
+    {
+        auto incoming = live;
+        incoming.handPhase->clips->blending = 1;
+        auto outgoing = incoming;
+        auto& current = *outgoing.handPhase;
+        current.clips->leaves.front().weight = .4f;
+        current.clips->leaves.back().weight = .6f;
+        check(sameHandBlend(incoming, outgoing), "ongoing mix with unchanged clip origins");
+        current.clips->interrupted = 1;
+        check(!sameHandBlend(incoming, outgoing), "interrupted blend");
+        current.clips->interrupted = 0;
+        ++current.clips->leaves.back().counter;
+        check(!sameHandBlend(incoming, outgoing), "recycled blend leaf");
+        --current.clips->leaves.back().counter;
+        ++current.start;
+        check(!sameHandBlend(incoming, outgoing), "another visit to the same node");
+        --current.start;
+        current.queued = true;
+        check(!sameHandBlend(incoming, outgoing), "queued switch during a mix");
+    }
     auto list = [&](uintptr_t at, uintptr_t data) {
         m.put(at, data);
         m.put(at + 8, 1);
@@ -167,8 +187,14 @@ inline void traversalPoseChecks() {
     reject(marker + 0x3a, int16_t{1}, "duration event");
     ++saved.moduleAction->clocks.hands.back().fps;
     check(run(now).edits.empty(), "silent sibling changed");
+    --saved.moduleAction->clocks.hands.back().fps;
+    auto complete = saved.moduleAction->clocks.hands;
     saved.moduleAction.reset();
     check(run(now).edits.empty(), "cannot guess an unrecorded clock");
+    saved.traversal->handTree = std::move(complete);
+    check(run(now).handsReady, "hands retain silent clocks without an active item action");
+    ++saved.traversal->handTree.back().frames;
+    check(run(now).edits.empty(), "stale silent traversal sibling");
 
     saved = sample(source, 144000, .4f, 31);
     live = sample(now, 280000, .7f, 52);

@@ -18,6 +18,66 @@ struct PosePlan : WindupPlan {
     bool handsReady = false, bodyReady = false;
 };
 
+// Only the same uninterrupted mix can continue in place. Do not edit
+// either side of a blend whose outgoing subtree is still owned by the
+// previous node. This does not certify the weights or the hands clocks.
+inline bool sameHandBlend(const PlayerState& saved, const PlayerState& live) {
+    auto active = [](const PlayerState& s) {
+        if (!s.handPhase) return false;
+        const auto& h = *s.handPhase;
+        return h.valid(s.tick) && h.sampled == s.tick && h.updated == s.tick && h.held &&
+            !h.switching && !h.queued && h.route && h.clips && h.clips->blending &&
+            !h.clips->interrupted && h.clips->leaves.size() >= 2 && !h.handsEvents.local &&
+            !h.handsEvents.ignoreEventTime && h.handsEvents.processed == s.tick &&
+            h.handsEvents.built == s.tick;
+    };
+    if (!active(saved) || !active(live) || live.tick < saved.tick) return false;
+    const auto& a = *saved.handPhase;
+    const auto& b = *live.handPhase;
+    if (a.held != b.held || a.node != b.node || a.previous != b.previous || a.start != b.start ||
+        !(*a.route == *b.route) || a.clips->leaves.size() != b.clips->leaves.size()) return false;
+    for (size_t i = 0; i < a.clips->leaves.size(); ++i) {
+        auto expected = a.clips->leaves[i];
+        const auto& current = b.clips->leaves[i];
+        expected.weight = current.weight;
+        if (expected.counter != current.counter || expected.start != current.start ||
+            !model_clock_detail::compatible(expected, current)) return false;
+    }
+    return true;
+}
+
+// A traversal can hide a weapon before its item web is ready. Read the
+// complete hands tree independently and corroborate its visible subset.
+template<class Memory, class Resolve>
+std::vector<HandClip> sampleHandTree(const Memory& memory, const GraphLookup& lookup,
+    const PlayerState& state, Resolve resolve) {
+    const auto player = state.life.player;
+    if (!state.handPhase || !state.traversal || !state.traversal->aligned ||
+        !idle_detail::pointer(player) || player > UINTPTR_MAX - hands - 0x9200 ||
+        !modelClockLayoutMatches(lookup)) return {};
+    const auto& h = *state.handPhase;
+    if (!h.clips || !h.held || !h.valid(state.tick) || h.updated != state.tick) return {};
+    const auto hand = player + hands, web = hand + 0xfa8;
+    StateObservation<Memory> observed{memory, {}};
+    model_clock_detail::Reader<StateObservation<Memory>, Resolve> reader{observed, resolve};
+    auto& r = reader.r;
+    uintptr_t models = 0, root = 0, tree = 0;
+    int count = 0;
+    std::vector<HandClip> clips;
+    std::vector<model_clock_detail::Leaf> leaves;
+    if (!r.same(hand + 0x338, player) || !r.same(web + 0x888, hand) ||
+        !r.same(player + rightItem, h.held) || !r.same(web + 0x4cc, h.node) ||
+        !r.same(web + 0x600, h.start) || !r.same(web + 0x7a0, h.updated) ||
+        !r.same(web + 0x380, 0) || !r.link(web + 0x3a0, models) ||
+        !observed.get(web + 0x3a8, count) || count < 1 || count > 64 ||
+        !r.link(models, root) || !r.link(hand + 0x358 + 0x688, tree) || !r.belongs(root, tree) ||
+        !reader.walk(root, 1, clips, leaves) || !reader.seekable ||
+        !HandClips::validTree(clips, state.tick, true) ||
+        !model_clock_detail::matchesPose(clips, *h.clips) || !observed.unchanged()) return {};
+    if (clips.size() == h.clips->leaves.size()) return {};
+    return clips;
+}
+
 namespace pose_detail {
 inline bool nearPoint(Vec3 a, Vec3 b) {
     return std::abs(a.x - b.x) < .02f && std::abs(a.y - b.y) < .02f && std::abs(a.z - b.z) < .02f;
@@ -196,7 +256,8 @@ const char* handTrack(const Memory& raw, uintptr_t player, const PlayerState& sa
 
     // Active-only slots are usable if the live tree itself has no silent
     // siblings. Never infer a missing origin from the visible neighbour.
-    const auto& source = saved.moduleAction ? saved.moduleAction->clocks.hands : a.clips->leaves;
+    const auto& source = !saved.traversal->handTree.empty() ? saved.traversal->handTree :
+        saved.moduleAction ? saved.moduleAction->clocks.hands : a.clips->leaves;
     return track(reader, {web, stack, decl, anchor}, a, b, source, plan, plan.handsReady);
 }
 

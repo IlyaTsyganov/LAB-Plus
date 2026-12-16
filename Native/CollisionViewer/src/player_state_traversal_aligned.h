@@ -8,6 +8,7 @@
 namespace player11::traversal {
 struct AlignedPlan : WindupPlan {
     bool ready = false;
+    int64_t beforeEvent = 0;
     const char* status = "missing.aligned";
 };
 
@@ -115,6 +116,23 @@ inline int cursor(const HandClip& c, int64_t tick) {
     return idle_detail::frame(int64_t(double(age) * c.rate), c.frames, c.fps, c.wrap != 0);
 }
 
+// Single-channel entry may approach the next point event. The regular
+// game update owns the event, including camera changes. Do not edit the
+// handler, suppress delivery or pretend this is the destination pose.
+inline int64_t beforeEvent(const HandClip& live, int64_t tick, int64_t advance, float marker) {
+    if (tick <= 0 || tick > INT64_MAX - 1000000 || advance <= 0 || advance > 1000000 ||
+        !live.valid(tick) || live.wrap ||
+        !(marker > live.lastEventFrame && marker < live.frames) ||
+        cursor(live, tick) != live.lastEventFrame || cursor(live, tick + advance) < marker) return 0;
+    int64_t low = 0, high = advance;
+    while (high - low > 1) {
+        const auto mid = low + (high - low) / 2;
+        if (cursor(live, tick + mid) < marker) low = mid;
+        else high = mid;
+    }
+    return low;
+}
+
 // A null destination is a read-back on a later live tick. It never
 // generates repairs. Markers consumed naturally since the anchor are
 // allowed only when the current handler confirms each of them.
@@ -175,16 +193,28 @@ const char* evaluate(Reader& reader, const Channel& channel, const Aligned& a, c
         }
     }
     std::vector<typename Reader::Marker> events;
-    if (!reader.markers(decl, channel.leaves, b.leaves, target, 0, false, events, a.synced != 0))
-        return "markers";
+    const bool single = !verify && anchor == tick && b.leaves.size() == 1 &&
+        b.start == b.leaves.front().start && target.front().start < b.start &&
+        a.start == a.leaves.front().start && !target.front().wrap;
+    if (!reader.markers(decl, channel.leaves, b.leaves, single ? b.leaves : target,
+        0, false, events, a.synced != 0)) return "markers";
+    int64_t step = 0;
     for (const auto& event : events) {
         const auto i = event.index;
-        if (!verify && (a.leaves[i].lastEventFrame >= event.frame) != (b.leaves[i].lastEventFrame >= event.frame))
-            return "source.markers";
+        if (verify || (a.leaves[i].lastEventFrame >= event.frame) ==
+            (b.leaves[i].lastEventFrame >= event.frame)) continue;
+        if (!single) return "source.markers";
+        const auto limit = beforeEvent(b.leaves[i], tick, b.start - target[i].start, event.frame);
+        if (!limit) return "markers";
+        step = step ? (std::min)(step, limit) : limit;
     }
     if (!reader.handler(stack, channel.leaves, b.leaves, events, a.synced != 0)) return "handler";
     if (!reader.memory.unchanged()) return "unstable";
     if (verify) return "verified";
+    if (step) {
+        plan->beforeEvent = step;
+        return "markers";
+    }
     if (!a.synced) plan->add(entity + 0x29c0, b.start, a.start + delta);
     for (size_t i = 0; i < b.leaves.size(); ++i) {
         const auto node = channel.leaves[i].node;

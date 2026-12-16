@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../src/player_state_traversal_seek.h"
+#include "../src/player_state_traversal_entry.h"
 #include "../src/player_state_report.h"
 #include "../dev/state_transfer.h"
 #include <cstring>
@@ -177,6 +177,27 @@ inline void traversalChecks() {
     auto toward = entry;
     placeContact(trigger, toward);
     check(toward.velocity.z == 0 && entry.velocity.z == -3, "no fall through trigger");
+    history.restored(trigger, 250000, 2, 3, 5);
+    auto rebased = trigger;
+    rebased.bar.serial += 250000;
+    check(sameActivation(trigger, trigger, {}) && !sameActivation(trigger, rebased, {}) &&
+        sameActivation(trigger, rebased, history.activation), "repeat load only on the rebased grab");
+    auto pending = history;
+    const auto previous = pending.activation;
+    pending = {};
+    check(sameActivation(trigger, rebased, previous) && !sameActivation(trigger, rebased, pending.activation),
+        "previous stamps survive clearing the approach for one request");
+    auto unrelated = rebased;
+    ++unrelated.bar.serial;
+    check(!sameActivation(trigger, unrelated, history.activation), "a new grab needs placement");
+    auto expired = history;
+    expired.observe(2, 3, 6, a);
+    check(!sameActivation(trigger, rebased, expired.activation), "activation expires on respawn");
+    check(nearPlacement({}, {0, 0, .03f}) && !nearPlacement({}, {.85f, .39f, .56f}) &&
+        !nearPlacement({}, {0, 0, std::numeric_limits<float>::quiet_NaN()}), "require placement before seek");
+    auto carried = history.find(rebased, entry.tick + 250000, entry.origin, 2, 3, 5);
+    check(carried && carried->tick == trigger.approach->tick + 250000 &&
+        !history.find(rebased, entry.tick + 250000, entry.origin, 2, 3, 6), "resave after bar seek");
     auto other = trigger;
     other.bar.serial += 300000;
     other.aligned->start += 300000;
@@ -188,6 +209,28 @@ inline void traversalChecks() {
     check(clocksMatch(trigger, other, 300000), "rebased bar controller");
     ++other.contact->grab.x;
     check(!clocksMatch(trigger, other, 300000), "changed grab position");
+    {
+        auto slot = entry;
+        slot.handPhase.emplace().held = 9;
+        slot.quickAction = player11::QuickAction{10, 9, 0, 0, 0, false};
+        auto equipped = slot;
+        check(sameEquipment(slot, equipped), "a dormant quick slot does not own the hands");
+        equipped.quickAction->wants = true;
+        check(!sameEquipment(slot, equipped), "pending temporary item requires normal restoration");
+        equipped.quickAction->wants = false;
+        equipped.quickAction->token++;
+        check(!sameEquipment(slot, equipped), "another quick slot cannot inherit the activation");
+    }
+    auto next = trigger;
+    next.aligned->leaves.front().lastEventFrame = float(aligned_detail::cursor(next.aligned->leaves.front(), entry.tick));
+    check(!advanceEntry(next, 10000, entry.tick) && next.bar.serial == trigger.bar.serial &&
+        next.aligned->start == next.bar.serial, "keep physical swing until the event");
+    auto lip = *ledge.traversal;
+    lip.aligned = next.aligned;
+    lip.ledgeStamp = lip.ledge.serial = lip.aligned->start;
+    check(advanceEntry(lip, 10000, entry.tick) && lip.ledge.serial == trigger.bar.serial - 10000 &&
+        lip.ledgeStamp == lip.ledge.serial && lip.aligned->start == lip.ledge.serial &&
+        lip.aligned->leaves.front().start == lip.ledge.serial, "all ledge clocks advance together");
     ++other.bar.trigger;
     check(!appendController(plan, trigger, other, player, entry.tick, entry.tick + 250000), "different trigger");
     other.phases[Bar]->transition = 5;
@@ -213,6 +256,30 @@ inline void traversalChecks() {
         (player11::HeldActions::forward | player11::HeldActions::left) &&
         !activationAxis(wallMotion, wallMotion.phases[Climb], 128, 10) &&
         !activationAxis(wallMotion, wallMotion.phases[Climb], 1, 720001), "bounded contact direction");
+    auto stationary = wallMotion;
+    stationary.phases[Climb] = Phase{3, 3, 3, -1};
+    stationary.climb.attached = 920000;
+    history.restored(stationary, 300000, 2, 3, 5);
+    check(history.wall.found == 300001 && !history.find(rebased, entry.tick + 250000, entry.origin, 2, 3, 5),
+        "wall contact replaces an unrelated airborne approach");
+    wallMotion.climb.attached = 100000;
+    wallMotion.aligned->start = 450000;
+    stationary.aligned->leaves.push_back({1, "entry", 920000, 999960, 1, {1,1,1}, -1, 1, 2, 6, 30, 0, 0});
+    stationary.aligned->start = 920000;
+    check(mountStep(wallMotion, stationary, 600000, 1000000) == 119991,
+        "advance one-shot to its last tick");
+    check(!restoreAttachment(wallMotion, stationary, 600000, 1000000, 900000, .3f),
+        "wait for the actual contact loop");
+    auto& cycle = stationary.aligned->leaves.front();
+    cycle.wrap = 1;
+    cycle.start = 980000;
+    stationary.aligned->start = cycle.start;
+    check(restoreAttachment(wallMotion, stationary, 600000, 1000000, 900000, .3f) &&
+        !restoreAttachment(wallMotion, stationary, 600000, 1000000, 930000, .3f),
+        "only a fresh attachment can restore movement readiness");
+    ++stationary.climb.anchor.y;
+    check(!restoreAttachment(wallMotion, stationary, 600000, 1000000, 900000, .3f),
+        "a different anchor cannot inherit contact time");
     wallMotion.contact->origin.x = 9;
     check(!enterable(wallMotion), "distant search point");
     Contact extreme;
@@ -227,6 +294,12 @@ inline void traversalChecks() {
     wallMotion.climb.mover = true;
     check(!wallMotion.releaseKind(), "no moving platform release");
     ReleaseWait wait;
+    wait.wallExit = 950000;
+    check(wait.reconnect(1000000, 950000, .25f) == 750009 &&
+        !wait.reconnect(1000000, 955000, .25f) && !wait.reconnect(1300000, 950000, .25f) &&
+        !wait.reconnect(1000000, 950000, std::numeric_limits<float>::quiet_NaN()),
+        "reconnect only a release from this load and only during the delay");
+    wait = {};
     uint64_t deadline = 350;
     check(!wait.begin(1, deadline, false) && !wait.active, "no pending load");
     check(wait.begin(101, deadline, true) && wait.begin(1600, deadline, true) &&

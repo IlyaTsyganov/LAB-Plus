@@ -398,6 +398,11 @@ class Transfer {
                 fields(c.left, c.right, c.grab, c.wait, c.found, c.origin, c.angles, c.forward, c.lateral);
             }
         }
+        if (schema >= 27) {
+            bool complete = !f.handTree.empty();
+            field(complete);
+            if (!valid || (complete && !leaves(f.handTree))) return false;
+        }
         bool body = bool(f.body);
         field(body);
         if (!valid || !body) return valid;
@@ -569,11 +574,12 @@ public:
             const auto* slot = session.get(index);
             if (!slot) continue;
             if (slot->traversal) {
-                if (slot->traversal->contact) {
-                    schema = 26;
+                if (!slot->traversal->handTree.empty()) {
+                    schema = 27;
                     break;
                 }
-                if (slot->traversal->aligned) schema = 25;
+                if (slot->traversal->contact) schema = 26;
+                if (slot->traversal->aligned && schema < 25) schema = 25;
                 if (slot->traversal->approach && schema < 24) schema = 24;
                 else if (schema < 23) schema = 23;
                 continue;
@@ -626,7 +632,7 @@ public:
         uint32_t schema = 0;
         bool blocked = false;
         transfer.fields(schema, blocked);
-        if (!transfer.valid || (schema < 1 || schema > 26)) return false;
+        if (!transfer.valid || (schema < 1 || schema > 27)) return false;
         std::array<std::optional<PlayerState>, 10> slots{};
         const PlayerLifetime* owner = nullptr;
         for (auto& state : slots) {
