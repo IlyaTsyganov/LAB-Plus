@@ -363,6 +363,20 @@ mapping for the selected PID. The active Saves page prepares JPEG cards off the
 UI thread and discards late results when its owner or process changes. Loading
 does not depend on image availability. See the [scope and test plan](docs/save-states-plan.ru.md).
 
+### Player traversal on retail 1.1
+
+The development module observes player mechanics on the game thread.
+`player_state_traversal_reader.h` checks reflected layouts, owner links
+and stable samples before returning a value-only frame. The traversal model
+keeps concurrent phases and a separate body graph. Its short airborne history
+belongs to the current session. Only a validated sample associated with a
+specific grab enters a slot. The runtime can defer placement until control
+returns and can request a new approach through ordinary locomotion.
+Placement never writes the explicit movement mode or a state machine.
+The loss report compares the controlling state, attachment, clock, motion
+and body separately from the hands. Unevaluated body clocks are diagnostic
+only. See the [campaign checks](docs/save-states-traversal-11.ru.md).
+
 ### Save-state observations on retail 1.1
 
 Only the development module schedules a read-only control after capture and a

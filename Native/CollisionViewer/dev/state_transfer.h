@@ -333,6 +333,63 @@ class Transfer {
         return valid && s.valid();
     }
 
+    bool traversal(PlayerState& s, uint32_t schema) {
+        using namespace player11::traversal;
+        uint32_t mask = s.traversal ? s.traversal->mask() : 0;
+        field(mask);
+        if (!valid || mask >= (1u << Count)) return false;
+        if (!mask) return !s.traversal;
+        if (input) s.traversal.emplace();
+        auto& f = *s.traversal;
+        for (unsigned i = 0; i < Count; ++i) {
+            if (!(mask & (1u << i))) continue;
+            if (input) f.phases[i].emplace();
+            auto& phase = *f.phases[i];
+            fields(phase.state, phase.previous, phase.next, phase.transition);
+        }
+        fields(f.shared, f.movement, f.inhibit, f.hideHands, f.ledgePlaying, f.barPlaying,
+            f.ledgeStamp, f.barStamp);
+        if (f.phases[Ledge]) {
+            auto& a = f.ledge;
+            fields(a.destination, a.align, a.start, a.end, a.serial, a.seed);
+        }
+        if (f.phases[WallGrab]) fields(f.grab.normal, f.grab.align, f.grab.mount, f.grab.dismount);
+        if (f.phases[Climb]) {
+            auto& a = f.climb;
+            fields(a.anchor, a.normal, a.direction, a.view, a.angles, a.attached, a.animation,
+                a.moving, a.speed, a.anim, a.mover);
+        }
+        if (f.phases[Gravity]) fields(f.gravity.anchor, f.gravity.normal, f.gravity.direction, f.gravity.disconnect);
+        if (f.phases[Spring]) fields(f.spring.velocity, f.spring.ground, f.spring.next);
+        if (f.phases[Bar]) {
+            auto& a = f.bar;
+            fields(a.origin, a.offset, a.velocity, a.axis[0], a.axis[1], a.axis[2], a.next, a.serial, a.trigger);
+        }
+        if (schema >= 24) {
+            bool entry = bool(f.approach);
+            field(entry);
+            if (!valid) return false;
+            if (entry) {
+                if (input) f.approach.emplace();
+                auto& a = *f.approach;
+                fields(a.tick, a.origin, a.velocity, a.nonPushed, a.relativeVelocity, a.acceleration,
+                    a.previousVelocity, a.previousRelative, a.previousNonPushed, a.playerPrevious,
+                    a.jumps, a.usedJump, a.usedDouble, a.needsRelease, a.forward);
+            }
+        }
+        bool body = bool(f.body);
+        field(body);
+        if (!valid || !body) return valid;
+        if (input) f.body.emplace();
+        fields(f.body->node, f.body->start, f.body->updated);
+        if (!route(f.body->route)) return false;
+        bool playing = bool(f.body->clips);
+        field(playing);
+        if (!valid || !playing) return valid;
+        if (input) f.body->clips.emplace();
+        return clips(*f.body->clips);
+    }
+
     bool player(PlayerState& s, uint32_t schema) {
         auto& life = s.life;
         fields(life.level.map, life.level.world, life.level.name, life.player, life.record, life.user,
@@ -473,6 +530,7 @@ class Transfer {
                 fields(s.loopPrefix->signature, s.loopPrefix->count);
             }
         }
+        if (schema >= 23 && !traversal(s, schema)) return false;
         return valid && s.valid();
     }
 
@@ -489,12 +547,17 @@ public:
         for (unsigned index = 1; index <= 10; ++index) {
             const auto* slot = session.get(index);
             if (!slot) continue;
-            if (slot->sync) {
-                if (slot->sync->entry) {
-                    schema = 22;
+            if (slot->traversal) {
+                if (slot->traversal->approach) {
+                    schema = 24;
                     break;
                 }
-                if (!slot->sync->tracks.empty()) schema = 21;
+                schema = 23;
+                continue;
+            }
+            if (slot->sync) {
+                if (slot->sync->entry && schema < 22) schema = 22;
+                if (!slot->sync->tracks.empty() && schema < 21) schema = 21;
                 if (schema < 20) schema = 20;
                 continue;
             }
@@ -540,7 +603,7 @@ public:
         uint32_t schema = 0;
         bool blocked = false;
         transfer.fields(schema, blocked);
-        if (!transfer.valid || (schema < 1 || schema > 22)) return false;
+        if (!transfer.valid || (schema < 1 || schema > 24)) return false;
         std::array<std::optional<PlayerState>, 10> slots{};
         const PlayerLifetime* owner = nullptr;
         for (auto& state : slots) {

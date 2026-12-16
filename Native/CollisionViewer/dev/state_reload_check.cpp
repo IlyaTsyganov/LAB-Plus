@@ -758,6 +758,67 @@ static void checkSyncEntry(const Path& root, Loader& loader, const Ticket& one, 
         "v22 rollback changed scene entry");
 }
 
+static constexpr uint64_t traversalRevision = 249;
+
+static void checkTraversal(const Path& root, Loader& loader, const Ticket& one, const Ticket& two,
+    unsigned char* data, uint32_t& length) {
+    using namespace player11::traversal;
+    PlayerStateSession slots;
+    check(data[0] == 22 && Transfer::restore(slots, data, length) && slots.get(1) && slots.get(9) && slots.get(10) &&
+        slots.get(9)->sync && slots.get(9)->sync->entry && !slots.get(10)->traversal, "v22 traversal migration");
+    const std::vector<unsigned char> before(data, data + length);
+    auto player = *slots.get(10);
+    auto& frame = player.traversal.emplace();
+    frame.phases[Climb] = Phase{7, 6, -1, 21};
+    frame.climb.anchor = {8, 3, 12};
+    frame.climb.speed = 2.25f;
+    frame.phases[Ledge] = Phase{0, -1};
+    frame.ledge.end = player.tick + 100;
+    frame.ledge.seed = 0xabcdef12;
+    auto& body = frame.body.emplace();
+    body.node = 11;
+    body.route.emplace().nodes = {11, 12};
+    const auto firstSlot = *slots.get(1);
+    check(slots.store(1, player) && Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 23 &&
+        slots.store(1, firstSlot), "a later sync entry hid the traversal slot");
+    check(slots.store(10, player) && Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 23,
+        "an earlier sync entry hid the traversal slot");
+    const std::vector<unsigned char> expected(data, data + length);
+    check(!resolve(two).copyIn(data, length - 1) &&
+        resolve(two).copyOut(data, maxTransferBytes, &length) && length == before.size() &&
+        std::memcmp(data, before.data(), length) == 0, "truncated v23 displaced active slots");
+    check(resolve(two).copyIn(expected.data(), static_cast<uint32_t>(expected.size())), "v23 import failed");
+    checkGalleryRollback(root, loader, one, two, traversalRevision, 47, expected, data, length);
+    PlayerStateSession result;
+    check(Transfer::restore(result, data, length) && result.get(9) && result.get(9)->sync &&
+        result.get(9)->sync->entry && result.get(10) && result.get(10)->traversal, "mixed v23 slots lost");
+    const auto& actual = *result.get(10)->traversal;
+    check(actual.mask() == frame.mask() && actual.climb.speed == frame.climb.speed &&
+        actual.ledge.seed == frame.ledge.seed && actual.body && actual.body->route == body.route,
+        "v23 rollback changed mechanics or body");
+    if (two.revision < 261) return;
+    auto entry = player;
+    entry.traversal->phases[Climb].reset();
+    entry.traversal->ledge.serial = entry.tick;
+    auto& approach = entry.traversal->approach.emplace();
+    approach.tick = entry.tick - 1;
+    approach.origin = entry.origin;
+    approach.velocity.y = 5.25f;
+    approach.forward = true;
+    check(slots.store(1, entry) && Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 24,
+        "mixed data lost the movement approach");
+    const std::vector<unsigned char> withEntry(data, data + length);
+    check(!resolve(two).copyIn(data, length - 1) &&
+        resolve(two).copyOut(data, maxTransferBytes, &length) && length == expected.size() &&
+        std::memcmp(data, expected.data(), length) == 0, "truncated v24 displaced active slots");
+    check(resolve(two).copyIn(withEntry.data(), static_cast<uint32_t>(withEntry.size())), "v24 import failed");
+    checkGalleryRollback(root, loader, one, two, 261, 49, withEntry, data, length);
+    PlayerStateSession restored;
+    check(Transfer::restore(restored, data, length) && restored.get(1) && restored.get(1)->traversal &&
+        restored.get(1)->traversal->approach && restored.get(1)->traversal->approach->velocity.y == 5.25f &&
+        restored.get(1)->traversal->approach->forward, "v24 rollback lost approach");
+}
+
 int wmain(int argc, wchar_t** argv) {
     try {
         check(argc == 4, "test requires an isolated folder and two revision tickets");
@@ -1245,6 +1306,8 @@ int wmain(int argc, wchar_t** argv) {
                                         checkSyncTracks(root, loader, one, two, data.get(), length);
                                     if (two.revision >= syncEntryRevision)
                                         checkSyncEntry(root, loader, one, two, data.get(), length);
+                                    if (two.revision >= traversalRevision)
+                                        checkTraversal(root, loader, one, two, data.get(), length);
                                 }
                                 loader.close(services, api);
                             }

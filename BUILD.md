@@ -264,9 +264,13 @@ activation file and synthetic data. It does not update the running host.
 For the current save-state baseline use revisions 120 and 121 or later on a
 clean checkout. Older revision numbers in these examples skip newer test cases.
 See the [development handoff](docs/save-states-handoff.ru.md).
-The test exercises mixed slots through schema 22 with current module pairs.
-Scene slots use v20 for a phase, v21 for event histories and v22 for a
-value-only entry description. A module which cannot read the required
+The test exercises mixed slots through schema 24 with current module pairs.
+Use two distinct clean builds of the current code starting at r265 for
+full traversal coverage. Scene slots use v20 for a phase, v21 for event
+histories and v22 for a value-only entry description. Traversal controllers
+and the body graph use v23. An airborne approach requires v24. The test
+checks both orders of scene and traversal slots.
+A module which cannot read the required
 schema must leave the current module and slots in place. Use the isolated
 test for older pairs. In a game session select only clean development builds
 listed in the handoff.

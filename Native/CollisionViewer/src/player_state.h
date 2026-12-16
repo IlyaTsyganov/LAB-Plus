@@ -4,6 +4,7 @@
 #include "player_state_abilities.h"
 #include "player_state_deadlines.h"
 #include "player_state_phase.h"
+#include "player_state_traversal.h"
 #include "player_state_sync_frame.h"
 #include "player_state_quick.h"
 #include "player_state_world.h"
@@ -144,6 +145,7 @@ struct PlayerState {
     std::optional<player11::GraphTail> graphTail;
     std::optional<player11::LoopPrefix> loopPrefix;
     std::optional<player11::SyncFrame> sync;
+    std::optional<player11::traversal::Frame> traversal;
 
     bool compatible(const PlayerState& current) const {
         if (sync || current.sync || !(life == current.life) || tick > current.tick || shape != current.shape ||
@@ -161,6 +163,8 @@ struct PlayerState {
 
     bool valid() const {
         constexpr int64_t hour = 3600LL * int64_t(gameTimerTicksPerSecond);
+        if (traversal && (sync || !traversal->valid(tick) ||
+            (traversal->approach && !traversal->accepts(*traversal->approach, tick, origin)))) return false;
         if (sync) {
             const auto& player = sync->scene.player;
             return life.level && life.player && life.record && !life.campaignSlot.empty() &&
@@ -264,6 +268,8 @@ struct PlayerState {
             if (copy.abilities->dash) copy.abilities->dash->rebase(move);
             if (copy.abilities->punch) move(copy.abilities->punch->lastUsed);
         }
+        // The airborne approach belongs exclusively to the source timeline.
+        if (copy.traversal) copy.traversal->approach.reset();
         copy.tick = now;
         return copy;
     }
@@ -373,6 +379,10 @@ public:
         playback = {};
         perkSwitch = {};
         inspectedInventory = false;
+        approaches = {};
+        traversalInputs = 0;
+        enteringTraversal = false;
+        traversalWait = {};
         checkSync = {};
         firstSync = {};
         captureIds = {};
@@ -413,6 +423,8 @@ public:
         quickSent = false;
         perkSwitch = {};
         firstSync = {};
+        enteringTraversal = false;
+        traversalWait = {};
         syncWait = {};
         population = {};
         startingSync = {};
@@ -462,6 +474,19 @@ public:
     } startingSync;
     player11::SyncWait syncWait;
     player11::population::Batch population;
+    player11::traversal::History approaches;
+    unsigned traversalInputs = 0;
+    bool enteringTraversal = false;
+    player11::traversal::ReleaseWait traversalWait;
+
+    bool waitForTraversal(uint64_t now) {
+        return traversalWait.begin(now, deadline, loading && !placed() && !syncWait.active() && !waitingForDash());
+    }
+
+    void traversalReleased(uint64_t now) {
+        traversalWait.release(now, deadline);
+    }
+
     player11::FirstSyncTick firstSync;
     bool waitForSync(uint32_t token, int64_t spawned, int64_t tick, uint64_t now) {
         if (!token || !loading || placed() || waitingForDash() || syncWait.active() ||
@@ -607,6 +632,10 @@ public:
     void beginLoad(unsigned slot, uint64_t now) {
         input.clear("idle");
 #if defined(LABPLUS_STATE_MODULE)
+        traversalInputs = 0;
+        enteringTraversal = false;
+        traversalWait = {};
+        approaches = {};
         syncWait = {};
         population = {};
         startingSync = {};
@@ -632,7 +661,7 @@ public:
     // simulation tick, within the original request's single deadline.
     bool tryPlacement(uint64_t now, int64_t tick) {
 #if defined(LABPLUS_STATE_MODULE)
-        if (syncWait.active()) return false;
+        if (syncWait.active() || traversalWait.active) return false;
 #endif
         if (!loading || waitingForDash() || expired(now) || placements >= 3) return false;
         if (placements && (now < retryAt || tick <= placementTick)) return false;
@@ -646,7 +675,7 @@ public:
     std::string status() {
         std::string result = "Player only | Slots:";
         for (unsigned i = 1; i <= slots.size(); ++i) {
-            if (const auto* slot = get(i)) result += " " + std::to_string(i) + (slot->sync ? "(sync)" : "");
+            if (const auto* slot = get(i)) result += " " + std::to_string(i) + (slot->sync ? "(sync)" : slot->traversal ? "(traversal, partial)" : "");
         }
         result += owner ? " | " + owner->level.name : " empty";
         result += " | " + input.status() + " | " + last;

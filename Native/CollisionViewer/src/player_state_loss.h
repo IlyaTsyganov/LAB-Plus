@@ -73,12 +73,12 @@ struct ClipDifference {
 };
 
 inline ClipDifference clips(const HandClips* x, const HandClips* y,
-    int64_t source, int64_t applied, int64_t tick) {
+    int64_t source, int64_t applied, int64_t tick, ClipUse use = ClipUse::Playback) {
     if (!x || !y) {
         const auto d = missing(x != nullptr);
         return {d, d, d, d, d};
     }
-    if (applied < source || tick < applied || !x->valid(source) || !y->valid(tick)) {
+    if (applied < source || tick < applied || !x->valid(source, use) || !y->valid(tick, use)) {
         const Difference d{Result::Incompatible, "sample"};
         return {d, d, d, d, d};
     }
@@ -106,7 +106,8 @@ inline ClipDifference clips(const HandClips* x, const HandClips* y,
         }
         ++paired;
         const auto age = (source - a.start) + (tick - applied);
-        d.clock.check("ageTicks", age, tick - b.start, path);
+        if (a.ticksPerSecond && b.ticksPerSecond) d.clock.check("ageTicks", age, tick - b.start, path);
+        else if (d.clock.matched()) d.clock = {Result::Skipped, "unevaluated", 0, 0, path};
         d.weight.check("weight", a.weight, b.weight, path);
         d.phase.check("fraction", a.fraction, b.fraction, path);
         d.phase.check("rate", a.rate, b.rate, path);

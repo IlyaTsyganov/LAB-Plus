@@ -171,13 +171,18 @@ inline bool layoutMatches(const GraphLookup& lookup) {
 // Read and restore use the same whitelist. Engine placement handles transforms,
 // body bounds and view deltas. Only acquired equipment has a recharge record.
 template<class State, class Visit>
+bool visitApproach(State& value, Visit visit) {
+    return visit(motion + 24, value.velocity) && visit(motion + 48, value.nonPushed) &&
+        visit(motion + 36, value.relativeVelocity) && visit(motion + 60, value.acceleration) &&
+        visit(previousMotion + 24, value.previousVelocity) && visit(previousMotion + 36, value.previousRelative) &&
+        visit(previousMotion + 48, value.previousNonPushed) && visit(0x7ae4, value.playerPrevious) &&
+        visit(physics + 0x4180, value.jumps) && visit(physics + 0x4184, value.usedJump) &&
+        visit(physics + 0x4188, value.usedDouble);
+}
+
+template<class State, class Visit>
 bool visitScalars(State& value, Visit visit) {
-    if (!visit(motion + 24, value.velocity) || !visit(motion + 48, value.nonPushed) ||
-        !visit(motion + 36, value.relativeVelocity) || !visit(motion + 60, value.acceleration) ||
-        !visit(previousMotion + 24, value.previousVelocity) || !visit(previousMotion + 36, value.previousRelative) ||
-        !visit(previousMotion + 48, value.previousNonPushed) || !visit(0x7ae4, value.playerPrevious) ||
-        !visit(physics + 0x4180, value.jumps) || !visit(physics + 0x4184, value.usedJump) ||
-        !visit(physics + 0x4188, value.usedDouble) || !visit(physics + 0x4190, value.extra) ||
+    if (!visitApproach(value, visit) || !visit(physics + 0x4190, value.extra) ||
         !visit(physics + 0x4198, value.lastJump) || !visit(physics + 0x41a0, value.lastDouble) ||
         !visit(physics + 0x45e0, value.lastGround) || !visit(physics + 0x480c, value.needsRelease) ||
         !visit(health + 28, value.health) || !visit(health + 116, value.armor)) return false;

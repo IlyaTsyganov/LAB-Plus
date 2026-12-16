@@ -33,6 +33,106 @@ inline std::ostream& operator<<(std::ostream& out, const AnimationDifference& d)
         << " cursor=" << d.cursor << " clips=" << d.clips << '}';
 }
 
+inline std::string traversalDifference(const PlayerState& saved, const PlayerState& live, int64_t anchor) {
+    using namespace traversal;
+    if (!saved.traversal || !live.traversal) return saved.traversal ? "missing.live" : "missing.source";
+    const auto& a = *saved.traversal;
+    const auto& b = *live.traversal;
+    Difference state, binding, clock, kinematics;
+    state.check("active", a.mask(), b.mask(), -1, Result::Incompatible);
+    for (unsigned i = 0; i < Count; ++i) {
+        if (!a.phases[i] || !b.phases[i]) continue;
+        const auto& x = *a.phases[i];
+        const auto& y = *b.phases[i];
+        state.check(ranges[i].name, x.state, y.state);
+        state.check("previous", x.previous, y.previous, int(i));
+        state.check("next", x.next, y.next, int(i));
+        state.check("transition", x.transition, y.transition, int(i));
+    }
+    state.check("shared", a.shared, b.shared);
+    state.check("movement", a.movement, b.movement);
+    state.check("inhibit", a.inhibit, b.inhibit);
+    state.check("hideHands", a.hideHands, b.hideHands);
+    state.check("ledgePlaying", a.ledgePlaying, b.ledgePlaying);
+    state.check("barPlaying", a.barPlaying, b.barPlaying);
+    auto point = [](Difference& d, const char* name, Vec3 x, Vec3 y) {
+        d.check(name, x.x, y.x, 0);
+        d.check(name, x.y, y.y, 1);
+        d.check(name, x.z, y.z, 2);
+    };
+    const auto delta = anchor - saved.tick;
+    auto time = [&](const char* name, int64_t x, int64_t y) {
+        clock.check(name, x > 0 ? x + delta : x, y);
+    };
+    if (a.phases[Ledge] && b.phases[Ledge]) {
+        point(binding, "destination", a.ledge.destination, b.ledge.destination);
+        point(kinematics, "align", a.ledge.align, b.ledge.align);
+        state.check("handsSeed", a.ledge.seed, b.ledge.seed);
+        time("grabId", a.ledge.serial, b.ledge.serial);
+        // Until release, end may still be the previous grab's timestamp.
+        time("grabStart", a.ledge.start, b.ledge.start);
+        if (a.ledge.end >= a.ledge.serial || b.ledge.end >= b.ledge.serial)
+            time("grabEnd", a.ledge.end, b.ledge.end);
+    }
+    if (a.phases[WallGrab] && b.phases[WallGrab]) {
+        point(binding, "grabNormal", a.grab.normal, b.grab.normal);
+        point(kinematics, "grabAlign", a.grab.align, b.grab.align);
+        time("mount", a.grab.mount, b.grab.mount);
+        time("dismount", a.grab.dismount, b.grab.dismount);
+    }
+    if (a.phases[Climb] && b.phases[Climb]) {
+        binding.check("mover", a.climb.mover, b.climb.mover);
+        if (binding.matched() && a.climb.mover) binding = {Result::Skipped, "moverIdentity"};
+        point(binding, "wall", a.climb.anchor, b.climb.anchor);
+        point(binding, "normal", a.climb.normal, b.climb.normal);
+        point(kinematics, "moveDir", a.climb.direction, b.climb.direction);
+        kinematics.check("speed", a.climb.speed, b.climb.speed);
+        point(kinematics, "view", a.climb.view, b.climb.view);
+        point(kinematics, "angles", a.climb.angles, b.climb.angles);
+        state.check("animation", a.climb.anim, b.climb.anim);
+        time("attached", a.climb.attached, b.climb.attached);
+        time("animation", a.climb.animation, b.climb.animation);
+        time("moving", a.climb.moving, b.climb.moving);
+    }
+    if (a.phases[Gravity] && b.phases[Gravity]) {
+        point(binding, "gravityWall", a.gravity.anchor, b.gravity.anchor);
+        point(binding, "gravityNormal", a.gravity.normal, b.gravity.normal);
+        point(kinematics, "gravityDir", a.gravity.direction, b.gravity.direction);
+        time("disconnect", a.gravity.disconnect, b.gravity.disconnect);
+    }
+    if (a.phases[Spring] && b.phases[Spring]) {
+        point(binding, "springGround", a.spring.ground, b.spring.ground);
+        point(kinematics, "springVelocity", a.spring.velocity, b.spring.velocity);
+        time("spring", a.spring.next, b.spring.next);
+    }
+    if (a.phases[Bar] && b.phases[Bar]) {
+        binding.check("trigger", a.bar.trigger, b.bar.trigger);
+        point(binding, "barOrigin", a.bar.origin, b.bar.origin);
+        point(binding, "barOffset", a.bar.offset, b.bar.offset);
+        for (size_t i = 0; i < a.bar.axis.size(); ++i)
+            point(binding, "barAxis", a.bar.axis[i], b.bar.axis[i]);
+        point(kinematics, "barVelocity", a.bar.velocity, b.bar.velocity);
+        time("barNext", a.bar.next, b.bar.next);
+        time("barId", a.bar.serial, b.bar.serial);
+    }
+    if (a.ledgePlaying && b.ledgePlaying) time("bodyLedge", a.ledgeStamp, b.ledgeStamp);
+    if (a.barPlaying && b.barPlaying) time("bodyBar", a.barStamp, b.barStamp);
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setprecision(12) << "state=" << state << " anchor=" << binding
+        << " time=" << clock << " motion=" << kinematics;
+    if (!a.body || !b.body) out << " body=" << missing(bool(a.body));
+    else {
+        Difference body;
+        body.check("node", a.body->node, b.body->node);
+        body.check("start", a.body->start + delta, b.body->start);
+        out << " body=" << body << " route=" << route(a.body->route, b.body->route)
+            << " clips=" << clips(view(a.body->clips), view(b.body->clips), saved.tick, anchor, live.tick,
+                ClipUse::BodyObservation);
+    }
+    return out.str();
+}
+
 struct Operation {
     uint64_t id;
     unsigned slot;

@@ -47,7 +47,8 @@ inline bool clipLayoutMatches(const GraphLookup& lookup) {
 // and after the walk. No graph address is retained in a slot.
 template<class Memory, class Resolve, class Bound>
 std::optional<HandClips> sampleWebClips(const Memory& memory, uintptr_t web, int64_t tick, Resolve resolve,
-    Bound owner, std::vector<ClipSync>* sync = nullptr, unsigned modelIndex = 0) {
+    Bound owner, std::vector<ClipSync>* sync = nullptr, unsigned modelIndex = 0,
+    ClipUse use = ClipUse::Playback) {
     if (!web || web > UINTPTR_MAX - 0x900 || tick < 0) return {};
     auto same = [&](uintptr_t address, auto expected) {
         decltype(expected) actual{};
@@ -131,7 +132,7 @@ std::optional<HandClips> sampleWebClips(const Memory& memory, uintptr_t web, int
             result.leaves.push_back(std::move(clip));
         }
     }
-    if (result.leaves.empty() || !result.valid(tick)) return {};
+    if (result.leaves.empty() || !result.valid(tick, use)) return {};
     size_t index = 0;
     for (auto& node : nodes) {
         auto* clip = node.type == 2 && node.weight > .001f ? &result.leaves[index++] : nullptr;

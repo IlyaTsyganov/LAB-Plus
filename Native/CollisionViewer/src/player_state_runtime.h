@@ -24,6 +24,7 @@
 #include "player_state_sync_reentry.h"
 #include "player_state_sync_start.h"
 #include "player_state_population_live.h"
+#include "player_state_traversal_reader.h"
 #include "player_state_sync_drops.h"
 #include "player_state_graph_tail.h"
 #include "player_state_loop.h"
@@ -91,7 +92,7 @@ static bool findPlayer(const WallMemory& memory, PlayerLifetime& life) {
 
 enum class PlayerMotion { Unavailable, Normal, Dashing };
 
-static PlayerMotion playerMotion(const WallMemory& memory, uintptr_t player) {
+static PlayerMotion playerMotion(const WallMemory& memory, uintptr_t player, int expectedMode = 0) {
     auto clear = [&](uint32_t offset) {
         uint8_t flag = 1;
         return memory.get(player + offset, flag) && !flag;
@@ -104,7 +105,7 @@ static PlayerMotion playerMotion(const WallMemory& memory, uintptr_t player) {
         memory.get(player + health + 104, armorType) && armorType == 1 &&
         clear(health + 0xe8) && clear(health + 0xeb) && clear(health + 0xec) &&
         clear(0x7796) && memory.get(player + physics + 0x480e, activeDash) && activeDash <= 1 &&
-        memory.get(player + motion + 0x90, mode) && mode == 0 &&
+        memory.get(player + motion + 0x90, mode) && mode == expectedMode &&
         memory.get(player + 0x70c8, sync) && !sync && memory.get(player + equipment + 8, queued) && !queued;
     if (!ready) return PlayerMotion::Unavailable;
     return activeDash ? PlayerMotion::Dashing : PlayerMotion::Normal;
@@ -441,7 +442,7 @@ static bool collectHud(const WallMemory& memory, uintptr_t base, const GraphLook
 constexpr auto motionUnavailable = "Need a living player in normal movement outside dash and sync.";
 
 static std::string capture(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
-    PlayerState& state, LiveResources& live, bool allowDash = false) {
+    PlayerState& state, LiveResources& live, bool allowDash = false, bool readTraversalMotion = false) {
     if (!gameplayVisible(memory, base, kProfile11)) return "Resume gameplay first.";
     const auto runtime = readPracticeRuntime(memory, base, &kProfile11);
     if (!runtime) return runtime.error;
@@ -454,7 +455,7 @@ static std::string capture(const WallMemory& memory, uintptr_t base, const Graph
     if (!life.level || life.level.map != runtime.map || life.level.name != runtime.level ||
         !findPlayer(memory, life) || !samePlayer(memory, base, life)) return "Player identity unavailable.";
     const auto player = life.player;
-    const auto movement = playerMotion(memory, player);
+    auto movement = playerMotion(memory, player);
 #if defined(LABPLUS_STATE_MODULE)
     // The last scene can still own pending effects when locomotion is
     // already normal. This also covers a new request during that gap.
@@ -466,6 +467,20 @@ static std::string capture(const WallMemory& memory, uintptr_t base, const Graph
                 !memory.get(recent + 0x27e8, working)))) return "Sync owner unavailable.";
         if (working) return motionUnavailable;
     }
+    // PM_EXPLICIT is also used by scripted sequences. Only admit a
+    // corroborated traversal for read-only capture, never for placement.
+    if (readTraversalMotion && movement == PlayerMotion::Unavailable &&
+        playerMotion(memory, player, 6) == PlayerMotion::Normal && sync_detail::layout(lookup)) {
+        const auto now = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+        if (!now.valid) return motionUnavailable;
+        auto move = traversal::sample(memory, player, now.ticks, lookup,
+            [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); });
+        if (!move.frame) return motionUnavailable;
+        state.traversal = std::move(move.frame);
+        movement = PlayerMotion::Normal;
+    }
+#else
+    (void)readTraversalMotion;
 #endif
     if (movement == PlayerMotion::Unavailable || (movement == PlayerMotion::Dashing && !allowDash))
         return motionUnavailable;
@@ -2593,6 +2608,45 @@ static bool bindChargeEntry(const WallMemory& memory, uintptr_t base, const Grap
     return write != WriteResult::Uncertain;
 }
 
+// Only retain recent airborne values. A snapshot can bind one of them
+// to the same avatar's engine timestamp, even on the first save.
+static void rememberApproach(PlayerStateSession& session) {
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    const WallMemory memory;
+    PlayerLifetime life;
+    uintptr_t map = 0, player = 0, type = 0;
+    uint8_t ground = 1;
+    if (!memory.get(base + 0x6128718, map) || !map ||
+        !memory.get(map + kProfile11.mapPlayerOffset, player) || !player ||
+        !memory.get(player, type) || type != base + kProfile11.playerVtableRva ||
+        !memory.get(player + groundPlane, ground) || ground ||
+        playerMotion(memory, player) != PlayerMotion::Normal) return;
+    life.level = readLevelIdentity(memory, base, kProfile11);
+    life.player = player;
+    if (!life.level || life.level.map != map || life.level.name.rfind("game/sp/", 0) != 0 ||
+        !memory.get(player + 0x4bb0, life.spawned) || !memory.get(player + 0x15998, life.respawns)) return;
+    const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+    if (!clock.valid) return;
+    traversal::Approach a;
+    a.tick = clock.ticks;
+    if (!memory.get(player + motion + 12, a.origin) || !memory.get(player + physics + 0x480c, a.needsRelease) ||
+        !visitApproach(a, [&](uint32_t offset, auto& v) { return memory.get(player + offset, v); }) || !a.valid()) return;
+    InputFrame frame;
+    if (frame.read(memory, base, life)) {
+        const auto cmd = frame.capture();
+        a.forward = cmd && (cmd->buttons & HeldActions::forward);
+    }
+    const auto end = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+    if (end.valid && end.ticks == a.tick && samePlayer(memory, base, life))
+        session.approaches.observe(map, player, life.spawned, a);
+}
+
+static traversal::Sample readTraversal(const WallMemory& memory, const GraphLookup& lookup,
+    uintptr_t player, int64_t tick) {
+    return traversal::sample(memory, player, tick, lookup,
+        [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); });
+}
+
 // A control follows an uninterrupted save. A verification follows a load.
 // Both sample the same sections and neither is allowed to call a restore.
 static void auditFrame(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
@@ -2604,7 +2658,7 @@ static void auditFrame(const WallMemory& memory, uintptr_t base, const GraphLook
         live = *before;
     } else {
         LiveResources resources;
-        if (!layoutMatches(lookup) || !capture(memory, base, lookup, live, resources, true).empty() ||
+        if (!layoutMatches(lookup) || !capture(memory, base, lookup, live, resources, true, true).empty() ||
             live.tick != tick || !(saved.life == live.life)) {
             services.log((prefix + "tick=" + std::to_string(tick) + " missing.player-or-tick").c_str());
             return;
@@ -2616,6 +2670,8 @@ static void auditFrame(const WallMemory& memory, uintptr_t base, const GraphLook
     if (inputLayoutMatches(lookup) && inputCodeMatches(memory, base) && input.read(memory, base, live.life))
         live.held = input.capture();
     captureHands(memory, base, lookup, live);
+    const auto movement = readTraversal(memory, lookup, live.life.player, tick);
+    live.traversal = movement.frame;
     sampleActorGraphs(memory, base, lookup, live);
     const auto action = actionStatus(memory, base, lookup, live);
     const auto serializer = serializerStatus(memory, base, lookup, live.life, tick);
@@ -2625,6 +2681,10 @@ static void auditFrame(const WallMemory& memory, uintptr_t base, const GraphLook
         return;
     }
     const auto anchor = before ? tick : op.applied < 0 ? saved.tick : op.applied;
+    if (saved.traversal || live.traversal) {
+        services.log((op.prefix("traversal-check") + "step=" + std::to_string(step) +
+            " sample=" + movement.status + " " + loss::traversalDifference(saved, live, anchor)).c_str());
+    }
     services.log((prefix + loss::compare(saved, live, anchor) + " actionSample=" + action +
         " serializer=" + serializer).c_str());
     if (!before && (step <= 1 || step == 10 || step == 60)) {
@@ -3187,6 +3247,13 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                 services.log(("Player input: " + input.status()).c_str());
             }
         }
+#if defined(LABPLUS_STATE_MODULE)
+        if (session.traversalInputs && (--session.traversalInputs == 0 || !input.active.buttons ||
+            !ordinaryGameplay(memory, life.player))) {
+            session.traversalInputs = 0;
+            if (input.active.buttons) input.clear("approach ended");
+        }
+#endif
         if (!input.active.buttons) services.log(("Player input: " + input.status()).c_str());
     }
     if (session.observing() && session.lifetime()) {
@@ -3345,6 +3412,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     if (session.blocked()) return reply("Previous restore uncertain. Reload the level first.");
     if (session.expired(GetTickCount64())) {
 #if defined(LABPLUS_STATE_MODULE)
+        if (session.traversalWait.active) return reply("Traversal release timed out. No position change requested.");
         if (session.startingSync.controller) return reply("Scene started but saved phase timed out.");
         if (session.syncWait.active()) return reply("Sync release timed out. No position change requested.");
         if (session.quickSent) return reply("Temporary hand pose timed out.");
@@ -3589,13 +3657,21 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             else if (saving) reply("Checkpoint busy. Previous slot kept.");
             return false;
         }
-        const auto error = capture(memory, base, lookup, current, live, !saving && !session.placed());
+        const auto error = capture(memory, base, lookup, current, live, !saving && !session.placed(), saving);
         if (!error.empty()) {
 #if defined(LABPLUS_STATE_MODULE)
             if (current.life.player && error == motionUnavailable) {
                 const auto& life = current.life;
                 const auto now = readGameTimerClock(memory, base, kProfile11, life.level, flame);
                 if (now.valid && samePlayer(memory, base, life)) {
+                    if ((action || session.traversalWait.active) && !saving && !saved->sync && saved->life == life &&
+                        inputForeground() && playerMotion(memory, life.player, 6) == PlayerMotion::Normal) {
+                        const auto move = readTraversal(memory, lookup, life.player, now.ticks);
+                        if (move.frame && session.waitForTraversal(requestedAt)) {
+                            if (action) services.log((audit.prefix("traversal-wait") + move.frame->describe()).c_str());
+                            return false;
+                        }
+                    }
                     const auto scene = samplePlayerSync(memory, base, life, now.ticks, lookup, kProfile11,
                         [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); });
                     const auto end = readGameTimerClock(memory, base, kProfile11, life.level, flame);
@@ -3645,6 +3721,24 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     };
     if (!readCurrent()) return;
 #if defined(LABPLUS_STATE_MODULE)
+    // The control state can be active a few ticks before PM_EXPLICIT
+    // and after it. Do not place into either side of that transition.
+    if (session.traversalWait.active || (action && !saving && !saved->sync && !live.dashActive &&
+        saved->life == current.life && inputForeground())) {
+        if (saving || !inputForeground() || !(saved->life == current.life))
+            return reply("Traversal interrupted. No position change requested.");
+        const auto move = readTraversal(memory, lookup, current.life.player, current.tick);
+        if (move.frame) {
+            if (!session.waitForTraversal(requestedAt)) return reply("Traversal release unconfirmed.");
+            if (action) services.log((audit.prefix("traversal-wait") + move.frame->describe()).c_str());
+            return;
+        }
+        if (session.traversalWait.active) {
+            if (std::string(move.status) != "inactive") return reply("Traversal release unconfirmed.");
+            session.traversalReleased(requestedAt);
+            services.log((audit.prefix("traversal-released") + "tick=" + std::to_string(current.tick)).c_str());
+        }
+    }
     if (first.slot) return reply("Sync ended before graph was built. Previous slot kept.");
     auto preparePopulation = [&](const SyncMember* target) {
         auto& batch = session.population;
@@ -3788,6 +3882,15 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         captureHands(memory, base, lookup, current);
         current.world = sampleWorld(memory, base, lookup, current.life.level, current.tick);
 #if defined(LABPLUS_STATE_MODULE)
+        auto move = readTraversal(memory, lookup, current.life.player, current.tick);
+        if (current.traversal && !move.frame)
+            return reply("Traversal changed during capture. Previous slot kept.");
+        current.traversal = std::move(move.frame);
+        if (current.traversal && current.traversal->entryTick() > 0) {
+            const auto& life = current.life;
+            current.traversal->approach = session.approaches.find(*current.traversal, current.tick, current.origin,
+                life.level.map, life.player, life.spawned);
+        }
         captureTemporaryPose(memory, lookup, current);
         const auto& phase = current.handPhase;
         const char* moduleStatus = "missing.selection";
@@ -3825,6 +3928,8 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         audit.revision = audit.id;
         session.captureIds[slot - 1] = audit.id;
         session.playback = {slot, 0, current.tick, current.tick, audit.id, true};
+        services.log((audit.prefix("traversal") + move.status +
+            (current.traversal ? " " + current.traversal->describe() : "")).c_str());
         services.log((audit.prefix("capture") + loss::coverage(current) + " moduleCapture=" +
             moduleStatus + " serializer=" +
             serializerStatus(memory, base, lookup, current.life, current.tick)).c_str());
@@ -3862,6 +3967,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                 " previous=" + std::to_string(current.selection->previous) : " primary=unknown")).c_str());
 #endif
         return reply(label + (current.world ? " saved (player, partial world). " : " saved (player only). ") +
+            (current.traversal ? "Traversal saved. Partial restore only. " : "") +
             current.resourceSummary() + (requested ? "" : " Preview unavailable."));
     }
     const bool compatible = saved->compatible(current);
@@ -3913,6 +4019,28 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     if (module == ModuleSelection::Waiting) return;
     if (module == ModuleSelection::Cancelled) return reply("Module change interrupted. Load cancelled.");
     if (!preparePopulation(nullptr)) return;
+    // Keep the slot immutable. Re-enter through normal physics only when
+    // motion intent is live or can legally be replayed. Never inject jump.
+    std::optional<PlayerState> approach;
+    if (!session.placed() && saved->traversal && saved->traversal->useApproach() && inputForeground()) {
+        const auto& entry = *saved->traversal->approach;
+        InputFrame frame;
+        const auto held = frame.read(memory, base, current.life) ? frame.capture() : std::nullopt;
+        const bool forward = held && (held->buttons & HeldActions::forward);
+        const bool replay = session.input.enabled() && entry.forward && held &&
+            !(held->buttons & HeldActions::back) && inputLayoutMatches(lookup) && inputCodeMatches(memory, base);
+        session.enteringTraversal = forward || replay;
+        if (session.enteringTraversal) services.log((audit.prefix("traversal-entry") +
+            "tick=" + std::to_string(entry.tick) + " forward=" + (forward ? "live" : "saved")).c_str());
+    }
+    // A buffered placement must always target the same pose, even if a
+    // direction key was released between the request and its readback.
+    if (session.enteringTraversal) {
+        approach = *saved;
+        saved->traversal->approach->place(*approach);
+        if (!approach->valid()) return reply("Invalid traversal approach.");
+        saved = &*approach;
+    }
 #endif
     if (!saved->atPose(current)) {
         const bool retry = session.placed();
@@ -4077,6 +4205,10 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         if (selection != SelectionResult::Uncertain && session.input.enabled()) {
             auto held = saved->held;
 #if defined(LABPLUS_STATE_MODULE)
+            if (saved->traversal) {
+                held = HeldActions{approach && approach->traversal->approach->forward ? HeldActions::forward : 0};
+                session.traversalInputs = held->buttons ? 3 : 0;
+            }
             if (held) held = held->forEquippedItem(sameAction);
             if (held && (held->buttons & HeldActions::attack) && equipped.sample.release[0]) {
                 // A reset may need one natural button-up step before the
@@ -4137,6 +4269,8 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             " quickClocks=" + (quickConfirmed ? "confirmed" : target.quickAction ? "skipped" : "none")).c_str());
         reported = true;
         auditFrame(memory, base, lookup, *saved, audit, services, "verify", 0, current.tick);
+        if (saved->traversal) scope += approach ? "Traversal entry attempted. Phase not restored. " :
+            "Traversal not restored. ";
 #endif
         return reply(label + " applied and read back" + scope + saved->resourceSummary() +
             (saved->selection ? selectionMessage(selection) : "") +
@@ -4172,6 +4306,9 @@ static void stepPlayerStates(const MeathookHudApi& api, PlayerStateSession& sess
             frameInput.retire();
             services.log(("Player input: " + session.input.status()).c_str());
         }
+#if defined(LABPLUS_STATE_MODULE)
+        if (local && !session.pending() && !session.blocked()) rememberApproach(session);
+#endif
         if (!session.active()) return;
         if (!available || (session.lifetime() && !local)) {
             frameInput.retire();

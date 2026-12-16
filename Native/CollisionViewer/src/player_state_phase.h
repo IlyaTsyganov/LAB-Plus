@@ -43,6 +43,10 @@ inline int frame(int64_t age, uint16_t frames, uint16_t fps, bool loop = true) {
 }
 }
 
+// An inactive third-person body can retain a graph whose leaf clock
+// has not been evaluated. Preserve the observed zero for diagnostics.
+enum class ClipUse { Playback, BodyObservation };
+
 struct HandClip {
     uint32_t path = 0;
     std::string name;
@@ -51,10 +55,12 @@ struct HandClip {
     uint16_t frames = 0, fps = 0;
     uint8_t wrap = 0, counter = 0;
 
-    bool valid(int64_t tick, bool includeSilent = false) const {
+    bool valid(int64_t tick, bool includeSilent = false, ClipUse use = ClipUse::Playback) const {
         if (!path || path > 65535 || name.empty() || name.size() > 512 ||
             name.find_first_of("\r\n\0", 0, 3) != std::string::npos ||
-            start < 0 || start > tick || ticksPerSecond != int64_t(gameTimerTicksPerSecond) ||
+            start < 0 || start > tick ||
+            (ticksPerSecond != int64_t(gameTimerTicksPerSecond) &&
+                !(use == ClipUse::BodyObservation && !ticksPerSecond && lastEventFrame == -1)) ||
             !((includeSilent ? weight >= 0 : weight > .001f) && weight <= 1.001f) || !(rate > 0 && rate <= 100) ||
             !(fraction >= -1 && fraction <= 1) || !(lastEventFrame >= -1 && lastEventFrame <= frames) ||
             frames < 2 || !fps || fps > 1000 || wrap > 1) return false;
@@ -70,15 +76,16 @@ struct HandClips {
     uint8_t blending = 0, interrupted = 0;
     std::vector<HandClip> leaves;
 
-    bool valid(int64_t tick) const {
-        return blending <= 1 && interrupted <= 1 && validTree(leaves, tick, false);
+    bool valid(int64_t tick, ClipUse use = ClipUse::Playback) const {
+        return blending <= 1 && interrupted <= 1 && validTree(leaves, tick, false, use);
     }
 
-    static bool validTree(const std::vector<HandClip>& leaves, int64_t tick, bool includeSilent) {
+    static bool validTree(const std::vector<HandClip>& leaves, int64_t tick, bool includeSilent,
+        ClipUse use = ClipUse::Playback) {
         if (leaves.empty() || leaves.size() > limit) return false;
         bool playing = false;
         for (size_t i = 0; i < leaves.size(); ++i) {
-            if (!leaves[i].valid(tick, includeSilent)) return false;
+            if (!leaves[i].valid(tick, includeSilent, use)) return false;
             playing |= leaves[i].weight > .001f;
             for (size_t j = 0; j < i; ++j) {
                 // A leaf and one of its ancestors cannot both be playing clips.
