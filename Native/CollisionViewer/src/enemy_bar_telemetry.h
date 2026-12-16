@@ -4,7 +4,7 @@
 
 // Optional health-bar metadata is resolved separately from the encounter HUD.
 struct EnemyBarLayout {
-    uint32_t definition=~0u,resourceName=~0u,atomicText=~0u,thinkFlags=~0u;
+    uint32_t definition=~0u,resourceName=~0u,atomicText=~0u,thinkFlags=~0u,entityFlags=~0u;
     uint32_t staggerEnabled=~0u,behavior=~0u,damageGraph=~0u,links=~0u;
     uint32_t conditions=~0u,enabled=~0u,conditionType=~0u,conditionObject=~0u,conditionStride=0,typeName=~0u;
     uint32_t entries=~0u,entryStride=0,bucket=~0u,fraction=~0u,damageDecls=~0u,collections=~0u;
@@ -34,6 +34,7 @@ static EnemyBarLayout resolveEnemyBarLayout(const GraphLookup& lookup) {
 
     l.definition=offset("idEntity","entityDef",8);
     l.thinkFlags=offset("idBloatedEntity","thinkFlags",4);
+    l.entityFlags=offset("idBloatedEntity","flags",4);
     l.atomicText=offset("idAtomicString","str",8);
     l.resourceName=chain(offset("idResource","name",8),l.atomicText);
     const auto editable=offset("idAI2","aiEditable",stride("idAIEditable"));
@@ -356,9 +357,16 @@ static bool refreshEnemyPartTop(const WallMemory& memory,const EnemyTelemetryRow
     return motionFinite(top);
 }
 
+static bool suspendedEnemyBar(const WallMemory& memory,const EnemyTelemetryRow& row) {
+    int32_t think=0;
+    uint8_t flags=0;
+    return enemyBarRead(memory,row.entity.address,row.barThinkOffset,think)&&!think&&
+        enemyBarRead(memory,row.entity.address,row.barFlagsOffset,flags)&&enemyBarSuspended(think,flags);
+}
+
 static bool refreshEnemyBarTop(const WallMemory& memory,uintptr_t base,const GameProfile& profile,const EnemyTelemetryRow& row,Vec3& top) {
     if(!row.part) {
-        if(!refreshEnemyTelemetryTop(memory,base,profile,row,top)) return false;
+        if(!refreshEnemyTelemetryTop(memory,base,profile,row,top)||suspendedEnemyBar(memory,row)) return false;
         top.z+=row.extraHeight;
         return true;
     }
@@ -431,6 +439,11 @@ static void collectEnemyHealthBar(const WallMemory& memory,const EnemyTelemetryL
     uintptr_t base,const GameProfile& profile,
     EnemyTelemetryRow&& row,std::unordered_map<uintptr_t,double>& thresholds,std::vector<EnemyTelemetryRow>& bars) {
     const auto actor=row.entity.address;
+    if(&profile==&kProfile11&&row.entity.className=="idAI2"&&l.thinkFlags==0x628&&l.entityFlags==0x2a2) {
+        row.barThinkOffset=l.thinkFlags;
+        row.barFlagsOffset=l.entityFlags;
+        if(suspendedEnemyBar(memory,row)) return;
+    }
     const auto behavior=enemyBarPointer(memory,actor,l.behavior);
     const auto behaviorName=readEntityText(memory,enemyBarPointer(memory,behavior,l.resourceName),128);
     std::string_view family;

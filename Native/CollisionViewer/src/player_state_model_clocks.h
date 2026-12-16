@@ -190,7 +190,8 @@ struct Reader {
     // The item handler computes its own interval. Only its known point
     // sounds can be crossed. Never skip or undo an interrupt notification.
     bool markers(uintptr_t decl, const std::vector<Leaf>& leaves, const std::vector<HandClip>& clips,
-        const std::vector<HandClip>& target, int64_t delay, bool item, std::vector<Marker>& out) const {
+        const std::vector<HandClip>& target, int64_t delay, bool item, std::vector<Marker>& out,
+        bool allowMatchingSilent = false) const {
         for (int depth = 0; decl && depth < 16; ++depth) {
             uintptr_t entries = 0;
             int count = 0;
@@ -212,7 +213,12 @@ struct Reader {
                         const auto& c = clips[j];
                         const auto& to = target[j];
                         Marker marker{j};
-                        if (out.size() >= 256 || c.wrap || c.weight <= .001f ||
+                        // An aligned synced channel evaluates all inputs, even
+                        // those with exactly zero contribution. Never treat a
+                        // fading leaf as silent or relax marker/record checks.
+                        const bool silentPair = allowMatchingSilent && !item && !delay && !window &&
+                            c.weight == 0 && to.weight == 0 && compatible(c, to);
+                        if (out.size() >= 256 || c.wrap || (c.weight <= .001f && !silentPair) ||
                             !r.same(row + 0x28, 0) || !r.same(row + 0x3a, int16_t{}) ||
                             !r.same(row + 0x3c, int16_t{}) ||
                             !memory.get(row + 0x34, marker.frame) ||
@@ -241,7 +247,7 @@ struct Reader {
     // A row belongs to this live init of this exact leaf. Only inspect the
     // engine's records. Even a matching record is never copied into a slot.
     bool handler(uintptr_t stack, const std::vector<Leaf>& leaves, const std::vector<HandClip>& clips,
-        std::vector<Marker>& markers) const {
+        std::vector<Marker>& markers, bool silentInputs = false) const {
         const auto handler = stack + 0x170;
         uintptr_t tracked = 0;
         int count = 0;
@@ -268,6 +274,10 @@ struct Reader {
             match->seen = true;
         }
         for (const auto& m : markers) {
+            // A synced channel advances cursors for all its leaves but only
+            // dispatches events for weighted inputs. An existing row still
+            // has to match this exact node, init counter and marker.
+            if (silentInputs && !m.seen && clips[m.index].weight == 0) continue;
             if (m.seen != (clips[m.index].lastEventFrame >= m.frame)) return false;
         }
         return true;

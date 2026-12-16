@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../src/player_state_traversal_reader.h"
+#include "../src/player_state_traversal_seek.h"
 #include "../src/player_state_report.h"
 #include "../dev/state_transfer.h"
 #include <cstring>
@@ -153,6 +153,79 @@ inline void traversalChecks() {
         bytes[0] == 24 && Transfer::restore(empty, bytes.data(), length) && empty.get(2) &&
         empty.get(2)->traversal && empty.get(2)->traversal->approach && empty.get(2)->traversal->approach->forward &&
         empty.get(2)->traversal->approach->velocity.z == -3, "v24 retains airborne approach");
+    {
+        auto slot = ledge;
+        auto& grab = *slot.traversal;
+        grab.contact.emplace();
+        grab.aligned.emplace().start = grab.ledge.serial;
+        slot.origin = {0, 0, -.125f};
+        placeContact(grab, slot);
+        check(slot.origin.z == -.125f && slot.velocity.z == 0, "avoid an extra step on the ledge");
+        check(activationAxis(grab, {}, 0, 1) == player11::HeldActions::forward &&
+            !activationAxis(grab, {}, 3, 5) && !activationAxis(grab, grab.phases[Ledge], 1, 2),
+            "contact intent ends on controller takeover");
+    }
+    check(!f.releaseKind() && !enterable(*entry.traversal), "multiple owners or missing channel");
+    auto& trigger = *entry.traversal;
+    auto& channel = trigger.aligned.emplace();
+    channel.spawn = 17;
+    channel.start = trigger.bar.serial;
+    channel.alias = 19;
+    channel.leaves.push_back({1, "motion", channel.start, 999960, 1, {1, 1, 1}, -1, 1, 3, 25, 30, 0, 3});
+    trigger.contact.emplace().wait = trigger.bar.serial + 1000000;
+    check(enterable(trigger) && trigger.releaseKind() == Bar && entry.valid(), "trigger entry");
+    auto toward = entry;
+    placeContact(trigger, toward);
+    check(toward.velocity.z == 0 && entry.velocity.z == -3, "no fall through trigger");
+    auto other = trigger;
+    other.bar.serial += 300000;
+    other.aligned->start += 300000;
+    other.bar.next += 300000;
+    other.contact->wait += 300000;
+    player11::WindupPlan plan;
+    check(appendController(plan, trigger, other, player, entry.tick, entry.tick + 250000) &&
+        plan.edits.size() == 3 && plan.edits.front().after == trigger.bar.serial + 250000, "one clock delta");
+    check(clocksMatch(trigger, other, 300000), "rebased bar controller");
+    ++other.contact->grab.x;
+    check(!clocksMatch(trigger, other, 300000), "changed grab position");
+    ++other.bar.trigger;
+    check(!appendController(plan, trigger, other, player, entry.tick, entry.tick + 250000), "different trigger");
+    other.phases[Bar]->transition = 5;
+    check(!other.releaseKind(), "pending release");
+    PlayerStateSession imported;
+    check(slots.store(10, entry) && Transfer::save(slots, bytes.data(), uint32_t(bytes.size()), &length) &&
+        bytes[0] == 26 && Transfer::restore(imported, bytes.data(), length) && imported.get(10) &&
+        imported.get(10)->traversal->contact->wait == trigger.contact->wait &&
+        imported.get(10)->traversal->aligned->spawn == 17, "v26 after mixed traversal slots");
+    trigger.contact->found = entry.tick;
+    check(!entry.valid(), "wall contact on a trigger");
+    trigger.contact->found = 0;
+    trigger.contact->lateral = std::numeric_limits<float>::quiet_NaN();
+    check(!entry.valid(), "invalid wall input");
+    Frame wallMotion;
+    wallMotion.phases[Climb] = Phase{6, 6, 6, -1};
+    check(wallMotion.releaseKind() == Climb, "stable wall release");
+    wallMotion.contact.emplace().found = 1;
+    wallMotion.contact->forward = 1;
+    wallMotion.contact->lateral = -1;
+    wallMotion.aligned.emplace().synced = 1;
+    check(activationAxis(wallMotion, wallMotion.phases[Climb], 0, 1) ==
+        (player11::HeldActions::forward | player11::HeldActions::left) &&
+        !activationAxis(wallMotion, wallMotion.phases[Climb], 128, 10) &&
+        !activationAxis(wallMotion, wallMotion.phases[Climb], 1, 720001), "bounded contact direction");
+    wallMotion.contact->origin.x = 9;
+    check(!enterable(wallMotion), "distant search point");
+    Contact extreme;
+    extreme.wait = std::numeric_limits<int64_t>::max();
+    check(extreme.valid(extreme.wait) && !extreme.valid(1), "contact deadline does not overflow");
+    player11::IdleBinding idle;
+    idle.settle(1, 100000, 90000);
+    check(!idle.take(101000, false) && idle.take(114000, false) && idle.take(370000, false) &&
+        !idle.take(700000, false) && !idle.slot, "transient idle mix uses a single bounded window");
+    idle.settle(1, 100000, 90000);
+    check(!idle.take(121000, true) && !idle.slot, "a new command cancels deferred idle");
+    wallMotion.climb.mover = true;
+    check(!wallMotion.releaseKind(), "no moving platform release");
     ReleaseWait wait;
     uint64_t deadline = 350;
     check(!wait.begin(1, deadline, false) && !wait.active, "no pending load");

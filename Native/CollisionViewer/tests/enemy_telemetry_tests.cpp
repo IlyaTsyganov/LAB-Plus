@@ -9,7 +9,7 @@ static std::unordered_map<std::string,GraphType> makeSchemas(uint32_t stride) {
     const std::string health="idHealthT < aiHealthComponent_t , AI_HEALTH_MAX , AI_HEALTH_HITPOINTS >",component=health+"::component_t";
     std::unordered_map<std::string,GraphType> result;
     result["idEntity"]={576,"",{{"name","idStr","",64,48},{"physics","idPhysics","*",464,8}},true};
-    result["idBloatedEntity"]={2928,"idEntity",{{"thinkFlags","int","",1576,4}},true};
+    result["idBloatedEntity"]={2928,"idEntity",{{"thinkFlags","int","",1576,4},{"flags","idBloatedEntity::entityFlags_t","",0x2a2,4}},true};
     result["idStr"]={48,"",{{"data","char","*",8,8}},true};
     result["idEncounterManager"]={4264,"idBloatedEntity",{{"managedEncounterSpawns","idList < idEncounterSpawn_t , TAG_IDLIST , false >","",3176,24},{"adoptedStandAloneAI","idList < idManagedClassPtr < idEntity > , TAG_IDLIST , false >","",3952,24}},true};
     result["idEncounterSpawn_t"]={104,"",{{"actor","idManagedClassPtr < idEntity >","",8,32}},true};
@@ -162,6 +162,23 @@ int main() {
         put(manager.data(),layout.think,int32_t(0)); expect(captureEnemyTelemetry(WallMemory{},b,profile,level,lookup).enemies.empty(),"inactive managers do not contribute enemies"); put(manager.data(),layout.think,int32_t(1));
         put(manager.data(),layout.think,int32_t(0)); auto standalone=captureEnemyTelemetry(WallMemory{},b,profile,level,lookup,true);
         expect(standalone.enemies.empty()&&standalone.barEnemies.size()==1&&standalone.barEnemies.front().encounter.empty(),"standalone live AI receives a bar without inventing encounter membership");
+        actor[0x2a2]=0x89;
+        put(actor.data(),layout.think,int32_t(0));
+        auto inactive=captureEnemyTelemetry(WallMemory{},b,profile,level,lookup,true);
+        expect(inactive.barEnemies.empty()==(selected==&kProfile11),"suspended bar filter is limited to retail 1.1");
+        if(selected==&kProfile11) {
+            Vec3 top{};
+            const auto& cached=standalone.barEnemies.front();
+            expect(suspendedEnemyBar(WallMemory{},cached)&&!refreshEnemyBarTop(WallMemory{},b,profile,cached,top),
+                "hide an actor suspended between sampling and drawing");
+            put(actor.data(),layout.think,int32_t(-1));
+            expect(!suspendedEnemyBar(WallMemory{},cached),"an active participant keeps the bar");
+            actor[0x2a2]=0x80;
+            expect(captureEnemyTelemetry(WallMemory{},b,profile,level,lookup,true).barEnemies.size()==1,
+                "resumed actor recovers its health bar");
+        }
+        actor[0x2a2]=0;
+        put(actor.data(),layout.think,int32_t(0));
         put(manager.data(),layout.think,int32_t(1));
         actor[0xa4]=1; expect(captureEnemyTelemetry(WallMemory{},b,profile,level,lookup).enemies.empty(),"removed actors excluded"); actor[0xa4]=0;
         if(stride==176) {

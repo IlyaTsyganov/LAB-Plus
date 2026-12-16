@@ -8,6 +8,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace player11::traversal {
 // Retail 1.1 uses inline states for the two grabs and external state
@@ -36,7 +37,7 @@ struct Phase {
 };
 
 // The last ordinary airborne tick before the engine takes over motion.
-// The slot owns values only. Movement intent is opt-in and short lived.
+// The slot owns values only. A brief contact direction is independent of held-input replay.
 struct Approach {
     int64_t tick = 0;
     Vec3 origin{}, velocity{}, nonPushed{}, relativeVelocity{}, acceleration{};
@@ -87,6 +88,41 @@ struct Body {
     }
 };
 
+// The aligned player model has its own channel and time base. Save the
+// complete tree, including zero-weight leaves that delay the next state.
+struct Aligned {
+    uint32_t spawn = 0;
+    uint16_t alias = 0;
+    uint8_t synced = 0;
+    int64_t start = 0;
+    std::vector<HandClip> leaves;
+
+    bool valid(int64_t tick) const {
+        return spawn && synced <= 1 && start >= 0 && start <= tick && HandClips::validTree(leaves, tick, true);
+    }
+};
+
+// Scalar inputs owned by the active controller. A wall contact is sampled
+// on the search -> approach edge, before the physics origin is animated.
+struct Contact {
+    int left = -1, right = -1;
+    Vec3 grab{};
+    int64_t wait = 0;
+    int64_t found = 0;
+    Vec3 origin{}, angles{};
+    float forward = 0, lateral = 0;
+
+    bool valid(int64_t tick) const {
+        auto bounded = [](Vec3 v, float limit) {
+            return std::abs(v.x) < limit && std::abs(v.y) < limit && std::abs(v.z) < limit;
+        };
+        return left >= -1 && left < 256 && right >= -1 && right < 256 && bounded(grab, 1e6f) &&
+            tick >= 0 && wait >= 0 && wait - tick <= 10000000 && found >= 0 && found <= tick &&
+            bounded(origin, 1e6f) && bounded(angles, 1000) && std::abs(angles.z) <= .25f &&
+            std::abs(forward) <= 128 && std::abs(lateral) <= 128;
+    }
+};
+
 // Multiple mechanics may be active at the lip of a wall. Save all owners
 // from one tick, without job handles, engine pointers or pending queries.
 struct Frame {
@@ -126,6 +162,20 @@ struct Frame {
     } bar;
     std::optional<Body> body;
     std::optional<Approach> approach;
+    std::optional<Aligned> aligned;
+    std::optional<Contact> contact;
+
+    std::optional<Kind> releaseKind() const {
+        if (mask() == (1u << Ledge) && phases[Ledge]->state == 1) return Ledge;
+        for (auto k : {Climb, Bar}) {
+            if (mask() != (1u << k)) continue;
+            const auto& ph = *phases[k];
+            if (ph.next != ph.state || ph.previous != ph.state || ph.transition != -1) return {};
+            if (k == Climb && !climb.mover && (ph.state == 3 || ph.state == 6 || ph.state == 7)) return k;
+            if (k == Bar && ph.state == 3 && bar.trigger) return k;
+        }
+        return {};
+    }
 
     // Only a new, stationary grab with an engine-owned start stamp
     // can be paired to the immediately preceding airborne sample.
@@ -158,6 +208,10 @@ struct Frame {
     }
 
     bool valid(int64_t tick) const {
+        if (aligned && !aligned->valid(tick)) return false;
+        if (contact && (!aligned || !contact->valid(tick) || !releaseKind())) return false;
+        if (contact && contact->found && (mask() != (1u << Climb) || contact->found > climb.attached ||
+            climb.attached - contact->found > 1000000)) return false;
         if (tick < 0 || !mask() || ledgePlaying > 1 || barPlaying > 1 || (body && !body->valid(tick)))
             return false;
         for (unsigned i = 0; i < Count; ++i) {
@@ -202,15 +256,23 @@ struct Frame {
         if (phases[Bar]) s << "trigger=" << bar.trigger << " swing=" << bar.serial << '/' << bar.next << ' ';
         s << "approach=" << (approach ? approach->tick : 0) << " shared=" << shared << " inhibit=" << inhibit << " hidden=" << hideHands
             << " node=" << (body ? body->node : -1) << " route=" << (body && body->route)
-            << " clips=" << (body && body->clips ? body->clips->leaves.size() : 0);
+            << " aligned=" << (aligned ? aligned->leaves.size() : 0) << " clips=" << (body && body->clips ? body->clips->leaves.size() : 0);
         return s.str();
     }
 };
 
-// A load can wait for an engine-owned action before placement. Repeated
-// callbacks share one limit. Placement gets its normal budget on release.
+struct Resume {
+    unsigned slot = 0;
+    int64_t placed = 0, anchor = 0;
+    uint64_t revision = 0;
+    unsigned impulses = 0;
+    const char* status = "entry";
+    int64_t last = 0;
+    bool pulse = false, boundBody = false;
+};
+
 struct ReleaseWait {
-    bool active = false;
+    bool active = false, attempted = false;
     bool begin(uint64_t now, uint64_t& deadline, bool eligible) {
         if (!eligible || now >= deadline) return false;
         if (!active) deadline = now + 1500;
@@ -219,7 +281,7 @@ struct ReleaseWait {
     }
     void release(uint64_t now, uint64_t& deadline) {
         if (active) deadline = now + 250;
-        active = false;
+        active = attempted = false;
     }
 };
 
@@ -229,6 +291,7 @@ struct History {
     uintptr_t map = 0, player = 0;
     int64_t birth = 0;
     std::array<Approach, 8> recent{};
+    Contact wall{};
     unsigned index = 0;
 
     void observe(uintptr_t level, uintptr_t actor, int64_t spawned, const Approach& value) {

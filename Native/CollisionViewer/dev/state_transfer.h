@@ -377,6 +377,27 @@ class Transfer {
                     a.jumps, a.usedJump, a.usedDouble, a.needsRelease, a.forward);
             }
         }
+        if (schema >= 25) {
+            bool aligned = bool(f.aligned);
+            field(aligned);
+            if (!valid) return false;
+            if (aligned) {
+                if (input) f.aligned.emplace();
+                auto& a = *f.aligned;
+                fields(a.spawn, a.alias, a.synced, a.start);
+                if (!leaves(a.leaves)) return false;
+            }
+        }
+        if (schema >= 26) {
+            bool contact = bool(f.contact);
+            field(contact);
+            if (!valid) return false;
+            if (contact) {
+                if (input) f.contact.emplace();
+                auto& c = *f.contact;
+                fields(c.left, c.right, c.grab, c.wait, c.found, c.origin, c.angles, c.forward, c.lateral);
+            }
+        }
         bool body = bool(f.body);
         field(body);
         if (!valid || !body) return valid;
@@ -548,11 +569,13 @@ public:
             const auto* slot = session.get(index);
             if (!slot) continue;
             if (slot->traversal) {
-                if (slot->traversal->approach) {
-                    schema = 24;
+                if (slot->traversal->contact) {
+                    schema = 26;
                     break;
                 }
-                schema = 23;
+                if (slot->traversal->aligned) schema = 25;
+                if (slot->traversal->approach && schema < 24) schema = 24;
+                else if (schema < 23) schema = 23;
                 continue;
             }
             if (slot->sync) {
@@ -603,7 +626,7 @@ public:
         uint32_t schema = 0;
         bool blocked = false;
         transfer.fields(schema, blocked);
-        if (!transfer.valid || (schema < 1 || schema > 24)) return false;
+        if (!transfer.valid || (schema < 1 || schema > 26)) return false;
         std::array<std::optional<PlayerState>, 10> slots{};
         const PlayerLifetime* owner = nullptr;
         for (auto& state : slots) {

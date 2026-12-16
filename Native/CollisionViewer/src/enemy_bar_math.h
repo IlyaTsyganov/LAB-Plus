@@ -5,6 +5,13 @@
 #include <cmath>
 #include <string_view>
 
+// Retail 1.1 suspended AI keeps positive HP and valid bounds so that
+// the same entity can resume. Neither zero think flags nor a temporarily
+// hidden sync participant is sufficient evidence of suspension on its own.
+inline bool enemyBarSuspended(int32_t think, uint8_t flags) {
+    return !think && (flags & 13) == 9;
+}
+
 static float enemyBarExtraHeight(std::string_view family) {
     if (family == "tyrant" || family == "tyrant_anim") {
         return 1.7f;

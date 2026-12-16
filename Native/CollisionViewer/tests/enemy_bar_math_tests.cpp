@@ -134,6 +134,10 @@ static void anchorHeight() {
 }
 
 int main() {
+    require(enemyBarSuspended(0, 0x89) && enemyBarSuspended(0, 9), "suspended actor with HP");
+    require(!enemyBarSuspended(-1, 0x89) && !enemyBarSuspended(2, 0x80) &&
+        !enemyBarSuspended(0, 0) && !enemyBarSuspended(0, 8) && !enemyBarSuspended(0, 13),
+        "preserve active, idle, partially hidden and unmatched actors");
     observationDefaults();
     phaseHealth();
     unavailableHealth();

@@ -54,6 +54,7 @@ struct EnemyTelemetryRow {
     uint32_t physicsMapOffset = ~0u;
     uint32_t healthOffset = ~0u;
     uint32_t deadOffset = ~0u;
+    uint32_t barThinkOffset = ~0u, barFlagsOffset = ~0u;
 };
 
 struct EnemyTelemetryCapture {

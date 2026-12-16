@@ -1,6 +1,7 @@
 #pragma once
 
 #include "player_state_idle_check.h"
+#include "player_state_observation.h"
 #include "player_state_actor_animation.h"
 #include <algorithm>
 #include <cstdint>
@@ -19,6 +20,8 @@ struct IdleClock {
 struct IdlePlan {
     std::vector<IdleClock> clocks;
     IdleCheck check;
+    // The node is followed by the primary model and, on hands, the item.
+    size_t itemBegin = 0;
 };
 
 inline bool idleLayoutMatches(const GraphLookup& lookup) {
@@ -35,6 +38,8 @@ inline bool idleLayoutMatches(const GraphLookup& lookup) {
     auto count = [&](const char* type) { return hudField(lookup, type, "num", "int", 8, 4); };
     return actorAnimationLayoutMatches(lookup) &&
         hudField(lookup, graph, "nodeStartFrame", "int", 0x610, 4) &&
+        hudField(lookup, graph, "destStateIndex", "idIndex < short , idAnimWeb::invalidStateIndex_t , - 1 >",
+            0x502, 2) &&
         hudField(lookup, graph, "decl", "idDeclAnimWeb*", 0x358, 8) &&
         hudField(lookup, "idMD6Node", "parent", "idMD6Node*", 0, 8) &&
         hudField(lookup, "idAnimStack", "tree", "idMD6Node*", 0x688, 8) &&
@@ -57,6 +62,11 @@ inline bool idleLayoutMatches(const GraphLookup& lookup) {
         hudField(lookup, "idRenderModelSkinned", "jointAnimator", "idJointAnimator*", 0x4c0, 8) &&
         hudField(lookup, "idJointAnimator", "decl", "idDeclMD6*", 0, 8) &&
         hudField(lookup, "idHandsItem", "itemDecl", "idDeclInventory*", 8, 8) &&
+        hudField(lookup, "idInventoryItem", "decl", "idDeclInventory*", 0x38, 8) &&
+        hudField(lookup, "idInventoryItem", "owner", "idManagedClassPtr < idEntity >", 0xa8, 32) &&
+        hudField(lookup, "idManagedClassPtr < idEntity >", "ptr", "idEntity*", 8, 8) &&
+        hudField(lookup, "idMD6Branch", "leftTimeOverride", timeType, 0x28, 8) &&
+        hudField(lookup, "idMD6Branch", "rightTimeOverride", timeType, 0x30, 8) &&
         hudField(lookup, "idDeclInventory", "handsModelMD6", "idDeclMD6*", 0xa0, 8) &&
         hudField(lookup, "idDeclInventory", "MD6AnimOverride", "idDeclMD6*", 0xb0, 8) &&
         hudField(lookup, "idDeclAnimWeb", "models", models, 0xf0, 24) && count(models) &&
@@ -79,11 +89,11 @@ namespace idle_detail {
 // Compatibility depends on the clocks, active leaves and event declarations,
 // not on a specific gun, enemy or resource name. Reader::model checks all
 // live leaves (including silent ones) before a clock can be written.
-inline bool loopClip(const HandClips& clips, int64_t start, int64_t tick) {
+inline bool loopClip(const HandClips& clips, int64_t tick) {
     if (!clips.valid(tick) || clips.interrupted || clips.blending || clips.leaves.size() != 1) return false;
     const auto& c = clips.leaves.front();
     const int expected = frame(tick - c.start, c.frames, c.fps);
-    return c.start == start && c.wrap == 1 && c.weight >= .999f && c.rate == 1 && c.fraction == -1 &&
+    return c.wrap == 1 && c.weight >= .999f && c.rate == 1 && c.fraction == -1 &&
         c.scales[0] == 1 && c.scales[1] == 1 && c.scales[2] == 1 && expected >= 0 &&
         c.lastEventFrame == float(expected);
 }
@@ -99,7 +109,7 @@ inline bool quiet(const AnimEventSample& events, int64_t tick, bool item = false
 inline bool eligible(const ActorAnimation& a, int64_t tick) {
     if (!a.valid(tick) || a.pending || a.updated != tick || !quiet(a.events, tick) ||
         (a.route && (!a.route->nodes.empty() || a.route->startFrame || a.route->destState != -1)) ||
-        !loopClip(a.clips, a.start, tick)) return false;
+        !loopClip(a.clips, tick) || a.clips.leaves.front().start != a.start) return false;
     const auto& sync = a.sync.front();
     return sync.data == -1 && !sync.group && !sync.flags;
 }
@@ -109,7 +119,8 @@ inline bool eligible(const HandPhase& h) {
         h.updated == h.sampled && quiet(h.handsEvents, h.sampled) && quiet(h.itemEvents, h.sampled, true) &&
         h.handsEvents.processed == h.sampled && h.itemEvents.processed == h.sampled &&
         (!h.route || (!h.route->pending() && !h.route->startFrame && h.route->destState == -1)) &&
-        h.clips && loopClip(*h.clips, h.start, h.sampled);
+        h.clips && loopClip(*h.clips, h.sampled) &&
+        (h.itemClips ? loopClip(*h.itemClips, h.sampled) : h.clips->leaves.front().start == h.start);
 }
 
 inline bool pointer(uintptr_t p) {
@@ -120,6 +131,7 @@ template<class Memory, class Resolve>
 struct Reader {
     const Memory& memory;
     Resolve& resolve;
+    const char* stage = "graph";
 
     template<class T>
     bool same(uintptr_t at, T expected) const {
@@ -178,8 +190,11 @@ struct Reader {
     }
 
     // Unlike the pose sample, the event builder visits zero-weight leaves.
-    // Require one common start and an ordinary clock across the whole tree.
-    bool model(IdlePlan& plan, uintptr_t model, uintptr_t stack, uintptr_t decl, bool item) const {
+    // A model can be bound on a later update than the web, or stay bound
+    // across a node transition. Its evaluated leaves share its own start.
+    bool model(IdlePlan& plan, uintptr_t model, uintptr_t stack, uintptr_t decl, bool item, int64_t start) {
+        stage = item ? "item.tree" : "primary.tree";
+        const auto& clip = item ? *plan.check.itemClip : plan.check.clip;
         uintptr_t root = 0, tree = 0;
         if (!link(model, root) || !memory.get(stack + 0x688, tree) ||
             (!tree ? !item : !belongs(root, tree)) || !same(model + 0x78, uint16_t{})) return false;
@@ -194,6 +209,9 @@ struct Reader {
             if (!memory.get(p + 0xc, type)) return false;
             if (type == 0 || type == 3 || type == 4) {
                 uintptr_t left = 0, right = 0;
+                int64_t leftTime = 0, rightTime = 0;
+                if (plan.check.held && (!memory.get(p + 0x28, leftTime) || leftTime >= 0 ||
+                    !memory.get(p + 0x30, rightTime) || rightTime >= 0)) return false;
                 return memory.get(p + 0x10, left) && memory.get(p + 0x18, right) && (left || right) &&
                     (!left || visit(visit, left, 2 * path)) && (!right || visit(visit, right, 2 * path + 1)) &&
                     same(p + 0x10, left) && same(p + 0x18, right);
@@ -202,62 +220,66 @@ struct Reader {
             uint8_t first = 0, wrap = 0;
             uint16_t frames = 0, fps = 0;
             float weight = 0;
-            const auto webClock = plan.clocks.front();
+            stage = item ? "item.leaf" : "primary.leaf";
             if (type != 2 || !link(p + 0x10, anim) || !memory.get(anim + 8, key) || !key ||
                 !memory.get(key, first) || !first || !link(anim + 0x78, data) ||
                 !memory.get(data + 0x10, frames) || !memory.get(data + 0x12, fps) ||
                 !memory.get(p + 0x18, weight) || !(weight >= 0 && weight <= 1.001f) ||
                 !memory.get(p + 0x1d, wrap) || wrap > 1 || (!wrap && weight != 0) ||
-                !same(p + 0x28, webClock.before) ||
+                !same(p + 0x44, -1) || !same(p + 0x58, uint16_t{})) return false;
+            names.push_back(key);
+            // A muted, unevaluated default has no frame to seek. Still check
+            // the interned key against the model and all inherited markers.
+            if (plan.check.held && weight == 0 && frames <= 1 && same(p + 0x48, -1.f)) {
+                int64_t silent = 0;
+                return memory.get(p + 0x28, silent) && silent >= 0 && silent <= plan.check.tick;
+            }
+            stage = item ? "item.clock" : "primary.clock";
+            if (!same(p + 0x28, start) ||
                 !same(p + 0x30, 1.f) || !same(p + 0x34, 1.f) || !same(p + 0x38, 1.f) ||
-                !same(p + 0x3c, -1.f) || !same(p + 0x40, 1.f) || !same(p + 0x44, -1) ||
-                !same(p + 0x50, int64_t(gameTimerTicksPerSecond)) || !same(p + 0x58, uint16_t{})) return false;
-            const auto expected = frame(plan.check.tick - webClock.before, frames, fps, wrap != 0);
+                !same(p + 0x3c, -1.f) || !same(p + 0x40, 1.f) ||
+                !same(p + 0x50, int64_t(gameTimerTicksPerSecond))) return false;
+            const auto expected = frame(plan.check.tick - start, frames, fps, wrap != 0);
             if (expected < 0 || !same(p + 0x48, float(expected))) return false;
             if (weight > .001f) {
                 if (active || weight < .999f) return false;
                 active = true;
-                const auto& clip = plan.check.clip;
-                const std::string name = resolve(anim);
-                if (!item && (path != clip.path || name != clip.name || fps != clip.fps ||
-                    frames != clip.frames || !same(p + 0x1e, clip.counter))) return false;
-                if (item) {
-                    const auto slash = clip.name.rfind('/');
-                    if (slash == std::string::npos) return false;
-                    const auto suffix = clip.name.substr(slash);
-                    if (name.size() <= suffix.size() ||
-                        name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) return false;
-                }
+                stage = item ? "item.identity" : "primary.identity";
+                if (path != clip.path || resolve(anim) != clip.name || fps != clip.fps ||
+                    frames != clip.frames || !same(p + 0x1e, clip.counter)) return false;
                 if (!same(p + 0x10, anim) || !same(anim + 8, key) || !same(anim + 0x78, data) ||
                     !same(p + 0x18, weight)) return false;
             }
             for (const auto& clock : plan.clocks) if (clock.address == p + 0x28) return false;
-            names.push_back(key);
-            plan.clocks.push_back({p + 0x28, webClock.before, webClock.after});
+            plan.clocks.push_back({p + 0x28, start, clip.start});
             return true;
         };
-        return walk(walk, root, 1) && active && eventless(decl, names) && same(model, root) &&
+        if (!walk(walk, root, 1) || !active) return false;
+        stage = item ? "item.events" : "primary.events";
+        return eventless(decl, names) && same(model, root) &&
             same(stack + 0x688, tree) && same(model + 0x78, uint16_t{}) && quietStack(stack, plan.check.tick, item);
     }
 
-    bool graph(IdlePlan& plan, uintptr_t web, uintptr_t stack, uintptr_t joint, uintptr_t item) const {
+    bool graph(IdlePlan& plan, uintptr_t web, uintptr_t stack, uintptr_t joint, uintptr_t item,
+        int64_t start, int64_t itemStart = 0) {
         uintptr_t decl = 0, models = 0;
         int count = 0;
         if (!link(joint, decl) || !link(web + 0x3a0, models) ||
             !memory.get(web + 0x3a8, count) || count < 1 || count > 64 ||
             !same(web + 0x610, 0) || !same(web + 0x5a8, int16_t{-1}) || !same(web + 0x5ec, 0) ||
-            !model(plan, models, stack, decl, false)) return false;
-        if (item && !itemModel(plan, web, models, count, item)) return false;
+            !model(plan, models, stack, decl, false, start)) return false;
+        if (item) {
+            stage = "item.model";
+            plan.itemBegin = plan.clocks.size();
+            if (!plan.check.itemClip || !visitItemModel(web, count, item, [&](int i, uintptr_t itemDecl) {
+                return model(plan, models + 128 * i, item + 0x80, itemDecl, true, itemStart);
+            })) return false;
+        }
+        stage = "graph.changed";
         for (int i = 0; i < 11; ++i) if (!same(web + 0x6c4 + 16 * i, -1)) return false;
         for (const auto& c : plan.clocks) if (!same(c.address, c.before)) return false;
         return same(web + 0x4cc, plan.check.node) && same(web + 0x7a0, plan.check.tick) &&
             same(web + 0x3a0, models) && same(web + 0x3a8, count) && same(joint, decl);
-    }
-
-    bool itemModel(IdlePlan& plan, uintptr_t web, uintptr_t models, int count, uintptr_t item) const {
-        return visitItemModel(web, count, item, [&](int i, uintptr_t decl) {
-            return model(plan, models + 128 * i, item + 0x80, decl, true);
-        });
     }
 
     // Like 0x55AF50, look up the item by MD6 declaration, never by the
@@ -332,32 +354,71 @@ std::optional<IdlePlan> actor(const Memory& memory, uintptr_t base, uintptr_t en
     };
     IdlePlan plan;
     plan.check = {id, 0, live->node, tick, start, live->clips.leaves.front(), live->events.local, 0};
+    plan.check.clip.start = start;
     plan.clocks.push_back({web + 0x600, live->start, start});
-    if (!bound() || !reader.graph(plan, web, entity + 0xc20, joint, 0) || !bound()) return {};
+    if (!bound() || !reader.graph(plan, web, entity + 0xc20, joint, 0, live->start) || !bound()) return {};
     return plan;
 }
 
 template<class Memory, class Resolve>
-std::optional<IdlePlan> hand(const Memory& memory, uintptr_t player, int64_t start, int64_t tick, Resolve resolve) {
-    if (!pointer(player) || player > UINTPTR_MAX - hands - 0x9200 || start < 0 || start > tick) return {};
-    auto live = sampleHandPhase(memory, player, tick);
-    if (!live) return {};
-    live->clips = sampleHandClips(memory, player, tick, resolve);
+std::optional<IdlePlan> hand(const Memory& memory, uintptr_t player, const IdleCheck& wanted,
+    int64_t tick, Resolve resolve, const char*& why) {
+    why = "owner";
+    if (!pointer(player) || player > UINTPTR_MAX - hands - 0x9200) return {};
+    StateObservation<Memory> observed{memory, {}};
+    Reader<StateObservation<Memory>, Resolve> reader{observed, resolve};
+    const auto hand = player + hands, web = hand + 0xfa8, item = hand + 0x2988;
+    uintptr_t render = 0, joint = 0, held = 0, inventory = 0;
+    if (!reader.link(player + rightItem + 8, held) || !reader.same(held + 0xb0, player) ||
+        !reader.link(held + 0x38, inventory) || !reader.same(item + 8, inventory) ||
+        !reader.link(hand + 0x350, render) || !reader.link(render + 0x4c0, joint)) return {};
+    why = "binding";
+    auto live = sampleHandPhase(observed, player, tick);
+    if (!live || live->held != wanted.held || live->node != wanted.node ||
+        live->handsEvents.local != wanted.local || live->itemEvents.local != wanted.itemLocal ||
+        !reader.same(web + 0x502, int16_t{-1}) ||
+        !reader.same(hand + 0x8850, uintptr_t{}) || !reader.same(hand + 0x8860, uintptr_t{})) return {};
+    why = "primary.loop";
+    live->clips = sampleHandClips(observed, player, tick, resolve);
+    if (!live->clips || !loopClip(*live->clips, tick)) return {};
+    why = "item.loop";
+    live->itemClips = sampleItemClips(observed, player, *live, resolve);
+    if (!live->itemClips || !loopClip(*live->itemClips, tick)) return {};
+    why = "handlers";
     if (!eligible(*live)) return {};
-    const auto hand = player + hands;
-    const auto web = hand + 0xfa8;
-    Reader<Memory, Resolve> reader{memory, resolve};
-    uintptr_t render = 0, joint = 0;
-    if (!reader.link(hand + 0x350, render) || !reader.link(render + 0x4c0, joint)) return {};
+    const auto& primary = live->clips->leaves.front();
+    const auto& secondary = live->itemClips->leaves.front();
+    why = "identity";
+    if (!sameClip(wanted.clip, primary)) return {};
+    if (wanted.itemClip) {
+        if (!sameClip(*wanted.itemClip, secondary)) return {};
+    } else {
+        // Older slots lack an item sample. Only the original common-clock
+        // pairing can be inferred, and only for the corresponding resource.
+        const auto slash = primary.name.rfind('/');
+        if (slash == std::string::npos || primary.start != live->start || secondary.start != live->start ||
+            wanted.clip.start != wanted.start) return {};
+        const auto suffix = primary.name.substr(slash);
+        if (secondary.name.size() <= suffix.size() ||
+            secondary.name.compare(secondary.name.size() - suffix.size(), suffix.size(), suffix) != 0) return {};
+    }
     IdlePlan plan;
-    plan.check = {{}, live->held, live->node, tick, start, live->clips->leaves.front(),
-        live->handsEvents.local, live->itemEvents.local};
-    plan.clocks.push_back({web + 0x600, live->start, start});
-    if (!reader.graph(plan, web, hand + 0x358, joint, hand + 0x2988) ||
-        !reader.same(hand + 0x350, render) || !reader.same(render + 0x4c0, joint) ||
-        !reader.same(hand + 0x338, player) || !reader.same(web + 0x888, hand) ||
-        !reader.same(player + rightItem, live->held) || !reader.same(hand + 0x8850, uintptr_t{}) ||
-        !reader.same(hand + 0x8860, uintptr_t{})) return {};
+    plan.check = wanted;
+    plan.check.tick = tick;
+    plan.check.clip.counter = primary.counter;
+    if (!plan.check.itemClip) {
+        plan.check.itemClip = secondary;
+        plan.check.itemClip->start = wanted.start;
+    }
+    plan.check.itemClip->counter = secondary.counter;
+    plan.clocks.push_back({web + 0x600, live->start, wanted.start});
+    if (!reader.graph(plan, web, hand + 0x358, joint, item, primary.start, secondary.start)) {
+        why = reader.stage;
+        return {};
+    }
+    why = "changed";
+    if (!observed.unchanged()) return {};
+    why = "ready";
     return plan;
 }
 }
@@ -374,23 +435,23 @@ std::optional<IdlePlan> planActorIdle(const Memory& memory, uintptr_t base, uint
 
 template<class Memory, class Resolve>
 std::optional<IdlePlan> planHandIdle(const Memory& memory, uintptr_t player, const HandPhase& saved,
-    int64_t tick, Resolve resolve, int64_t applied = -1) {
+    int64_t tick, Resolve resolve, int64_t applied = -1, const char** diagnostic = nullptr) {
     // When the engine binds a newly selected model one step later, use the
     // load tick as the anchor. The elapsed step belongs to the new timeline.
     if (applied == -1) applied = tick;
+    if (diagnostic) *diagnostic = "source";
     if (applied < saved.sampled || tick < applied || !idle_detail::eligible(saved)) return {};
+    const auto delta = applied - saved.sampled;
+    IdleCheck wanted{{}, saved.held, saved.node, tick, saved.start + delta, saved.clips->leaves.front(),
+        saved.handsEvents.local, saved.itemEvents.local};
+    wanted.clip.start += delta;
     if (saved.itemClips) {
-        const auto h = sampleHandPhase(memory, player, tick);
-        if (!h || h->node != saved.node || h->held != saved.held) return {};
-        const auto item = idle_detail::sampleItemClips(memory, player, *h, resolve);
-        if (!item || !idle_detail::loopClip(*saved.itemClips, saved.start, saved.sampled) ||
-            !idle_detail::loopClip(*item, h->start, tick) ||
-            !idle_detail::sameClip(saved.itemClips->leaves.front(), item->leaves.front())) return {};
+        wanted.itemClip = saved.itemClips->leaves.front();
+        wanted.itemClip->start += delta;
     }
-    auto plan = idle_detail::hand(memory, player, applied - saved.elapsed(), tick, resolve);
-    if (!plan || plan->check.node != saved.node || plan->check.held != saved.held ||
-        plan->check.local != saved.handsEvents.local || plan->check.itemLocal != saved.itemEvents.local ||
-        !idle_detail::sameClip(plan->check.clip, saved.clips->leaves.front())) return {};
+    const char* why = nullptr;
+    auto plan = idle_detail::hand(memory, player, wanted, tick, resolve, why);
+    if (diagnostic) *diagnostic = why;
     return plan;
 }
 
@@ -405,8 +466,11 @@ bool actorIdleAdvanced(const Memory& memory, uintptr_t base, uintptr_t entity,
 template<class Memory, class Resolve>
 bool handIdleAdvanced(const Memory& memory, uintptr_t player, const IdleCheck& check,
     int64_t tick, Resolve resolve) {
-    if (tick <= check.tick || !check.held) return false;
-    const auto now = idle_detail::hand(memory, player, check.start, tick, resolve);
-    return now && now->clocks.front().before == check.start && idle_detail::advanced(check, now->check);
+    if (tick <= check.tick || !check.held || !check.itemClip) return false;
+    const char* why = nullptr;
+    const auto now = idle_detail::hand(memory, player, check, tick, resolve, why);
+    return now && idle_detail::advanced(check, now->check) &&
+        now->check.itemClip->counter == check.itemClip->counter &&
+        std::all_of(now->clocks.begin(), now->clocks.end(), [](const auto& c) { return c.before == c.after; });
 }
 }

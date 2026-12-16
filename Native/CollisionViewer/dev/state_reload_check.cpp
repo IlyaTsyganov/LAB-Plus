@@ -817,6 +817,50 @@ static void checkTraversal(const Path& root, Loader& loader, const Ticket& one, 
     check(Transfer::restore(restored, data, length) && restored.get(1) && restored.get(1)->traversal &&
         restored.get(1)->traversal->approach && restored.get(1)->traversal->approach->velocity.y == 5.25f &&
         restored.get(1)->traversal->approach->forward, "v24 rollback lost approach");
+    if (two.revision < 276) return;
+    auto& aligned = player.traversal->aligned.emplace();
+    aligned.spawn = 188;
+    aligned.synced = 1;
+    aligned.alias = UINT16_MAX;
+    aligned.start = player.tick - 1;
+    for (uint32_t i = 0; i < 8; ++i) {
+        aligned.leaves.push_back({8 + i, "cycle", aligned.start, 999960, i ? 0.f : 1.f, {1, 1, 1},
+            -1, 1.5f, 0, 6, 30, 0, 1});
+    }
+    check(slots.store(10, player) && Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 25,
+        "an earlier approach hid the aligned channel");
+    const std::vector<unsigned char> channel(data, data + length);
+    check(!resolve(two).copyIn(data, length - 1) && resolve(two).copyOut(data, maxTransferBytes, &length) &&
+        length == withEntry.size() && std::memcmp(data, withEntry.data(), length) == 0,
+        "truncated v25 displaced active slots");
+    check(resolve(two).copyIn(channel.data(), static_cast<uint32_t>(channel.size())), "v25 import failed");
+    checkGalleryRollback(root, loader, one, two, 276, 51, channel, data, length);
+    PlayerStateSession resumed;
+    check(Transfer::restore(resumed, data, length) && resumed.get(1) && resumed.get(1)->traversal &&
+        resumed.get(1)->traversal->approach && resumed.get(10) && resumed.get(10)->traversal &&
+        resumed.get(10)->traversal->aligned && resumed.get(10)->traversal->aligned->leaves.size() == 8 &&
+        resumed.get(10)->traversal->aligned->leaves.back().weight == 0, "v25 lost an inactive clock");
+    if (two.revision < 278) return;
+    auto& wall = *player.traversal;
+    wall.phases[Ledge].reset();
+    wall.phases[Climb] = Phase{6, 6, 6, -1};
+    wall.climb.attached = player.tick - 1;
+    auto& origin = wall.contact.emplace();
+    origin.found = player.tick - 2;
+    origin.angles.x = -12.5f;
+    origin.forward = 1.f;
+    check(slots.store(10, player) && Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 26,
+        "an earlier approach hid the contact");
+    const std::vector<unsigned char> attached(data, data + length);
+    check(!resolve(two).copyIn(data, length - 1) && resolve(two).copyOut(data, maxTransferBytes, &length) &&
+        length == channel.size() && std::memcmp(data, channel.data(), length) == 0,
+        "truncated v26 displaced active slots");
+    check(resolve(two).copyIn(attached.data(), static_cast<uint32_t>(attached.size())), "v26 import failed");
+    checkGalleryRollback(root, loader, one, two, 278, 53, attached, data, length);
+    PlayerStateSession contact;
+    check(Transfer::restore(contact, data, length) && contact.get(10) && contact.get(10)->traversal &&
+        contact.get(10)->traversal->contact && contact.get(10)->traversal->contact->angles.x == -12.5f &&
+        contact.get(10)->traversal->contact->found == player.tick - 2, "v26 lost contact");
 }
 
 int wmain(int argc, wchar_t** argv) {

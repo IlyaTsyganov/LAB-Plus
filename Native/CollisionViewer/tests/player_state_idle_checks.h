@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../src/player_state_idle.h"
+#include "../src/player_state_idle_apply.h"
 #include "../src/player_state_blade.h"
 #include <cstdint>
 #include <cstring>
@@ -168,6 +168,8 @@ void handChecks(Expect expect) {
     m.put(models, root);
     m.put(root + 0x10, leaf);
     m.put(root + 0x18, spare);
+    m.put(root + 0x28, int64_t{-1});
+    m.put(root + 0x30, int64_t{-1});
     m.put(models + 3 * 128, itemLeaf);
     auto pose = [&](int64_t tick, int64_t age, float frame) {
         m.web(web, models, 4, 148, tick, age);
@@ -186,6 +188,7 @@ void handChecks(Expect expect) {
     constexpr uintptr_t weapon = 0x30000, mod = weapon + 0x3310 + 984, c = weapon + 0x3140;
     constexpr uintptr_t values = 0x35000, destroyer = 0x36000;
     m.put(weapon + 0x38, inventory);
+    m.put(weapon + 0xb0, player);
     m.put(mod + 8, destroyer);
     m.put(mod + 0xc0, int64_t{1999920});
     m.put(mod + 0x178, int64_t{-1});
@@ -206,7 +209,7 @@ void handChecks(Expect expect) {
     m.put(values, 800.667f);
     m.put(values + 4, 16.6667f);
     auto blade = [&](bool mutate = false) {
-        return sampleBlade(m, player, weapon, *saved, [&](uintptr_t resource) {
+        return sampleBlade(m, player, weapon, *saved, [&](uintptr_t resource) -> std::string {
             if (resource == inventory) return "weapon/player/gauss_rifle";
             if (resource == destroyer) return "weapon/player/gauss_rifle_destroyer";
             if (mutate) m.put(values, 200.f);
@@ -242,6 +245,99 @@ void handChecks(Expect expect) {
     expect(handIdleAdvanced(m, player, expected->check, now + 40000, resolve), "both models advanced");
     m.put(spare + 0x28, now - 400000);
     expect(!handIdleAdvanced(m, player, expected->check, now + 40000, resolve), "mixed clocks rejected");
+
+    // A scene exit can bind both models one step after the web. In the
+    // source pose the already bound item may predate the current hands loop.
+    auto separated = [&](int64_t tick, int64_t webAge, int64_t primaryAge, int64_t itemAge) {
+        const auto primaryFrame = float(idle_detail::frame(primaryAge, 23, 30));
+        pose(tick, webAge, primaryFrame);
+        m.leaf(leaf, tick - primaryAge, 23, primaryFrame);
+        m.leaf(spare, tick - primaryAge, 121, float(idle_detail::frame(primaryAge, 121, 30)), 0.f);
+        m.leaf(itemLeaf, tick - itemAge, 23, float(idle_detail::frame(itemAge, 23, 30)));
+        m.put(leaf + 0x1e, uint8_t{13});
+        m.put(itemLeaf + 0x1e, uint8_t{80});
+    };
+    separated(source, 304032, 300000, 928000);
+    m.put(leaf + 0x1e, uint8_t{12});
+    m.put(itemLeaf + 0x1e, uint8_t{79});
+    auto independent = sampleHandPhase(m, player, source);
+    independent->clips = sampleHandClips(m, player, source, resolve);
+    independent->itemClips = idle_detail::sampleItemClips(m, player, *independent, resolve);
+    separated(now, 25022, 20990, 20990);
+    constexpr int64_t delay = 4000, applied = now - delay, next = now + 40000;
+    auto seek = [&] { return planHandIdle(m, player, *independent, now, resolve, applied); };
+    const auto clocks = seek();
+    expect(clocks && clocks->clocks.size() == 4 && clocks->itemBegin == 3 &&
+        clocks->check.start == applied - 304032 && clocks->check.clip.start == applied - 300000 &&
+        clocks->check.itemClip && clocks->check.itemClip->start == applied - 928000 &&
+        clocks->check.clip.counter == 13 && clocks->check.itemClip->counter == 80,
+        "an ordinary pose preserves each age and keeps the new graph counters");
+    auto missing = *independent;
+    missing.itemClips.reset();
+    expect(!planHandIdle(m, player, missing, now, resolve), "independent item time cannot be guessed");
+    auto other = *independent;
+    other.itemClips->leaves.front().name = "unrelated/destroyer_charge_idle.md6anim";
+    expect(!planHandIdle(m, player, other, now, resolve), "a matching item suffix is insufficient");
+    auto changed = [&](uintptr_t resource) {
+        if (resource == itemLeaf + 0x100) m.put(weapon + 0xb0, player + 8);
+        return resolve(resource);
+    };
+    expect(!planHandIdle(m, player, *independent, now, changed), "owner changed while resolving the item");
+    expect(!seek(), "inventory item belongs to another player");
+    m.put(weapon + 0xb0, player);
+    m.put(weapon + 0x38, decl);
+    expect(!seek(), "the visible declaration must match the held inventory item");
+    m.put(weapon + 0x38, inventory);
+    m.put(web + 0x502, int16_t{5});
+    expect(!seek(), "pending transition still owns the live node");
+    m.put(web + 0x502, int16_t{-1});
+    m.put(item + 0x80 + 0x178, 1);
+    expect(!seek(), "tracked item event blocks both clocks");
+    m.put(item + 0x80 + 0x178, 0);
+    m.put(root + 0x28, now);
+    expect(!seek(), "an overridden branch does not run on the sampled clock");
+    m.put(root + 0x28, int64_t{-1});
+    m.leaf(spare, now - 850000, 1, -1.f, 0.f);
+    auto muted = seek();
+    expect(muted && muted->clocks.size() == 3 && muted->clocks[2].address == itemLeaf + 0x28,
+        "an unevaluated default is checked but never written");
+    m.put(decl + 0x298, info + 0x100);
+    m.put(decl + 0x2a0, 1);
+    m.put(info + 0x100, spare + 0x300);
+    expect(!seek(), "even a muted default cannot carry a marker");
+    m.put(decl + 0x2a0, 0);
+    separated(now, 25022, 20990, 20990);
+    auto matches = [&](uintptr_t address, int64_t expectedTime) {
+        int64_t actual = 0;
+        return m.get(address, actual) && actual == expectedTime;
+    };
+    bool rejectItem = true;
+    auto exchange = [&](uintptr_t address, int64_t before, int64_t after) {
+        if ((rejectItem && address == itemLeaf + 0x28) || !matches(address, before)) return false;
+        m.put(address, after);
+        return true;
+    };
+    const auto before = m.bytes;
+    expect(applyIdleClocks(*clocks, matches, exchange) == WriteResult::RolledBack && before == m.bytes,
+        "an item conflict rolls back the web and all primary clocks");
+    rejectItem = false;
+    auto mixed = *clocks;
+    mixed.clocks[2].after = mixed.check.start;
+    expect(applyIdleClocks(mixed, matches, exchange) == WriteResult::Refused && before == m.bytes,
+        "never split a primary clock group");
+    expect(applyIdleClocks(*clocks, matches, exchange) == WriteResult::Confirmed &&
+        matches(web + 0x600, applied - 304032) && matches(leaf + 0x28, applied - 300000) &&
+        matches(spare + 0x28, applied - 300000) && matches(itemLeaf + 0x28, applied - 928000),
+        "three independent starts applied together");
+    constexpr auto elapsed = next - applied;
+    separated(next, 304032 + elapsed, 300000 + elapsed, 928000 + elapsed);
+    auto confirmed = [&] { return handIdleAdvanced(m, player, clocks->check, next, resolve); };
+    expect(confirmed(), "all independent clocks advance on the next step");
+    m.put(itemLeaf + 0x28, applied - 928001);
+    expect(!confirmed(), "an item clock mismatch within the same frame is visible");
+    m.put(itemLeaf + 0x28, applied - 928000);
+    m.put(itemLeaf + 0x1e, uint8_t{81});
+    expect(!confirmed(), "a reinitialized item cannot verify the prior binding");
 }
 }
 

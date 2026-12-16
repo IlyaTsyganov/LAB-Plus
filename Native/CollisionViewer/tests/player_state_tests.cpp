@@ -18,6 +18,8 @@
 #include "player_state_sync_cancel_checks.h"
 #include "player_state_population_checks.h"
 #include "player_state_traversal_checks.h"
+#include "player_state_traversal_aligned_checks.h"
+#include "player_state_traversal_pose_checks.h"
 #include "player_state_sync_start_checks.h"
 #include "player_state_sync_history_checks.h"
 #include "player_state_sync_transfer_checks.h"
@@ -1953,6 +1955,8 @@ int main() {
     syncCancelChecks();
     populationChecks();
     traversalChecks();
+    traversalAlignedChecks();
+    traversalPoseChecks();
     syncStartChecks();
     syncHistoryChecks();
     syncTransferChecks();

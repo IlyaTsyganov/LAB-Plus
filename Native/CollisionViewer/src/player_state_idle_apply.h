@@ -7,12 +7,22 @@ namespace player11 {
 // engine during rollback. CAS failures leave their own clock untouched.
 template<class Read, class Exchange>
 WriteResult applyIdleClocks(const IdlePlan& plan, Read matches, Exchange exchange) {
-    if (plan.clocks.size() < 2) return WriteResult::Refused;
-    for (const auto& c : plan.clocks) {
+    if (plan.clocks.size() < 2 || plan.clocks.front().after != plan.check.start) return WriteResult::Refused;
+    if (plan.check.held) {
+        if (!plan.check.itemClip || plan.itemBegin < 2 || plan.itemBegin >= plan.clocks.size() ||
+            plan.clocks[1].after != plan.check.clip.start ||
+            plan.clocks[plan.itemBegin].after != plan.check.itemClip->start) return WriteResult::Refused;
+    } else if (plan.itemBegin || plan.check.itemClip) return WriteResult::Refused;
+    for (size_t i = 0; i < plan.clocks.size(); ++i) {
+        const auto& c = plan.clocks[i];
+        const size_t group = !plan.itemBegin || !i ? 0 : (i < plan.itemBegin ? 1 : plan.itemBegin);
         if (!c.address || (c.address & 7) || c.before < 0 || c.before > plan.check.tick ||
-            c.before != plan.clocks.front().before || c.after != plan.check.start ||
+            c.before != plan.clocks[group].before || c.after != plan.clocks[group].after ||
             c.after < 0 || c.after > plan.check.tick || !matches(c.address, c.before))
             return WriteResult::Refused;
+        for (size_t j = 0; j < i; ++j) {
+            if (plan.clocks[j].address == c.address) return WriteResult::Refused;
+        }
     }
     size_t written = 0;
     for (const auto& c : plan.clocks) {

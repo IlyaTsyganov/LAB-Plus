@@ -232,7 +232,7 @@ Sample sample(const Memory& raw, uintptr_t player, int64_t tick, const GraphLook
     if (!memory.get(player + motion + 0x94, f.movement) || !memory.get(player + 0x7ad4, f.inhibit) ||
         !memory.get(player + 0x5be8, f.hideHands) || !memory.get(player + info + 0x60, f.ledgePlaying) ||
         !memory.get(player + info + 0x78, f.barPlaying) ||
-        (f.ledgePlaying && !memory.get(player + info + 0x70, f.ledgeStamp)) ||
+        ((f.ledgePlaying || f.phases[Ledge]) && !memory.get(player + info + 0x70, f.ledgeStamp)) ||
         (f.barPlaying && !memory.get(player + info + 0x98, f.barStamp)) ||
         !details(memory, lookup, player, f)) return {{}, "missing.fields"};
     f.body = sampleBody(raw, player, tick, lookup, resolve);

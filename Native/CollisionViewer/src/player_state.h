@@ -381,6 +381,7 @@ public:
         inspectedInventory = false;
         approaches = {};
         traversalInputs = 0;
+        resumeTraversal = {};
         enteringTraversal = false;
         traversalWait = {};
         checkSync = {};
@@ -475,6 +476,7 @@ public:
     player11::SyncWait syncWait;
     player11::population::Batch population;
     player11::traversal::History approaches;
+    player11::traversal::Resume resumeTraversal;
     unsigned traversalInputs = 0;
     bool enteringTraversal = false;
     player11::traversal::ReleaseWait traversalWait;
@@ -578,7 +580,7 @@ public:
     }
     bool observing() const {
 #if defined(LABPLUS_STATE_MODULE)
-        if (resumeAttack.slot || moduleEntry.slot || chargeEntry.slot || bindIdle.slot || windup.slot ||
+        if (resumeTraversal.slot || resumeAttack.slot || moduleEntry.slot || chargeEntry.slot || bindIdle.slot || windup.slot ||
             verifyBoundIdle || actorTrace.active() || playback.active()) return true;
 #endif
         return observeSlot != 0;
@@ -594,6 +596,7 @@ public:
         if (state.handPhase && state.handPhase->sampled != state.tick) return false;
         if (state.world && state.world->tick != state.tick) return false;
 #if defined(LABPLUS_STATE_MODULE)
+        if (resumeTraversal.slot == slot) resumeTraversal = {};
         if (resumeAttack.slot == slot) resumeAttack = {};
         if (actorTrace.slot == slot) actorTrace.begin(0, 0);
         if (slot == bindIdle.slot) bindIdle.reset();
@@ -633,6 +636,7 @@ public:
         input.clear("idle");
 #if defined(LABPLUS_STATE_MODULE)
         traversalInputs = 0;
+        resumeTraversal = {};
         enteringTraversal = false;
         traversalWait = {};
         approaches = {};
