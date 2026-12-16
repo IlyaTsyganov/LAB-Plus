@@ -30,6 +30,23 @@ inline void populationChecks() {
     check(pop::compare(dormant, now).changes.size() == 1, "a save after suspension keeps the absence");
     const auto wake = pop::compare(now, dormant);
     check(wake.changes.size() == 1 && wake.changes.front().enable, "resume a saved live actor");
+    {
+        auto both = dormant;
+        both.entities.front().think = 0;
+        both.details.front().flags = aiSuspended;
+        const auto& target = now.entities.front();
+        auto paired = now;
+        paired.details.front().flags = 0;
+        const auto cast = pop::scenePlan(&paired, both, target, 85);
+        check(cast.changes.size() == 2 && cast.changes[0].enable && cast.changes[1].enable &&
+            cast.changes[0].entity.id != cast.changes[1].entity.id, "scene should resume both original actors");
+        check(pop::scenePlan(nullptr, both, target, 85).changes.size() == 1 &&
+            pop::scenePlan(&now, both, target, 85).changes.size() == 2 &&
+            pop::scenePlan(&paired, both, target, 86).changes.empty(), "no duplicate or stale scene wake");
+        ++both.entities.front().generation;
+        check(pop::scenePlan(&paired, both, target, 85).changes.empty(),
+            "a replaced target cannot initiate changes to the world");
+    }
     auto checkConflict = [&](auto edit) {
         auto wrong = dormant;
         edit(wrong);

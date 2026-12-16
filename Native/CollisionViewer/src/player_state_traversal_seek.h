@@ -89,8 +89,10 @@ inline uint64_t activationAxis(const Frame& f, const std::optional<Phase>& phase
 inline bool clocksMatch(const Frame& a, const Frame& b, int64_t delta) {
     if (!pose_detail::bound(a, b) || !a.contact || !b.contact || !a.releaseKind() ||
         a.releaseKind() != b.releaseKind()) return false;
+    const auto equal = [](Vec3 x, Vec3 y) { return x.x == y.x && x.y == y.y && x.z == y.z; };
     if (a.phases[Ledge]) {
-        return a.ledge.serial + delta == b.ledge.serial && a.ledgeStamp + delta == b.ledgeStamp &&
+        return equal(a.ledge.destination, b.ledge.destination) && equal(a.ledge.align, b.ledge.align) &&
+            a.ledge.serial + delta == b.ledge.serial && a.ledgeStamp + delta == b.ledgeStamp &&
             a.ledge.seed == b.ledge.seed && a.contact->left == b.contact->left &&
             a.contact->right == b.contact->right;
     }
@@ -100,7 +102,7 @@ inline bool clocksMatch(const Frame& a, const Frame& b, int64_t delta) {
             pose_detail::nearPoint(a.contact->grab, b.contact->grab) && a.barPlaying == b.barPlaying &&
             (!a.barPlaying || a.barStamp + delta == b.barStamp);
     }
-    return a.climb.attached + delta == b.climb.attached &&
+    return equal(a.climb.anchor, b.climb.anchor) && a.climb.attached + delta == b.climb.attached &&
         (a.climb.moving < a.climb.attached || a.climb.moving + delta == b.climb.moving) &&
         (a.climb.animation < a.climb.attached || a.climb.animation + delta == b.climb.animation);
 }
@@ -112,10 +114,20 @@ inline bool appendController(WindupPlan& plan, const Frame& a, const Frame& b, u
         a.aligned->spawn != b.aligned->spawn || tick < source) return false;
     const auto delta = tick - source;
     const auto owner = player + owners[*a.releaseKind()].offset;
+    auto vector = [&](uintptr_t at, const Vec3& before, const Vec3& after) {
+        plan.add(at, before.x, after.x);
+        plan.add(at + 4, before.y, after.y);
+        plan.add(at + 8, before.z, after.z);
+    };
     if (a.phases[Ledge]) {
         if (a.ledge.serial != a.aligned->start || b.ledge.serial != b.aligned->start ||
             a.ledgePlaying != b.ledgePlaying || a.ledgeStamp != a.ledge.serial ||
             b.ledgeStamp != b.ledge.serial) return false;
+        // The second trace can land millimetres away on the same lip.
+        // bound() validated both anchors. Keep the final destination and
+        // the animation alignment in the same transaction as the clocks.
+        vector(owner + 0x4f0c, b.ledge.destination, a.ledge.destination);
+        vector(owner + 0x4ef4, b.ledge.align, a.ledge.align);
         plan.add(owner + 0x5280, b.ledge.serial, a.ledge.serial + delta);
         plan.add(player + info + 0x70, b.ledgeStamp, a.ledgeStamp + delta);
         plan.add(owner + 0x5268, b.contact->left, a.contact->left);
@@ -128,11 +140,6 @@ inline bool appendController(WindupPlan& plan, const Frame& a, const Frame& b, u
         plan.add(owner + 0x128, b.bar.serial, a.bar.serial + delta);
         plan.add(owner + 0xb0, b.bar.next, a.bar.next + delta);
         plan.add(owner + 0xe0, b.contact->wait, a.contact->wait + delta);
-        auto vector = [&](uintptr_t at, const Vec3& before, const Vec3& after) {
-            plan.add(at, before.x, after.x);
-            plan.add(at + 4, before.y, after.y);
-            plan.add(at + 8, before.z, after.z);
-        };
         vector(owner + 0x58, b.bar.velocity, a.bar.velocity);
         vector(owner + 0x118, b.contact->grab, a.contact->grab);
         if (a.barPlaying) plan.add(player + info + 0x98, b.barStamp, a.barStamp + delta);
@@ -140,6 +147,11 @@ inline bool appendController(WindupPlan& plan, const Frame& a, const Frame& b, u
         if (a.climb.anim != b.climb.anim || a.climb.attached <= 0 || b.climb.attached <= 0 ||
             a.climb.attached > source || b.climb.attached > tick ||
             !pose_detail::nearPoint(a.climb.direction, b.climb.direction)) return false;
+        // The wall anchor is constant across the movement cycle. The view
+        // advances during motion, so only align it for a stationary grip.
+        vector(owner + 0x1434, b.climb.anchor, a.climb.anchor);
+        if (a.phases[Climb]->state == 3 && pose_detail::nearPoint(a.climb.view, b.climb.view))
+            vector(owner + 0x136c, b.climb.view, a.climb.view);
         plan.add(owner + 0x12c0, b.climb.attached, a.climb.attached + delta);
         if (a.climb.moving >= a.climb.attached && b.climb.moving >= b.climb.attached)
             plan.add(owner + 0x12d0, b.climb.moving, a.climb.moving + delta);

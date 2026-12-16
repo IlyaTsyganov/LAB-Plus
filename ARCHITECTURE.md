@@ -377,6 +377,33 @@ The loss report compares the controlling state, attachment, clock, motion
 and body separately from the hands. Unevaluated body clocks are diagnostic
 only. See the [campaign checks](docs/save-states-traversal-11.ru.md).
 
+An existing attachment can be rewound in place. The controller, aligned
+channel, eligible hand tracks, item deadlines and ledge anchors share one
+checked edit plan. Both halves of a linear hands blend must have compatible
+routes, weights and event histories. A new handler keeps its own generation
+counters. A stationary ledge or bar can also require a small position
+correction after a new trace. That engine call has its own identity checks
+and readback. An uncertain result blocks further writes for the session.
+
+A stationary wall grip uses the same position check. Movement during a climb
+is measured against continued play without input. The original disconnect
+timestamp can survive a rapid intermediate request in the same session.
+A manual release invalidates the match. A single retry can re-establish an
+unattended falling approach while the original wall search remains active.
+
+A change between two active paired scenes first checks the target without
+mutating either actor. The release must be observed before another native
+controller can own the player. A different living target must still have
+its original identity. These transitions do not recreate deleted actors.
+Scene slots can now carry the same world census, actor graphs and pending
+event metadata as regular saves. The event check accounts for time since the
+seek and object generation. Event arguments and the actual queue remain
+outside the restore path. The data does not authorize creating actors or
+replaying callbacks.
+
+Independent observations at steps 1 and 10 use the actual seek tick. An
+overlapping request supersedes the remaining observations.
+
 ### Save-state observations on retail 1.1
 
 Only the development module schedules a read-only control after capture and a

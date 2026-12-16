@@ -98,6 +98,20 @@ void eventQueueChecks(Expect expect) {
     now.entries.push_back({9, 200, 2, 302, 1});
     expect(player11::compareEvents(*saved, now) ==
         "missing=1 added=1 changed=1 timing=1 unboundPairs=0", "separate queue changes from elapsed time");
+    {
+        auto after = image.world;
+        after.tick += 500;
+        auto progressed = *saved;
+        for (auto& event : progressed.entries) event.remaining -= 50;
+        const auto anchor = after.tick - 50;
+        expect(player11::compareEvents(*saved, progressed, &image.world, &after, anchor) ==
+            "missing=0 added=0 changed=0 timing=0 unboundPairs=1", "advance from the seek tick");
+        ++after.entities.front().generation;
+        expect(player11::compareEvents(*saved, progressed, &image.world, &after, anchor) ==
+            "missing=0 added=0 changed=2 timing=0 unboundPairs=1", "detect a replaced receiver");
+        expect(player11::compareEvents(*saved, progressed, &image.world, &after, after.tick + 1) ==
+            "unavailable", "reject a future seek tick");
+    }
     now.entries.back().serial = now.entries.front().serial;
     expect(!now.valid(image.world), "a serial cannot identify two calls");
     now = *saved;

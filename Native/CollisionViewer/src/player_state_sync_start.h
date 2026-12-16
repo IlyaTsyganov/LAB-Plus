@@ -13,14 +13,18 @@ constexpr uint32_t aiMelee = 0x4bb0 + 0x200;
 // A fresh graph delivers its frame-zero bindings itself. Later calls must
 // have complete recorded histories and an independently recognized type.
 template<class Recognized>
-bool canStart(const SyncFrame& saved, Recognized recognized) {
+bool canStart(const SyncFrame& saved, Recognized recognized, int* blockedMarker = nullptr) {
+    if (blockedMarker) *blockedMarker = -1;
     if (!saved.valid() || !saved.entry || !(saved.bindings & 2) ||
         !sync_cancel::target(saved.scene) || !(saved.health[3] > 0) || saved.health[2] != saved.health[3])
         return false;
     for (size_t i = 0; i < saved.window.markers.size(); ++i) {
         const auto& marker = saved.window.markers[i];
         if (!saved.window.passed(i) || marker.frame == 0) continue;
-        if (!saved.track(marker.leaf) || !recognized(marker.number)) return false;
+        if (!saved.track(marker.leaf) || !recognized(marker.number)) {
+            if (blockedMarker) *blockedMarker = static_cast<int>(i);
+            return false;
+        }
     }
     return true;
 }
@@ -30,6 +34,24 @@ inline bool forwardOnly(const SyncFrame& desired, const SyncFrame& live) {
     for (size_t i = 0; i < desired.window.markers.size(); ++i)
         if (!desired.window.passed(i) && live.window.passed(i)) return false;
     return true;
+}
+
+// Do not turn a failed seek (e.g. a forbidden marker) into a restart.
+// The engine must have created a different interaction since the save.
+inline bool differentInteraction(const SyncFrame& saved, const SyncScene& active) {
+    const auto& scene = saved.scene;
+    const auto* wanted = sync_cancel::target(scene);
+    const auto* outgoing = sync_cancel::target(active);
+    auto livingRole = [](const SyncMember* role, const SyncMember& controller) {
+        return role && role->entity.id && (role->entity.pool == 0 || role->entity.pool == 2) &&
+            role->spawned >= 0 && role->spawned <= controller.spawned;
+    };
+    if (!saved.entry || !saved.valid() || !scene.player.same(active.player) ||
+        !active.controller.entity.id || scene.controller.entity.id == active.controller.entity.id ||
+        active.controller.spawned <= scene.tick || active.controller.spawned > active.tick ||
+        !livingRole(wanted, scene.controller) || !livingRole(outgoing, active.controller)) return false;
+    if (wanted->entity.id != outgoing->entity.id) return true;
+    return wanted->same(*outgoing) && !active.animation.empty() && scene.animation != active.animation;
 }
 
 // Steam 1.1. The executor consumes this value prefix synchronously. Its
@@ -178,29 +200,39 @@ bool actorAvailable(const Memory& memory, uintptr_t actor) {
         memory.get(actor + aiMelee + 0x380, owner) && !owner;
 }
 
+// A read-only check can run while the old scene owns the player. It
+// cannot construct a request. Submission resolves the declaration again
+// under the idle player and actor guards on the new game tick.
+template<class Memory, class Text>
+uintptr_t declaration(const Memory& memory, uintptr_t actor, const SyncEntry& entry, Text text) {
+    if (!entry.valid() || !event_detail::readableRange(actor, 0x58a8)) return 0;
+    const auto list = actor + aiMelee + 0x608;
+    int count = 0, capacity = 0;
+    uintptr_t rows = 0, match = 0;
+    if (!memory.get(list + 8, count) || count < 1 || count > 512 ||
+        !memory.get(list + 12, capacity) || capacity < count || capacity > 2048 ||
+        !memory.get(list, rows) || !event_detail::readableRange(rows, 8 * count)) return 0;
+    for (int i = 0; i < count; ++i) {
+        uintptr_t decl = 0;
+        if (!memory.get(rows + 8 * i, decl) || !event_detail::readableRange(decl, 0x1d8)) return 0;
+        const auto name = atom(memory, decl + 8, text);
+        if (!SyncEntry::name(name)) return 0;
+        if (name != entry.interaction) continue;
+        if (match || !singleVariant(memory, decl, entry, text)) return 0;
+        match = decl;
+    }
+    return match;
+}
+
 template<class Memory, class Text>
 std::optional<Request> prepare(const Memory& raw, uintptr_t player, uintptr_t actor,
     const SyncEntry& entry, Text text) {
     if (!entry.valid() || !event_detail::readableRange(actor, 0x58a8) ||
         !event_detail::readableRange(player, 0x7750)) return {};
     StateObservation<Memory> memory{raw, {}};
-    const auto list = actor + aiMelee + 0x608;
-    int count = 0, capacity = 0;
-    uintptr_t rows = 0;
-    if (!idle(memory, player + melee) || !actorAvailable(memory, actor) ||
-        !memory.get(list + 8, count) || count < 1 || count > 512 ||
-        !memory.get(list + 12, capacity) || capacity < count || capacity > 2048 ||
-        !memory.get(list, rows) || !event_detail::readableRange(rows, 8 * count)) return {};
+    if (!idle(memory, player + melee) || !actorAvailable(memory, actor)) return {};
     Request request;
-    for (int i = 0; i < count; ++i) {
-        uintptr_t decl = 0;
-        if (!memory.get(rows + 8 * i, decl) || !event_detail::readableRange(decl, 0x1d8)) return {};
-        const auto name = atom(memory, decl + 8, text);
-        if (!SyncEntry::name(name)) return {};
-        if (name != entry.interaction) continue;
-        if (request.declaration || !singleVariant(memory, decl, entry, text)) return {};
-        request.declaration = decl;
-    }
+    request.declaration = declaration(memory, actor, entry, text);
     if (!request.declaration || !memory.unchanged()) return {};
     request.priority = entry.priority;
     request.transform = entry.transform;

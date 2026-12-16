@@ -403,6 +403,16 @@ class Transfer {
             field(complete);
             if (!valid || (complete && !leaves(f.handTree))) return false;
         }
+        if (schema >= 28) {
+            bool mix = bool(f.handBlend);
+            field(mix);
+            if (!valid) return false;
+            if (mix) {
+                if (input) f.handBlend.emplace();
+                auto& b = *f.handBlend;
+                fields(b.previousStart, b.alpha, b.rate, b.declaration);
+            }
+        }
         bool body = bool(f.body);
         field(body);
         if (!valid || !body) return valid;
@@ -421,11 +431,16 @@ class Transfer {
         fields(life.level.map, life.level.world, life.level.name, life.player, life.record, life.user,
             life.id, life.generation, life.respawns, life.spawned, life.campaignSlot);
         if (schema >= 20) {
-            // Scene slots have no independent player/world payload.
+            // Older scene slots end at the last scene field. From v29 the
+            // optional world uses the same codec as an ordinary slot.
             bool scene = s.sync.has_value();
             field(scene);
             if (!valid) return false;
-            if (scene) return syncFrame(s, schema);
+            if (scene) {
+                if (!syncFrame(s, schema)) return false;
+                if (schema >= 29 && (!world(s) || !actors(s) || !timeline(s))) return false;
+                return valid && s.valid();
+            }
         }
         fields(s.tick, s.origin, s.angles, s.velocity, s.nonPushed, s.relativeVelocity, s.acceleration,
             s.previousVelocity, s.previousRelative, s.previousNonPushed, s.playerPrevious);
@@ -574,17 +589,19 @@ public:
             const auto* slot = session.get(index);
             if (!slot) continue;
             if (slot->traversal) {
-                if (!slot->traversal->handTree.empty()) {
-                    schema = 27;
-                    break;
-                }
-                if (slot->traversal->contact) schema = 26;
+                if (slot->traversal->handBlend && schema < 28) schema = 28;
+                if (!slot->traversal->handTree.empty() && schema < 27) schema = 27;
+                if (slot->traversal->contact && schema < 26) schema = 26;
                 if (slot->traversal->aligned && schema < 25) schema = 25;
                 if (slot->traversal->approach && schema < 24) schema = 24;
                 else if (schema < 23) schema = 23;
                 continue;
             }
             if (slot->sync) {
+                if (slot->world) {
+                    schema = 29;
+                    break;
+                }
                 if (slot->sync->entry && schema < 22) schema = 22;
                 if (!slot->sync->tracks.empty() && schema < 21) schema = 21;
                 if (schema < 20) schema = 20;
@@ -632,7 +649,7 @@ public:
         uint32_t schema = 0;
         bool blocked = false;
         transfer.fields(schema, blocked);
-        if (!transfer.valid || (schema < 1 || schema > 27)) return false;
+        if (!transfer.valid || (schema < 1 || schema > 29)) return false;
         std::array<std::optional<PlayerState>, 10> slots{};
         const PlayerLifetime* owner = nullptr;
         for (auto& state : slots) {

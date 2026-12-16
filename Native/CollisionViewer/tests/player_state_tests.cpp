@@ -21,6 +21,7 @@
 #include "player_state_traversal_aligned_checks.h"
 #include "player_state_traversal_pose_checks.h"
 #include "player_state_sync_start_checks.h"
+#include "player_state_sync_traversal_checks.h"
 #include "player_state_sync_history_checks.h"
 #include "player_state_sync_transfer_checks.h"
 #include "player_state_graph_tail_checks.h"
@@ -1958,6 +1959,7 @@ int main() {
     traversalAlignedChecks();
     traversalPoseChecks();
     syncStartChecks();
+    syncTraversalChecks();
     syncHistoryChecks();
     syncTransferChecks();
     graphTailChecks(expect);

@@ -133,4 +133,29 @@ inline Plan compare(const WorldFrame& saved, const WorldFrame& now) {
     }
     return result;
 }
+
+// A scene can capture an active actor with the temporary flags of a paired
+// interaction. Only the exact living target may use the explicit wake path.
+// Other actors follow ordinary membership rules, never scene-specific rules.
+inline Plan scenePlan(const WorldFrame* saved, const WorldFrame& now,
+    const WorldObject& wanted, int64_t spawned) {
+    const auto* row = WorldRows(now).find(wanted);
+    const auto* current = row ? detail(now, row->index) : nullptr;
+    if (!current || current->time != spawned || !supported(*row, *current, now.tick)) return {};
+    Plan plan;
+    if (saved && saved->tick >= spawned && saved->tick <= now.tick) {
+        const auto* original = WorldRows(*saved).find(wanted);
+        const auto* actor = original ? detail(*saved, original->index) : nullptr;
+        if (actor && actor->kind == WorldKind::Actor && !actor->state && actor->health > 0 &&
+            actor->time == spawned && actor->flags != aiSuspended) {
+            plan = compare(*saved, now);
+            if (plan.conflict) plan.changes.clear();
+        }
+    }
+    if (current->flags == aiSuspended &&
+        std::none_of(plan.changes.begin(), plan.changes.end(),
+            [&](const Change& change) { return change.entity.id == row->id; }))
+        plan.changes.push_back({*row, spawned, true});
+    return plan;
+}
 }

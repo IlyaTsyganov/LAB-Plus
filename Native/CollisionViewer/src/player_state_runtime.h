@@ -23,8 +23,11 @@
 #include "player_state_sync_history.h"
 #include "player_state_sync_reentry.h"
 #include "player_state_sync_start.h"
+#include "player_state_sync_traversal.h"
 #include "player_state_population_live.h"
 #include "player_state_traversal_entry.h"
+#include "player_state_traversal_motion.h"
+#include "player_state_traversal_blend.h"
 #include "player_state_sync_drops.h"
 #include "player_state_graph_tail.h"
 #include "player_state_loop.h"
@@ -2707,13 +2710,15 @@ static bool callTraversal(uintptr_t entry, uintptr_t owner, int duration = 0) {
     }
 }
 
+template<class InspectSync>
 static WriteResult releaseTraversal(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
-    const PlayerState& saved, int64_t tick, const PlayerStateServices& services) {
+    const PlayerState& saved, int64_t tick, const PlayerStateServices& services, InspectSync inspectSync) {
     using namespace traversal;
     PlayerState current;
     LiveResources live;
     if (!capture(memory, base, lookup, current, live, false, true).empty() ||
-        !saved.compatible(current) || !current.traversal || current.tick != tick || live.dashActive)
+        !current.traversal || current.tick != tick || live.dashActive ||
+        (!saved.sync && !saved.compatible(current)))
         return WriteResult::Refused;
     const auto& f = *current.traversal;
     const auto player = current.life.player;
@@ -2739,8 +2744,10 @@ static WriteResult releaseTraversal(const WallMemory& memory, uintptr_t base, co
         code(0x169d660, 0x322, 0x5314e21c68048814ull)) entry = base + 0x169d5e0;
     if (*kind == Bar && same(owner, base + 0x297b630) &&
         code(0x1685a70, 0x63, 0x3227380fccda1d95ull)) entry = base + 0x1685a70;
+    if (!entry || (saved.sync && !sync_traversal::canRelease(saved, current, inspectSync)))
+        return WriteResult::Refused;
     const auto now = readGameTimerClock(memory, base, kProfile11, current.life.level, flame);
-    if (!entry || !now.valid || now.ticks != tick || !services.idle() || !inputForeground() ||
+    if (!now.valid || now.ticks != tick || !services.idle() || !inputForeground() ||
         playerMotion(memory, player, 6) != PlayerMotion::Normal || !samePlayer(memory, base, current.life))
         return WriteResult::Refused;
     return callTraversal(entry, owner) ? WriteResult::Confirmed : WriteResult::Uncertain;
@@ -2780,25 +2787,44 @@ static bool autoAttachWall(const WallMemory& memory, uintptr_t base, const Graph
     return false;
 }
 
-// A bar remembers the last trigger even after its controller has stopped.
-// Expire only this trigger's pending wait, on the same player, after placement.
-static void allowBarContact(const WallMemory& memory, const GraphLookup& lookup, uintptr_t player,
+// After placement the next physics step must be able to acquire the
+// saved contact. A cooldown left behind by a later exit belongs to the
+// discarded timeline. Match the dormant owner and attachment first.
+static void allowContact(const WallMemory& memory, const GraphLookup& lookup, uintptr_t player,
     const traversal::Frame& f, int64_t tick) {
     using namespace traversal;
-    const auto& spec = owners[Bar];
-    const auto owner = player + spec.offset;
-    uintptr_t machine = 0;
-    uint32_t trigger = 0;
-    int state = -1;
-    int64_t until = 0, serial = 0;
+    const auto kind = f.releaseKind();
     std::optional<Phase> active;
-    if (layout(lookup) && phase(memory, player, Bar, active) && !active &&
-        hudField(lookup, spec.type, "lastUsedMonkeyBarWaitTime", timeType, 0xe0, 8) &&
-        memory.get(owner + spec.state, machine) && machine && memory.get(machine + 12, state) && state == 1 &&
-        memory.get(owner + 0xe8, trigger) && trigger == f.bar.trigger && trigger &&
-        memory.get(owner + 0x128, serial) && serial > 0 && serial <= tick &&
-        memory.get(owner + 0xe0, until) && until > tick && until - serial <= 2000000 &&
-        writableScalar(owner + 0xe0, 8)) exchangeGameClock(owner + 0xe0, until, tick - 1);
+    if (!kind || (*kind != Bar && *kind != Ledge) || !layout(lookup) ||
+        !phase(memory, player, *kind, active) || active) return;
+    const auto& spec = owners[*kind];
+    const auto owner = player + spec.offset;
+    int64_t until = 0, since = 0;
+    uintptr_t deadline = 0;
+    if (*kind == Bar) {
+        uintptr_t machine = 0;
+        uint32_t trigger = 0;
+        int state = -1;
+        if (!hudField(lookup, spec.type, "lastUsedMonkeyBarWaitTime", timeType, 0xe0, 8) ||
+            !hudField(lookup, spec.type, "uniqueTimeStamp", timeType, 0x128, 8) ||
+            !hudField(lookup, spec.type, "lastUsedMonkeyBar",
+                "idManagedClassPtr < idTrigger_GorillaBar >", 0xe8, 32) ||
+            !memory.get(owner + spec.state, machine) || !machine || !memory.get(machine + 12, state) || state != 1 ||
+            !memory.get(owner + 0xe8, trigger) || !trigger || trigger != f.bar.trigger ||
+            !memory.get(owner + 0x128, since)) return;
+        deadline = owner + 0xe0;
+    } else {
+        Vec3 destination{}, align{};
+        if (!hudField(lookup, spec.type, "canGrabTime", timeType, 0x4ea0, 8) ||
+            !hudField(lookup, spec.type, "grabEndTime", timeType, 0x4eb8, 8) ||
+            !hudField(lookup, spec.type, "worldOriginDestination", "idVec3", 0x4f0c, 12) ||
+            !hudField(lookup, spec.type, "bodyAlignPos", "idVec3", 0x4ef4, 12) ||
+            !point(memory, owner + 0x4f0c, destination) || !point(memory, owner + 0x4ef4, align) ||
+            !matchingLedge(f, destination, align) || !memory.get(owner + 0x4eb8, since)) return;
+        deadline = owner + 0x4ea0;
+    }
+    if (memory.get(deadline, until) && pendingContact(since, until, tick) &&
+        writableScalar(deadline, 8)) exchangeGameClock(deadline, until, tick - 1);
 }
 
 static void advanceContact(PlayerStateSession& session) {
@@ -2831,17 +2857,53 @@ static void advanceContact(PlayerStateSession& session) {
     if (q.pulse) ++q.impulses;
 }
 
+static bool readTraversalItem(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& saved, PlayerState& live, LiveAction& item) {
+    if (saved.actionDeadlines) {
+        if (readAction(memory, base, lookup, live.life.player, saved.actionDeadlines->token, item))
+            return false;
+        live.actionDeadlines = item.deadlines(memory, lookup, live.tick);
+    }
+    return traversal::sameEquipment(saved, live);
+}
+
+// Independent readback. The placement step may precede the seek by several
+// ticks, so the four deadlines must match the latter anchor.
+static const char* observedActionClocks(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& saved, int64_t anchor, int64_t tick) {
+    if (!saved.actionDeadlines) return "absent";
+    auto expected = *saved.actionDeadlines;
+    if (anchor < saved.tick || tick < anchor || !expected.valid(saved.tick)) return "invalid";
+    expected.rebase([&](int64_t& value) { if (value > 0) value += anchor - saved.tick; });
+    LiveAction item;
+    if (readAction(memory, base, lookup, saved.life.player, expected.token, item)) return "missing";
+    const auto now = item.deadlines(memory, lookup, tick);
+    if (!now || !now->sameItem(expected) || !item.bound(memory)) return "changed";
+    const bool match = traversal::actionClocksMatch(memory, item.address, expected, tick);
+    if (!item.bound(memory)) return "changed";
+    return match ? "match" : "drift";
+}
+
 static WriteResult commitTraversal(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
-    const PlayerState& live, const WindupPlan& plan, const PlayerStateServices& services) {
+    const PlayerState& live, const WindupPlan& plan, const PlayerStateServices& services,
+    const LiveAction* item = nullptr) {
     const auto now = readGameTimerClock(memory, base, kProfile11, live.life.level, flame);
     const auto player = live.life.player;
     if (!now.valid || now.ticks != live.tick || !samePlayer(memory, base, live.life) || !services.idle() ||
         !inputForeground() || playerMotion(memory, player, 6) != PlayerMotion::Normal || !live.traversal ||
         !traversal::pose_detail::current(memory, lookup, player, *live.traversal)) return WriteResult::Refused;
+    const auto bound = [&] { return !live.actionDeadlines || (item && item->bound(memory)); };
+    if (live.actionDeadlines && (!bound() || !traversal::actionClocksMatch(memory, item->address,
+        *live.actionDeadlines, live.tick) || !bound())) return WriteResult::Refused;
+    // A validated load of the already current tick needs no exchanges.
+    if (plan.edits.empty()) return WriteResult::Confirmed;
     return applyWindup<128>(plan, [&](const WindupEdit& edit, int64_t expected) {
         int64_t value = 0;
-        return writableScalar(edit.at, edit.width) && memory.read(edit.at, &value, edit.width) && value == expected;
-    }, exchangeWindup);
+        return bound() && writableScalar(edit.at, edit.width) &&
+            memory.read(edit.at, &value, edit.width) && value == expected;
+    }, [&](const WindupEdit& edit, int64_t before, int64_t after) {
+        return bound() && exchangeWindup(edit, before, after);
+    });
 }
 
 // Retain the current owner only if no placement, ability change, equipment
@@ -2868,15 +2930,29 @@ static WriteResult seekBoundTraversal(const WallMemory& memory, uintptr_t base, 
     if (!plan.ready || !appendController(plan, *saved.traversal, b, player, saved.tick, tick))
         return WriteResult::Refused;
     captureHands(memory, base, lookup, live);
-    if (!sameEquipment(saved, live)) return WriteResult::Refused;
+    LiveAction item;
+    if (!readTraversalItem(memory, base, lookup, saved, live, item)) return WriteResult::Refused;
     const auto pose = planPose(memory, lookup, player, saved, live, tick, resolve);
-    const bool liveBlend = (!std::strcmp(pose.handsStatus, "blend") ||
-        !std::strcmp(pose.handsStatus, "transition")) && sameHandBlend(saved, live);
-    if (!liveBlend && !pose.handsReady && std::strcmp(pose.handsStatus, "observed.end"))
+    const bool blending = !std::strcmp(pose.handsStatus, "blend") ||
+        !std::strcmp(pose.handsStatus, "transition");
+    auto counters = previousActivation.matches(*saved.traversal, b.activationTick()) ?
+        previousActivation.rebound : std::vector<uint8_t>{};
+    const auto mixStatus = blending ? blend::seek(memory, lookup, saved, live, tick, resolve, &plan,
+        counters.empty() ? nullptr : &counters) : "inactive";
+    const bool sought = !mixStatus;
+    // If a committed event separates the two samples, the old handler
+    // must keep its receipts. Re-enter with a new handler when possible.
+    const auto& frame = *saved.traversal;
+    const bool reenter = blending && mixStatus && !std::strcmp(mixStatus, "mix.events") &&
+        enterable(frame) && blend::loopingOrigin(frame);
+    const bool liveBlend = blending && !sought && !reenter && !frame.handBlend && sameHandBlend(saved, live);
+    if (blending) services.log(("Player traversal: " + std::string(sought ? "mix.ready" : mixStatus)).c_str());
+    if (!sought && !liveBlend && !pose.handsReady && std::strcmp(pose.handsStatus, "observed.end"))
         return WriteResult::Refused;
     if (!liveBlend) plan.edits.insert(plan.edits.end(), pose.edits.begin(), pose.edits.end());
     const auto target = saved.atTick(tick);
-    if (!target.valid() || !visitRestorable(target, [&](auto field, const auto& value) {
+    if (!target.valid() || !appendActionClocks(plan, target, live, item.address)) return WriteResult::Refused;
+    if (!visitRestorable(target, [&](auto field, const auto& value) {
         const auto at = resources.address(field);
         using T = std::decay_t<decltype(value)>;
         T before{};
@@ -2895,25 +2971,84 @@ static WriteResult seekBoundTraversal(const WallMemory& memory, uintptr_t base, 
         }
     })) return WriteResult::Refused;
     const auto world = sampleWorld(memory, base, lookup, live.life.level, tick);
-    if (!world || !population::compare(*saved.world, *world).changes.empty()) return WriteResult::Refused;
+    if (!world) return WriteResult::Refused;
+    const auto members = population::compare(*saved.world, *world);
+    if (!members.changes.empty()) return WriteResult::Refused;
     const auto actors = planActorHealth(*saved.world, *world);
     if (!actors.changes.empty() || !resources.bound(memory, live) || !labAppAvailable())
         return WriteResult::Refused;
-    const auto outcome = commitTraversal(memory, base, lookup, live, plan, services);
+    const auto outcome = commitTraversal(memory, base, lookup, live, plan, services, &item);
     if (outcome != WriteResult::Confirmed) return outcome;
     session.recordApplied(slot, tick);
     session.resumeTraversal = {slot, tick, tick, session.captureIds[slot - 1]};
     session.resumeTraversal.boundBody = !liveBlend && pose.bodyReady;
+    session.traversalPose = {{slot, 0, tick, tick, session.loadId}, saved.tick, session.captureIds[slot - 1]};
     session.resumeTraversal.liveHandBlend = liveBlend;
+    session.resumeTraversal.soughtBlend = sought;
+    if (sought) session.resumeTraversal.rebound = std::move(counters);
+    if (members.missing || members.conflict || members.unsupported || actors.unmatched)
+        services.log(("Player traversal: " + members.describe() + " unmatched=" +
+            std::to_string(actors.unmatched)).c_str());
     const auto& life = live.life;
-    session.approaches.restored(*saved.traversal, tick - saved.tick, life.level.map, player, life.spawned);
+    session.approaches.restored(*saved.traversal, tick - saved.tick, life.level.map, player, life.spawned,
+        previousActivation, b.activationTick());
     live.traversal = readTraversal(memory, lookup, player, tick).frame;
     if (!restoreActorMotion(memory, base, lookup, live, actors, services, session, scope))
         return WriteResult::Uncertain;
     return WriteResult::Confirmed;
 }
 
-static bool stepTraversal(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup, int64_t tick,
+// A second setviewpos during a ledge grab detaches the player. A write to
+// current.worldOrigin alone is discarded by Havok on the next step.
+static bool placeGripBody(uintptr_t base, uintptr_t body, const Vec3& origin) {
+    __try {
+        auto* p = reinterpret_cast<void*>(body);
+        reinterpret_cast<void(*)(void*, const Vec3*, int)>(base + traversal::setPlayerOrigin)(p, &origin, -1);
+        // Same hknpWorld position update and body-id getter as the AI
+        // placement adapter. The queued transform alone lags one step.
+        reinterpret_cast<void(*)(void*, const Vec3*)>(base + aiPlaceBody)(p, &origin);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+static WriteResult alignGrip(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerState& saved, int64_t tick, Vec3 origin, const PlayerStateServices& services) {
+    using namespace traversal;
+    const auto& life = saved.life;
+    const auto player = life.player;
+    const auto& source = *saved.traversal;
+    if (sameVector(saved.origin, origin)) return WriteResult::Refused;
+    if (!actorMotionLayoutMatches(lookup) || !actorMotionCodeMatches(memory, base) ||
+        !playerCodeMatches(memory, base + setPlayerOrigin, 642, 0x0bec5dd8ac102140ull) ||
+        !playerCodeMatches(memory, base + 0xa47730, 588, 0x4f49ada3a3dfe6caull) ||
+        !hudExecutable(base, reinterpret_cast<void*>(base + setPlayerOrigin)) ||
+        !hudExecutable(base, reinterpret_cast<void*>(base + aiPlaceBody))) return WriteResult::Refused;
+    const auto live = readTraversal(memory, lookup, player, tick);
+    ActorBody before;
+    PhysicsQueue queue;
+    const auto worker = actorQueueIndex(memory, base);
+    if (!live.frame || !stationaryGrip(source, *live.frame, saved.origin, origin) ||
+        source.activationTick() + (tick - saved.tick) != live.frame->activationTick() ||
+        !readGripBody(memory, base, life.level.map, player, before) || !sameVector(before.origin, origin) ||
+        !sameVector(before.velocity, {}) || !sameVector(saved.velocity, {}) ||
+        !readPhysicsQueue(memory, base, before.physics, life.level.map, worker, queue) ||
+        !gripQueueRoom(queue)) return WriteResult::Refused;
+    const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+    if (!clock.valid || clock.ticks != tick || !samePlayer(memory, base, life) || !services.idle() ||
+        !labAppAvailable() || !inputForeground() || playerMotion(memory, player, 6) != PlayerMotion::Normal ||
+        actorQueueIndex(memory, base) != worker) return WriteResult::Refused;
+    ActorBody after;
+    if (!placeGripBody(base, before.physics, saved.origin) ||
+        !readGripBody(memory, base, life.level.map, player, after) || !after.sameBody(before) ||
+        !sameVector(after.origin, saved.origin) || !reachedActorOrigin(after.physicalOrigin, saved.origin))
+        return WriteResult::Uncertain;
+    return WriteResult::Confirmed;
+}
+
+static bool stepTraversal(const MeathookHudApi& api, const WallMemory& memory, uintptr_t base,
+    const GraphLookup& lookup, int64_t tick,
     PlayerStateSession& session, const PlayerStateServices& services) {
     using namespace traversal;
     auto& q = session.resumeTraversal;
@@ -2944,11 +3079,33 @@ static bool stepTraversal(const WallMemory& memory, uintptr_t base, const GraphL
     PlayerState live;
     live.life = saved->life;
     live.tick = tick;
-    live.traversal = readTraversal(memory, lookup, player, tick).frame;
+    auto movement = readTraversal(memory, lookup, player, tick);
+    live.traversal = std::move(movement.frame);
     if (!live.traversal) {
-        if (q.anchor || tick - q.placed > 130000) return stop("no contact");
+        if (q.anchor || tick - q.placed > (q.retried ? 235000 : 130000)) return stop("no contact");
+        Vec3 origin{}, velocity{};
+        int64_t autoAttach = 0;
+        if (a.phases[Climb] && hudField(lookup, owners[Climb].type, "autoAttachTime", timeType, 0x1310, 8))
+            memory.get(player + owners[Climb].offset + 0x1310, autoAttach);
+        if (!q.retried && !q.hadContact && tick - q.placed >= contactRetryDelay &&
+            !std::strcmp(movement.status, "inactive") && memory.get(player + motion + 12, origin) &&
+            memory.get(player + motion + 24, velocity) && retryContact(a, q, tick, origin, velocity, autoAttach)) {
+            InputFrame frame;
+            const auto held = frame.read(memory, base, live.life) ? frame.capture() : std::nullopt;
+            float height = 0, clearance = 0;
+            if (!held || held->buttons || !ordinaryGameplay(memory, player) || !api.executeCommand ||
+                !placementCodeMatches(memory, base) || !placementHeight(memory, base, height, clearance))
+                return stop("contact.interrupted");
+            auto target = *saved;
+            placeContact(a, target);
+            if (!target.valid()) return stop("invalid.approach");
+            q.retried = true;
+            report("contact.retry");
+            api.executeCommand(target.viewCommand(height, clearance).c_str());
+        }
         return true;
     }
+    q.hadContact = true;
     auto& b = *live.traversal;
     if (a.mask() != b.mask()) return stop("other controller");
     auto resolve = [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); };
@@ -2965,23 +3122,41 @@ static bool stepTraversal(const WallMemory& memory, uintptr_t base, const GraphL
             } else {
                 captureHands(memory, base, lookup, live);
                 const auto pose = planPose(memory, lookup, player, *saved, live, q.anchor, resolve);
-                if (!pose.handsReady && std::strcmp(pose.handsStatus, "observed.end")) check = pose.handsStatus;
-                else if (q.boundBody && !pose.bodyReady && std::strcmp(pose.bodyStatus, "observed.end"))
+                if (q.soughtBlend) {
+                    const auto reason = blend::seek(memory, lookup, *saved, live, q.anchor, resolve, nullptr,
+                        q.rebound.empty() ? nullptr : &q.rebound);
+                    if (reason) return stop(reason);
+                    check = "mix.verified";
+                } else if (!pose.handsReady && std::strcmp(pose.handsStatus, "observed.end")) {
+                    check = pose.handsStatus;
+                }
+                if (q.boundBody && !pose.bodyReady && std::strcmp(pose.bodyStatus, "observed.end"))
                     check = "unconfirmed.body";
                 else if (!pose.edits.empty()) check = "drift.pose";
+                else if (!std::strcmp(pose.handsStatus, "ready.live-weights") ||
+                    (q.boundBody && !std::strcmp(pose.bodyStatus, "ready.live-weights")))
+                    check = "partial.weights";
             }
         }
-        report(check);
-        if (std::string(check) == "verified" || tick - q.anchor > 50000) {
+        auto verified = [&] { return !std::strcmp(check, "verified") || !std::strcmp(check, "mix.verified"); };
+        if (verified() && saved->actionDeadlines &&
+            std::strcmp(observedActionClocks(memory, base, lookup, *saved, q.anchor, tick), "match"))
+            check = "unconfirmed.item-clocks";
+        const bool expired = tick - q.anchor > 50000;
+        if (verified() || expired) {
             Vec3 origin{};
+            const auto d = saved->origin;
             if (memory.get(player + motion + 12, origin)) {
-                const auto d = saved->origin;
+                const bool moving = a.phases[Climb] && a.phases[Climb]->state != 3;
+                if (verified() && !(moving ? nearPlacement(d, origin) : reachedActorOrigin(origin, d)))
+                    check = "drift.position";
                 services.log(("Player traversal: slot " + std::to_string(q.slot) + " next delta=" +
                     std::to_string(origin.x - d.x) + "," + std::to_string(origin.y - d.y) + "," +
                     std::to_string(origin.z - d.z)).c_str());
-            }
+            } else if (verified()) check = "missing.origin";
         }
-        if (std::string(check) == "verified" || tick - q.anchor > 50000) q = {};
+        report(check);
+        if (verified() || expired) q = {};
         return true;
     }
     if (playerMotion(memory, player, 6) != PlayerMotion::Normal) return true;
@@ -3033,7 +3208,17 @@ static bool stepTraversal(const WallMemory& memory, uintptr_t base, const GraphL
     }
     captureHands(memory, base, lookup, live);
     const auto pose = planPose(memory, lookup, player, *saved, live, tick, resolve);
-    if (!pose.handsReady && std::string(pose.handsStatus) != "observed.end") { report(pose.handsStatus); return true; }
+    const bool seekMix = a.handBlend && !pose.handsReady;
+    if (seekMix) {
+        q.rebound.clear();
+        if (const auto why = blend::seek(memory, lookup, *saved, live, tick, resolve, &plan, &q.rebound)) {
+            report(why);
+            return true;
+        }
+    } else if (!pose.handsReady && std::strcmp(pose.handsStatus, "observed.end")) {
+        report(pose.handsStatus);
+        return true;
+    }
     Vec3 origin{};
     if (!memory.get(player + motion + 12, origin)) return stop("missing.origin");
     const auto d = saved->origin;
@@ -3048,20 +3233,105 @@ static bool stepTraversal(const WallMemory& memory, uintptr_t base, const GraphL
     }
     if (!nearPlacement(d, origin)) return stop("drift.placement");
     if (!appendController(plan, a, b, player, saved->tick, tick)) { report("controller"); return true; }
+    // Re-entry can span multiple steps. Bind to the actual seek tick,
+    // discarding elapsed approach time only for the same held item.
+    LiveAction item;
+    if (!readTraversalItem(memory, base, lookup, saved->atTick(q.placed), live, item)) {
+        report("changed.item");
+        return true;
+    }
+    const auto target = saved->atTick(tick);
+    if (!target.valid() || !appendActionClocks(plan, target, live, item.address)) return stop("changed.clocks");
     plan.edits.insert(plan.edits.end(), pose.edits.begin(), pose.edits.end());
-    const auto outcome = commit(plan);
+    const auto outcome = commitTraversal(memory, base, lookup, live, plan, services, &item);
     if (outcome == WriteResult::Uncertain) { stop("uncertain"); return false; }
     if (outcome != WriteResult::Confirmed) return stop("unapplied");
+    if (a.phases[Climb] && a.phases[Climb]->state != 3) report("position.moving");
+    else if (sameVector(saved->origin, origin)) report("position.exact");
+    else {
+        const auto alignment = alignGrip(memory, base, lookup, *saved, tick, origin, services);
+        if (alignment == WriteResult::Uncertain) {
+            stop("uncertain.position");
+            return false;
+        }
+        report(alignment == WriteResult::Confirmed ? "position.submitted" : "position.skipped");
+    }
     q.anchor = tick;
+    session.traversalPose = {{q.slot, 0, tick, tick, session.loadId}, saved->tick, q.revision};
     q.boundBody = pose.bodyReady;
+    q.soughtBlend = seekMix;
     session.approaches.restored(a, tick - saved->tick, saved->life.level.map, player, saved->life.spawned);
+    session.approaches.activation.rebound = q.rebound;
     services.log(("Player traversal: slot " + std::to_string(q.slot) + " hands=" +
-        pose.handsStatus + " body=" + pose.bodyStatus).c_str());
-    services.log(("Player traversal: slot " + std::to_string(q.slot) + " placement delta=" +
+        (seekMix ? "mix.rebound" : pose.handsStatus) + " body=" + pose.bodyStatus).c_str());
+    services.log(("Player traversal: slot " + std::to_string(q.slot) + " approach delta=" +
         std::to_string(origin.x - d.x) + "," + std::to_string(origin.y - d.y) + "," +
         std::to_string(origin.z - d.z)).c_str());
     report("applied");
     return true;
+}
+
+static void observeTraversalPose(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    PlayerStateSession& session, int64_t tick, bool available, const PlayerStateServices& services) {
+    auto& window = session.traversalPose;
+    if (!window.active()) return;
+    const auto& frames = window.frames;
+    const auto* saved = session.get(frames.slot);
+    const char* cancelled = nullptr;
+    if (!available || session.blocked()) cancelled = "unavailable";
+    else if (session.hasRequest() || session.pending()) cancelled = "superseded";
+    else if (!saved || !saved->traversal || saved->tick != window.source ||
+        session.captureIds[frames.slot - 1] != window.revision) cancelled = "slot";
+    window.observe(tick, cancelled, [&](unsigned step, const char* missing) {
+        const loss::Operation op{frames.operation, frames.slot, window.revision, window.source, frames.anchor};
+        const auto prefix = op.prefix("traversal-pose") + "step=" + std::to_string(step) +
+            " tick=" + std::to_string(tick) + " ";
+        if (missing) return services.log((prefix + "missing." + missing).c_str());
+        if (!services.idle()) return services.log((prefix + "missing.busy").c_str());
+        if (!layoutMatches(lookup) || !samePlayer(memory, base, saved->life))
+            return services.log((prefix + "missing.owner-or-layout").c_str());
+
+        PlayerState live;
+        live.life = saved->life;
+        live.tick = tick;
+        const auto player = live.life.player;
+        auto movement = readTraversal(memory, lookup, player, tick);
+        live.traversal = std::move(movement.frame);
+        auto resolve = [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); };
+        const auto aligned = traversal::verifyAligned(memory, lookup, player, *saved, live, frames.anchor, resolve);
+        captureHands(memory, base, lookup, live);
+        const auto itemClock = observedActionClocks(memory, base, lookup, *saved, frames.anchor, tick);
+        const char* handMix = "absent";
+        if (saved->traversal->handBlend && live.traversal) {
+            auto& counters = session.approaches.activation.rebound;
+            const auto reason = traversal::blend::seek(memory, lookup, *saved, live, frames.anchor, resolve,
+                nullptr, counters.empty() ? nullptr : &counters);
+            handMix = reason ? reason : "match";
+        } else if (saved->traversal->handBlend) handMix = "detached";
+        const auto handsClock = saved->handPhase && live.handPhase ?
+            comparePlayback(*saved->handPhase, *live.handPhase, frames.anchor) : PlaybackCheck::Missing;
+        const auto blend = describeBlend(memory, player, lookup, tick);
+        Vec3 origin{};
+        const bool position = memory.get(player + motion + 12, origin) &&
+            std::isfinite(origin.x) && std::isfinite(origin.y) && std::isfinite(origin.z);
+        const auto end = readGameTimerClock(memory, base, kProfile11, live.life.level, flame);
+        if (!end.valid || end.ticks != tick || !samePlayer(memory, base, live.life))
+            return services.log((prefix + "missing.owner-or-tick").c_str());
+
+        // A moving character advances between samples. Report the signed
+        // displacement from the slot without grading it as static drift.
+        std::ostringstream line;
+        line.imbue(std::locale::classic());
+        line << prefix << "elapsed=" << tick - frames.anchor << " deltaM=";
+        if (position) {
+            line << origin.x - saved->origin.x << ',' << origin.y - saved->origin.y << ','
+                << origin.z - saved->origin.z;
+        } else line << "missing";
+        line << " sample=" << movement.status << ' ' << loss::traversalDifference(*saved, live, frames.anchor)
+            << " aligned=" << aligned << " itemClocks=" << itemClock << " handMix=" << handMix
+            << " handsItemClock=(" << playbackName(handsClock) << ") " << blend;
+        services.log(line.str().c_str());
+    });
 }
 
 // A control follows an uninterrupted save. A verification follows a load.
@@ -3351,21 +3621,29 @@ static CancelResult invokeCancel(const WallMemory& memory, uintptr_t base, const
     }
 }
 
-static CancelResult cancelToWorld(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+static bool inspectSceneReplacement(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerLifetime& life, const SyncFrame& saved, const SyncFrame& active, const sync_cancel::Binding& outgoing);
+
+static CancelResult cancelActiveScene(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
     const PlayerState& saved, const SyncScene& scene, const PlayerStateServices& services) {
     using namespace sync_cancel;
     if (saved.world && FirstSyncTick::unbuilt(scene)) return CancelResult::Entering;
     const auto* actor = target(scene);
-    if (!saved.world || !actor || saved.world->tick != saved.tick || saved.tick > scene.controller.spawned)
+    if (!actor || saved.tick > scene.controller.spawned) return CancelResult::Deferred;
+    if (saved.sync) {
+        if (!sync_start::differentInteraction(*saved.sync, scene)) return CancelResult::Deferred;
+    } else if (!saved.world || saved.world->tick != saved.tick ||
+        !canReleaseTo(*saved.world, *actor, scene.controller.spawned)) {
         return CancelResult::Deferred;
+    }
     const auto& life = saved.life;
     SyncBinding binding;
     if (!builtForExit(scene) || !syncEventLayoutMatches(lookup) ||
         !bindSync(memory, life.player, scene, binding)) {
         return FirstSyncTick::entering(scene) ? CancelResult::Entering : CancelResult::Deferred;
     }
-    if (!(binding.mask & 2) || !sync_cancel::layout(lookup) || !syncDefinitionLayout(lookup) ||
-        !canReleaseTo(*saved.world, *actor, scene.controller.spawned)) return CancelResult::Deferred;
+    if (!(binding.mask & 2) || !sync_cancel::layout(lookup) || !syncDefinitionLayout(lookup))
+        return CancelResult::Deferred;
     SyncFrame cast;
     cast.scene = scene;
     if (!syncVitals(memory, base, lookup, life, cast)) return CancelResult::Deferred;
@@ -3401,8 +3679,16 @@ static CancelResult cancelToWorld(const WallMemory& memory, uintptr_t base, cons
             !same(base + id.type + 0x100, base + hideModel)) return CancelResult::Deferred;
     }
     const auto live = resolve(memory, base, life.player, binding.controller, scene);
+    if (!live) return CancelResult::Deferred;
+    if (saved.sync) {
+        if (!inspectSceneReplacement(memory, base, lookup, life, *saved.sync, cast, *live))
+            return CancelResult::Deferred;
+        const auto bound = resolve(memory, base, life.player, binding.controller, scene);
+        if (!bound || bound->actor != live->actor || bound->storage != live->storage ||
+            bound->interaction != live->interaction) return CancelResult::Deferred;
+    }
     const auto clock = readGameTimerClock(memory, base, kProfile11, life.level, flame);
-    if (!live || !clock.valid || clock.ticks != scene.tick || !samePlayer(memory, base, life) ||
+    if (!clock.valid || clock.ticks != scene.tick || !samePlayer(memory, base, life) ||
         !inputForeground() || !gameplayVisible(memory, base, kProfile11) ||
         !labAppAvailable() || !services.idle()) return CancelResult::Deferred;
     return invokeCancel(memory, base, *live);
@@ -3482,33 +3768,72 @@ static std::optional<ActorChange> findSyncTarget(const WallMemory& memory, uintp
 }
 
 static bool eligibleSyncEntry(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
-    const SyncFrame& frame) {
+    const SyncFrame& frame, int* blockedMarker = nullptr) {
     if (!sync_start::layout(lookup) || !syncDefinitionLayout(lookup)) return false;
     const auto table = syncEventTable(memory, base, kProfile11);
     return table && sync_start::canStart(frame, [&](int number) {
         return presentationCue(memory, base, kProfile11.imageSize, table, number,
             [&](uintptr_t address) { return readEntityText(memory, address, 128); }, true);
-    });
+    }, blockedMarker);
 }
 
-enum class SyncStartResult { Unsupported, TargetChanged, Busy, Submitted, Uncertain };
+static bool syncExecutorAvailable(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerLifetime& life, const SyncFrame& saved) {
+    return eligibleSyncEntry(memory, base, lookup, saved) &&
+        actorLayoutMatches(lookup) && syncEventLayoutMatches(lookup) &&
+        life.level.name.rfind("game/sp/", 0) == 0 &&
+        hudExecutable(base, reinterpret_cast<void*>(base + sync_start::execute)) &&
+        hudExecutable(base, reinterpret_cast<void*>(base + sync_start::bindLocal)) &&
+        sync_start::codeMatches([&](uint32_t offset, uint32_t size, uint64_t expected) {
+            return playerCodeMatches(memory, base + offset, size, expected);
+        });
+}
+
+// The outgoing actor is still attached and cannot pass an idle-actor
+// probe. Accept that exception only for the exact resolved participant.
+// No request, entity address or declaration survives the abort.
+static bool inspectSceneReplacement(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
+    const PlayerLifetime& life, const SyncFrame& saved, const SyncFrame& active, const sync_cancel::Binding& outgoing) {
+    const auto* target = sync_cancel::target(saved.scene);
+    const auto* current = sync_cancel::target(active.scene);
+    if (!target || !current || active.health.size() < 4 || !(active.health[3] > 0) ||
+        active.health[2] != active.health[3] || !syncExecutorAvailable(memory, base, lookup, life, saved) ||
+        active.health.front() != saved.health.front() || !population::verified(memory, base, lookup)) return false;
+    const auto wanted = findSyncTarget(memory, base, life.level, lookup, *target, saved.health[3]);
+    const ActorHealthBindings actors{memory, life.level, base};
+    uintptr_t actor = 0;
+    const auto hp = wanted ? actors.address(*wanted, wanted->before, &actor) : 0;
+    if (!hp || (wanted->before != wanted->after && (hp % 4 || !writableScalar(hp, sizeof(float))))) return false;
+    if (target->same(*current)) {
+        if (actor != outgoing.actor || wanted->before != active.health[3]) return false;
+    } else {
+        const auto bound = population::bind(memory, base, life.level, {target->entity, target->spawned, true});
+        if (actor == outgoing.actor || bound.actor != actor || !bound.enabled || !bound.physical) return false;
+    }
+    StateObservation<WallMemory> observed{memory, {}};
+    int id = 0;
+    uintptr_t again = 0;
+    return observed.get(life.player + sync_start::melee + 0x4b8, id) && id >= 0 && id < INT_MAX &&
+        sync_start::declaration(observed, actor, *saved.entry,
+            [&](uintptr_t at) { return readEntityText(memory, at, 256); }) &&
+        actors.address(*wanted, wanted->before, &again) == hp && again == actor && observed.unchanged();
+}
+
+enum class SyncStartMode { Ordinary, InspectTraversal, AfterRelease };
+enum class SyncStartResult { Unsupported, TargetChanged, Busy, Ready, Submitted, Uncertain };
 
 static SyncStartResult startSyncEntry(const WallMemory& memory, uintptr_t base, const GraphLookup& lookup,
     const SyncFrame& saved, const PlayerState& current, const PlayerStateServices& services,
-    PlayerStateSession::StartingSync& receipt) {
+    SyncStartMode mode, PlayerStateSession::StartingSync& receipt) {
     const auto& life = current.life;
     const auto player = life.player;
     const auto attack = player + sync_start::melee;
     const auto* target = sync_cancel::target(saved.scene);
-    if (!target || saved.scene.tick >= current.tick || !eligibleSyncEntry(memory, base, lookup, saved) ||
-        !actorLayoutMatches(lookup) || !syncEventLayoutMatches(lookup) ||
-        life.level.name.rfind("game/sp/", 0) != 0 ||
-        !hudExecutable(base, reinterpret_cast<void*>(base + sync_start::execute)) ||
-        !hudExecutable(base, reinterpret_cast<void*>(base + sync_start::bindLocal)) ||
-        !sync_start::codeMatches([&](uint32_t offset, uint32_t size, uint64_t expected) {
-            return playerCodeMatches(memory, base + offset, size, expected);
-        })) return SyncStartResult::Unsupported;
-    if (current.health != saved.health.front() || !ordinaryGameplay(memory, player) ||
+    if (!target || saved.scene.tick >= current.tick || !syncExecutorAvailable(memory, base, lookup, life, saved))
+        return SyncStartResult::Unsupported;
+    const bool inspectTraversal = mode == SyncStartMode::InspectTraversal;
+    if (current.health != saved.health.front() ||
+        playerMotion(memory, player, inspectTraversal ? 6 : 0) != PlayerMotion::Normal ||
         samplePlayerSync(memory, base, life, current.tick, lookup, kProfile11,
             [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); }).blocksPlacement())
         return SyncStartResult::Busy;
@@ -3516,7 +3841,16 @@ static SyncStartResult startSyncEntry(const WallMemory& memory, uintptr_t base, 
     const auto wanted = findSyncTarget(memory, base, life.level, lookup, *target, saved.health[3]);
     const ActorHealthBindings actors{memory, life.level, base};
     uintptr_t actor = 0;
-    if (!wanted || !actors.address(*wanted, wanted->before, &actor)) return SyncStartResult::TargetChanged;
+    const auto hp = wanted ? actors.address(*wanted, wanted->before, &actor) : 0;
+    if (!hp) return SyncStartResult::TargetChanged;
+    if (mode != SyncStartMode::Ordinary) {
+        // Never wake or replace a target as a side effect of releasing the old owner.
+        if (!population::verified(memory, base, lookup)) return SyncStartResult::Unsupported;
+        const auto bound = population::bind(memory, base, life.level, {target->entity, target->spawned, true});
+        if (bound.actor != actor || !bound.enabled || !bound.physical ||
+            (wanted->before != wanted->after && (hp % 4 || !writableScalar(hp, sizeof(float)))))
+            return SyncStartResult::TargetChanged;
+    }
     const auto offer = sync_start::prepare(memory, player, actor, *saved.entry,
         [&](uintptr_t at) { return readEntityText(memory, at, 256); });
     int id = 0;
@@ -3528,12 +3862,16 @@ static SyncStartResult startSyncEntry(const WallMemory& memory, uintptr_t base, 
         !inputForeground() || !gameplayVisible(memory, base, kProfile11) ||
         !labAppAvailable() || !services.idle()) return SyncStartResult::Busy;
 
+    // Discard all addresses and the offer. Submission after exit repeats
+    // the whole inspection with normal player motion and a fresh request.
+    if (inspectTraversal) return SyncStartResult::Ready;
+
     // A finisher may have changed the victim's HP on entry. Only the
     // original live actor is eligible for the existing verified HP write.
     if (wanted->before != wanted->after) {
-        ActorPlan health;
-        health.changes.push_back(*wanted);
-        const auto changed = restoreActors(memory, base, lookup, current, health);
+        ActorPlan targetHealth;
+        targetHealth.changes.push_back(*wanted);
+        const auto changed = restoreActors(memory, base, lookup, current, targetHealth);
         if (changed == WriteResult::Uncertain) return SyncStartResult::Uncertain;
         if (changed != WriteResult::Confirmed) return SyncStartResult::TargetChanged;
     }
@@ -3634,6 +3972,19 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                         }
                     }
                 }
+                if (clock.valid && clock.ticks > check.tick && snapshot->world) {
+                    const auto now = sampleWorld(memory, base, lookup, life.level, clock.ticks);
+                    std::string report = now ? compareWorld(*snapshot->world, *now).describe() : "unavailable";
+                    if (now && snapshot->events) {
+                        const auto events = sampleEvents(memory, base, lookup, life.level, *now);
+                        report += " events=" + (events ? compareEvents(*snapshot->events, *events,
+                            snapshot->world.get(), now.get(), check.tick) : std::string("unavailable"));
+                    }
+                    const auto end = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+                    if (!end.valid || end.ticks != clock.ticks || !samePlayer(memory, base, life))
+                        report = "expired";
+                    services.log((seek.prefix("sync-world-next") + report).c_str());
+                }
                 services.log((seek.prefix("sync-next") + "clocks=" + outcome +
                     " cues=" + cues + " tick=" + std::to_string(clock.ticks) + " " + blend).c_str());
             }
@@ -3682,8 +4033,10 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         const bool refreshAmmo = session.ammoRefreshPending();
         const auto observed = session.takeObservation(clock.valid ? clock.ticks : -1);
 #if defined(LABPLUS_STATE_MODULE)
-        if (session.resumeTraversal.slot && !stepTraversal(memory, base, lookup, clock.valid ? clock.ticks : -1,
+        if (session.resumeTraversal.slot && !stepTraversal(api, memory, base, lookup, clock.valid ? clock.ticks : -1,
             session, services)) return reply("Traversal write uncertain. Reload the level before retrying.", true);
+        observeTraversalPose(memory, base, lookup, session, clock.valid ? clock.ticks : -1,
+            profile == &kProfile11 && api.findClass, services);
         auto& pendingHold = session.resumeAttack;
         if (pendingHold.slot && (!clock.valid || clock.ticks != pendingHold.last ||
             session.hasRequest() || !session.input.enabled())) {
@@ -3867,7 +4220,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         return report.confirmed;
     };
     auto tryCancel = [&](const SyncScene& scene) {
-        const auto result = cancelToWorld(memory, base, lookup, *saved, scene, services);
+        const auto result = cancelActiveScene(memory, base, lookup, *saved, scene, services);
         auto& wait = session.syncWait;
         wait.entering = result == CancelResult::Entering;
         if (result == CancelResult::Uncertain) {
@@ -3884,7 +4237,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             }
             services.log((audit.prefix("sync-cancel") + "target=" +
                 std::to_string(wait.cancelledTarget) + " release=pending targetOrigin=" +
-                (actor.spawned > saved->tick ? "after-save" : "in-slot")).c_str());
+                (saved->sync ? "scene" : actor.spawned > saved->tick ? "after-save" : "in-slot")).c_str());
             // Complete a synchronous release before focus or the module can change.
             // If the controller still owns the cast, the release poll will finish it.
             int64_t updated = 0;
@@ -3911,14 +4264,24 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         wait.tick = clock.ticks;
         if (state == ReleasePoll::Busy) {
             session.syncProgress(animationTick, requestedAt);
+            if (saved->sync && !wait.cancelledTarget &&
+                (clock.ticks - wait.spawned > FirstSyncTick::limit ||
+                    requestedAt - wait.started > uint64_t(FirstSyncTick::limit / 1000)))
+                return reply("Current scene cannot be released. No replacement requested.");
             if (retry && services.idle()) {
                 const auto scene = samplePlayerSync(memory, base, life, clock.ticks, lookup, kProfile11,
                     [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); });
                 if (scene.scene && scene.scene->controller.entity.id == wait.controller &&
-                    scene.scene->controller.spawned == wait.spawned) tryCancel(*scene.scene);
+                    scene.scene->controller.spawned == wait.spawned) {
+                    const bool handled = tryCancel(*scene.scene);
+                    if (!handled && saved->sync)
+                        return reply("Scene replacement unavailable. No cancellation requested.");
+                }
             }
             return;
         }
+        if (saved->sync && !wait.cancelledTarget)
+            return reply("Scene ended before cancellation. No replacement requested.");
         if (!wait.pendingVisibility.empty() && !restoreCast(wait)) return;
         // The references clear before the next game update queues
         // the return path. Never sample a pre-transition hand owner.
@@ -3931,9 +4294,10 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     if (session.dashWaitExpired(requestedAt))
         return reply("Dash exit unconfirmed. No position change requested.");
 #if defined(LABPLUS_STATE_MODULE)
-    // beginLoad discards approach samples. Only carry the previous pair
-    // of controller stamps through this first attempt at an in-place load.
-    const auto previousActivation = session.approaches.activation;
+    // An input may arrive after this callback sampled the previous pose.
+    // Close its remaining observations before beginLoad clears the window.
+    if (!saving && action && session.traversalPose.active())
+        observeTraversalPose(memory, base, lookup, session, session.traversalPose.frames.last, true, services);
 #endif
     if (!saving && action) session.beginLoad(slot, requestedAt);
     PlayerState current;
@@ -3954,6 +4318,13 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         if (saving && FirstSyncTick::unbuilt(*scene)) return deferEntry();
         const bool starting = session.startingSync.controller != 0;
         if (starting && FirstSyncTick::unbuilt(*scene)) return;
+        if (!saving && !starting && sync_start::differentInteraction(*saved->sync, *scene)) {
+            if (!session.waitForSync(scene->controller.entity.id, scene->controller.spawned, tick, requestedAt) ||
+                !tryCancel(*scene)) {
+                reply("Scene replacement unavailable. No cancellation requested.");
+            }
+            return;
+        }
         SyncBinding binding;
         const char* reason = "";
         bool blending = false;
@@ -3976,11 +4347,30 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                 if (cast) {
                     frame->entry = sync_start::capture(memory, life.player, *cast, *scene,
                         [&](uintptr_t at) { return readEntityText(memory, at, 256); });
-                    if (frame->entry && !eligibleSyncEntry(memory, base, lookup, *frame)) frame->entry.reset();
+                    int blocked = -1;
+                    if (frame->entry && !eligibleSyncEntry(memory, base, lookup, *frame, &blocked)) {
+                        if (blocked >= 0 && size_t(blocked) < frame->window.markers.size()) {
+                            const auto& marker = frame->window.markers[blocked];
+                            services.log((audit.prefix("sync-entry-limited") +
+                                "event=" + std::to_string(marker.number) + " frame=" +
+                                std::to_string(marker.frame) + " track=" +
+                                std::to_string(bool(frame->track(marker.leaf)))).c_str());
+                        }
+                        frame->entry.reset();
+                    }
                 }
             }
             snapshot.sync = std::move(*frame);
-            if (!session.store(slot, snapshot)) {
+            // Capture the world at the very same boundary as both participants.
+            // Timeline data is observational until lifecycle restore is supported.
+            snapshot.world = sampleWorld(memory, base, lookup, life.level, tick);
+            if (snapshot.world) {
+                sampleActorGraphs(memory, base, lookup, snapshot);
+                snapshot.events = sampleEvents(memory, base, lookup, life.level, *snapshot.world);
+            }
+            const auto end = readGameTimerClock(memory, base, kProfile11, life.level, flame);
+            if (!end.valid || end.ticks != tick || !services.idle() || !samePlayer(memory, base, life) ||
+                !session.store(slot, snapshot)) {
                 reply("Sync capture rejected. Previous slot kept.");
                 return;
             }
@@ -3989,6 +4379,10 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             audit.revision = audit.id;
             services.preview(slot, snapshot.sync->health.front(), GetTickCount64());
             reported = true;
+            services.log((audit.prefix("sync-world") + "entities=" +
+                std::to_string(snapshot.world ? snapshot.world->entities.size() : 0) + " graphs=" +
+                std::to_string(snapshot.actorAnimations.size()) + " events=" +
+                (snapshot.events ? std::to_string(snapshot.events->entries.size()) : "unavailable")).c_str());
             services.log((audit.prefix("sync-save") + "tracks=" +
                 std::to_string(snapshot.sync->window.leaves.size()) + " markers=" +
                 std::to_string(snapshot.sync->window.markers.size()) + " histories=" +
@@ -4072,6 +4466,9 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         return;
     }
 #endif
+#if defined(LABPLUS_STATE_MODULE)
+    std::optional<traversal::History::Activation> firstLoad;
+#endif
     auto readCurrent = [&] {
         // The render thread briefly owns the checkpoint lock even while
         // polling an empty queue. Defer a load, never a time-sensitive save.
@@ -4084,6 +4481,9 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             else if (saving) reply("Checkpoint busy. Previous slot kept.");
             return false;
         }
+#if defined(LABPLUS_STATE_MODULE)
+        if (!saving) firstLoad = session.traversalWait.takeFirst();
+#endif
         const auto error = capture(memory, base, lookup, current, live, !saving && !session.placed(), saving);
         if (!error.empty()) {
 #if defined(LABPLUS_STATE_MODULE)
@@ -4091,14 +4491,19 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                 const auto& life = current.life;
                 const auto now = readGameTimerClock(memory, base, kProfile11, life.level, flame);
                 if (now.valid && samePlayer(memory, base, life)) {
-                    if ((action || session.traversalWait.active) && !saving && !saved->sync && saved->life == life &&
+                    if ((firstLoad || session.traversalWait.active) && !saving &&
+                        (!saved->sync || saved->sync->entry) && saved->life == life &&
                         inputForeground() && playerMotion(memory, life.player, 6) == PlayerMotion::Normal) {
                         const auto move = readTraversal(memory, lookup, life.player, now.ticks);
-                        if (action && move.frame && saved->traversal &&
-                            traversal::sameActivation(*saved->traversal, *move.frame, previousActivation)) {
+                        if (firstLoad && move.frame && saved->traversal &&
+                            traversal::sameActivation(*saved->traversal, *move.frame, *firstLoad)) {
                             std::string scope;
                             const auto result = seekBoundTraversal(memory, base, lookup, *saved, slot, now.ticks,
-                                session, previousActivation, services, scope);
+                                session, *firstLoad, services, scope);
+                            if (result == WriteResult::RolledBack) {
+                                reply("Traversal write rolled back. Contact retained.");
+                                return false;
+                            }
                             if (result == WriteResult::Uncertain) {
                                 reply("Traversal write uncertain. Reload the level before retrying.", true);
                                 return false;
@@ -4118,21 +4523,36 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                                 return false;
                             }
                         }
+                        if (saved->sync && move.frame && !session.traversalWait.active && !move.frame->releaseKind()) {
+                            reply("Traversal cannot be released for this scene. No change.");
+                            return false;
+                        }
                         if (move.frame && session.waitForTraversal(requestedAt)) {
-                            if (action) services.log((audit.prefix("traversal-wait") + move.frame->describe()).c_str());
+                            if (firstLoad) services.log((audit.prefix("traversal-wait") + move.frame->describe()).c_str());
                             if (!session.traversalWait.attempted && move.frame->releaseKind()) {
                                 session.traversalWait.attempted = true;
-                                const auto exit = releaseTraversal(memory, base, lookup, *saved, now.ticks, services);
+                                auto inspect = [&](const SyncFrame& frame, const PlayerState& source) {
+                                    PlayerStateSession::StartingSync unused{};
+                                    return startSyncEntry(memory, base, lookup, frame, source, services,
+                                        SyncStartMode::InspectTraversal, unused) == SyncStartResult::Ready;
+                                };
+                                const auto exit = releaseTraversal(memory, base, lookup, *saved, now.ticks, services, inspect);
                                 services.log((audit.prefix("traversal-exit") + "tick=" + std::to_string(now.ticks) +
                                     (exit == WriteResult::Confirmed ? " requested" : " unavailable")).c_str());
                                 if (exit == WriteResult::Confirmed && move.frame->releaseKind() == traversal::Climb)
                                     session.traversalWait.wallExit = now.ticks;
                                 if (exit == WriteResult::Uncertain)
                                     reply("Traversal release fault. Reload the level before retrying.", true);
+                                else if (exit == WriteResult::Refused && saved->sync)
+                                    reply("Scene entry unavailable. Traversal release not requested.");
                             }
                             return false;
                         }
                         if (session.traversalWait.active && std::string(move.status) == "inactive") return false;
+                    }
+                    if (!saving && saved->sync && session.traversalWait.active) {
+                        reply("Traversal owner changed. Scene entry cancelled.");
+                        return false;
                     }
                     const auto scene = samplePlayerSync(memory, base, life, now.ticks, lookup, kProfile11,
                         [&](uintptr_t anim) { return timerResourceName(memory, anim, lookup); });
@@ -4147,7 +4567,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                             processSync(scene.scene, life, now.ticks);
                             return false;
                         }
-                        if (!saving && action && saved->life == life && inputForeground() &&
+                        if (!saving && firstLoad && saved->life == life && inputForeground() &&
                             scene.scene && scene.state == PlayerSyncSample::State::Active &&
                             session.waitForSync(
                                 scene.scene->controller.entity.id, scene.scene->controller.spawned,
@@ -4185,14 +4605,16 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
 #if defined(LABPLUS_STATE_MODULE)
     // The control state can be active a few ticks before PM_EXPLICIT
     // and after it. Do not place into either side of that transition.
-    if (session.traversalWait.active || (action && !saving && !saved->sync && !live.dashActive &&
-        saved->life == current.life && inputForeground())) {
+    const bool fromTraversal = !saving && saved->sync && session.traversalWait.active;
+    if (session.traversalWait.active || (firstLoad && !saving && (!saved->sync || saved->sync->entry) &&
+        !live.dashActive && saved->life == current.life && inputForeground())) {
         if (saving || !inputForeground() || !(saved->life == current.life))
             return reply("Traversal interrupted. No position change requested.");
         const auto move = readTraversal(memory, lookup, current.life.player, current.tick);
         if (move.frame) {
+            if (saved->sync && !fromTraversal) return reply("Traversal is changing. No scene entry requested.");
             if (!session.waitForTraversal(requestedAt)) return reply("Traversal release unconfirmed.");
-            if (action) services.log((audit.prefix("traversal-wait") + move.frame->describe()).c_str());
+            if (firstLoad) services.log((audit.prefix("traversal-wait") + move.frame->describe()).c_str());
             return;
         }
         if (session.traversalWait.active) {
@@ -4215,12 +4637,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                 return true;
             }
             if (target) {
-                const auto* row = WorldRows(*now).find(target->entity);
-                const auto* liveActor = row ? population::detail(*now, row->index) : nullptr;
-                if (liveActor && liveActor->time == target->spawned && liveActor->flags == aiSuspended &&
-                    population::supported(*row, *liveActor, now->tick)) {
-                    plan.changes.push_back({*row, target->spawned, true});
-                }
+                plan = population::scenePlan(saved->world.get(), *now, target->entity, target->spawned);
             } else {
                 plan = population::compare(*saved->world, *now);
             }
@@ -4253,13 +4670,25 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
     };
     if (!saving && saved->sync && saved->sync->entry && saved->life == current.life) {
         const auto* target = sync_cancel::target(saved->sync->scene);
-        if (target && eligibleSyncEntry(memory, base, lookup, *saved->sync) &&
+        const bool fromScene = session.syncWait.active();
+        if (fromScene && !session.syncWait.readyForReplacement(current.tick))
+            return reply("Scene released. Replacement window expired.");
+        if (!fromTraversal && !fromScene && target && eligibleSyncEntry(memory, base, lookup, *saved->sync) &&
             current.health == saved->sync->health.front() && !preparePopulation(target)) return;
+        PlayerStateSession::StartingSync receipt{};
         const auto result = startSyncEntry(memory, base, lookup, *saved->sync, current, services,
-            session.startingSync);
+            fromTraversal || fromScene ? SyncStartMode::AfterRelease : SyncStartMode::Ordinary, receipt);
         if (result == SyncStartResult::Submitted || result == SyncStartResult::Uncertain)
             session.population = {};
         if (result == SyncStartResult::Submitted) {
+            if (fromScene) {
+                services.log((audit.prefix("sync-replace") + "released=" + std::to_string(session.syncWait.controller) +
+                    " target=" + std::to_string(session.syncWait.cancelledTarget) +
+                    " nextTarget=" + std::to_string(target->entity.id) +
+                    " elapsedMs=" + std::to_string(requestedAt - session.syncWait.started)).c_str());
+                session.syncStopped(requestedAt);
+            }
+            session.startingSync = receipt;
             services.log((audit.prefix("sync-start") + "controller=" +
                 std::to_string(session.startingSync.controller) + " tick=" +
                 std::to_string(session.startingSync.spawned)).c_str());
@@ -4267,6 +4696,9 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
         }
         if (result == SyncStartResult::Uncertain)
             return reply("Scene start unconfirmed. Target HP or scene may have changed. Reload the level before retrying.", true);
+        if (fromScene && result == SyncStartResult::Busy && current.health == saved->sync->health.front()) return;
+        if (fromScene) return reply("Scene released. Saved interaction or target no longer available.");
+        if (fromTraversal) return reply("Traversal released. Scene entry no longer available.");
         if (result == SyncStartResult::TargetChanged)
             return reply("Saved target absent or health unavailable. No change.");
         return reply(result == SyncStartResult::Busy ? "Player or sync interaction unavailable. No change." :
@@ -4359,10 +4791,12 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
                 *current.traversal, current.tick, search);
             current.traversal->handTree = traversal::sampleHandTree(memory, lookup, current,
                 [&](uintptr_t a) { return timerResourceName(memory, a, lookup); });
+            const auto mixStatus = traversal::blend::capture(memory, lookup, current,
+                [&](uintptr_t a) { return timerResourceName(memory, a, lookup); });
             const auto& c = current.traversal->contact;
             services.log((audit.prefix("aligned") + status + " contact=" + std::to_string(bool(c)) +
                 " search=" + std::to_string(c ? c->found : 0) +
-                " handTree=" + std::to_string(current.traversal->handTree.size())).c_str());
+                " handTree=" + std::to_string(current.traversal->handTree.size()) + " " + mixStatus).c_str());
         }
         if (current.traversal && current.traversal->entryTick() > 0) {
             const auto& life = current.life;
@@ -4637,6 +5071,18 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             if (prior && prior->node != saved->handPhase->node)
                 selection = resetEquipped(memory, base, lookup, current, *saved, services);
         }
+        if (approach && saved->handPhase && saved->selection && saved->actionDeadlines &&
+            traversal::enterable(*saved->traversal) && traversal::blend::loopingOrigin(*saved->traversal) &&
+            selection == SelectionResult::Current && sameAction && equipped.bound(memory) &&
+            !equipped.sample.attackInput && !equipped.sample.triggered) {
+            const auto prior = sampleHandPhase(memory, live.player, current.tick);
+            if (prior && prior->node != saved->handPhase->previous) {
+                selection = resetEquipped(memory, base, lookup, current, *saved, services);
+                const auto after = sampleHandPhase(memory, live.player, current.tick);
+                services.log(after && after->node == saved->handPhase->previous ?
+                    "Player traversal: predecessor.ready" : "Player traversal: predecessor.unconfirmed");
+            }
+        }
         if (selection == SelectionResult::Instant && saved->actionDeadlines) session.pendingItem = slot;
         const bool temporary = target.quickAction && target.handPhase &&
             target.handPhase->held == target.quickAction->token;
@@ -4688,7 +5134,7 @@ static void run(const MeathookHudApi& api, PlayerStateSession& session, const Ga
             inputForeground() && services.idle() && inputLayoutMatches(lookup) &&
             samePlayer(memory, base, current.life)) {
             const auto& f = *saved->traversal;
-            if (f.phases[traversal::Bar]) allowBarContact(memory, lookup, live.player, f, current.tick);
+            allowContact(memory, lookup, live.player, f, current.tick);
             if (!f.phases[traversal::Climb] || autoAttachWall(memory, base, lookup, current.life, current.tick, session.traversalWait)) {
                 session.resumeTraversal = {slot, current.tick, 0, session.captureIds[slot - 1]};
                 services.log((audit.prefix("traversal-contact") + "tick=" + std::to_string(current.tick)).c_str());

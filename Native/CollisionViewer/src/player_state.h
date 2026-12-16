@@ -161,8 +161,27 @@ struct PlayerState {
         return true;
     }
 
+    // Ordinary and paired-scene slots share the same world data contract.
+    // Rebasing an ordinary player's clocks need not rebase its world.
+    bool validWorldPayload() const {
+        if (world && (world->tick > tick || !world->valid())) return false;
+        if (events && (!world || !events->valid(*world))) return false;
+        if (actorAnimations.size() > player11::ActorAnimation::limit) return false;
+        size_t detail = 0;
+        for (const auto& animation : actorAnimations) {
+            if (!world || !animation.valid(world->tick)) return false;
+            while (detail < world->details.size() && world->details[detail].index < animation.index) ++detail;
+            if (detail == world->details.size() || world->details[detail].index != animation.index ||
+                world->details[detail].kind != player11::WorldKind::Actor || world->details[detail].health <= 0)
+                return false;
+            ++detail;
+        }
+        return !sync || !world || world->tick == tick;
+    }
+
     bool valid() const {
         constexpr int64_t hour = 3600LL * int64_t(gameTimerTicksPerSecond);
+        if (!validWorldPayload()) return false;
         if (traversal && (sync || !traversal->valid(tick) ||
             (traversal->approach && !traversal->accepts(*traversal->approach, tick, origin)))) return false;
         if (sync) {
@@ -171,8 +190,8 @@ struct PlayerState {
                 tick >= 0 && tick <= hour * 24 * 365 && sync->scene.tick == tick &&
                 player.entity.id == life.id && player.entity.generation == life.generation &&
                 sync->valid() && ammo.empty() && !abilities &&
-                !support && !handPhase && !selection && !blade && !world && actorAnimations.empty() &&
-                !events && !held && !actionDeadlines && !moduleAction && !quickAction &&
+                !support && !handPhase && !selection && !blade &&
+                !held && !actionDeadlines && !moduleAction && !quickAction &&
                 !temporaryPose && !continuingAttack && !graphTail && !loopPrefix;
         }
         auto bounded = [](Vec3 value, float limit) {
@@ -204,7 +223,6 @@ struct PlayerState {
             return false;
         if (blade && (!handPhase || blade->token != handPhase->held || !blade->valid(handPhase->sampled)))
             return false;
-        if (world && (world->tick > tick || !world->valid())) return false;
         if (held && !held->valid()) return false;
         if (loopPrefix && (!continuingAttack || !moduleAction || graphTail || !loopPrefix->signature ||
             !loopPrefix->count || loopPrefix->count > 32)) return false;
@@ -219,17 +237,6 @@ struct PlayerState {
             !actionDeadlines->valid(tick))) return false;
         if (moduleAction && (!handPhase || !actionDeadlines || !moduleAction->valid(handPhase->sampled)))
             return false;
-        if (events && (!world || !events->valid(*world))) return false;
-        if (actorAnimations.size() > player11::ActorAnimation::limit) return false;
-        size_t detail = 0;
-        for (const auto& animation : actorAnimations) {
-            if (!world || !animation.valid(world->tick)) return false;
-            while (detail < world->details.size() && world->details[detail].index < animation.index) ++detail;
-            if (detail == world->details.size() || world->details[detail].index != animation.index ||
-                world->details[detail].kind != player11::WorldKind::Actor || world->details[detail].health <= 0)
-                return false;
-            ++detail;
-        }
         if (ammo.size() > 32) return false;
         for (size_t i = 0; i < ammo.size(); ++i) {
             if (!ammo[i].valid()) return false;
@@ -320,6 +327,32 @@ struct PlayerState {
     }
 };
 
+namespace player11::traversal {
+// Re-entry can finish many simulation steps after placement. Keep the
+// diagnostic clock independent of the one used by inventory and input.
+struct PoseWindow {
+    PlaybackWindow frames;
+    int64_t source = 0;
+    uint64_t revision = 0;
+
+    bool active() const { return frames.slot && frames.step < 10; }
+
+    template<class Emit>
+    void observe(int64_t tick, const char* cancelled, Emit emit) {
+        if (!active()) return;
+        if (!cancelled && tick < frames.last) cancelled = "clock";
+        if (cancelled) {
+            if (!frames.step) emit(1, cancelled);
+            emit(10, cancelled);
+            *this = {};
+            return;
+        }
+        if (frames.sample(tick, false)) emit(frames.step, nullptr);
+        if (frames.step == 10) *this = {};
+    }
+};
+}
+
 // Keep at most one follow-up load. Only the game callback owns the snapshots
 // and may advance a queued request to running or retire the running request.
 class PlayerStateSession {
@@ -382,6 +415,7 @@ public:
         approaches = {};
         traversalInputs = 0;
         resumeTraversal = {};
+        traversalPose = {};
         enteringTraversal = false;
         traversalWait = {};
         checkSync = {};
@@ -425,7 +459,7 @@ public:
         perkSwitch = {};
         firstSync = {};
         enteringTraversal = false;
-        traversalWait = {};
+        traversalWait.finishRequest();
         syncWait = {};
         population = {};
         startingSync = {};
@@ -475,8 +509,10 @@ public:
     } startingSync;
     player11::SyncWait syncWait;
     player11::population::Batch population;
+    static_assert(slotCount <= player11::traversal::History::Activation::slotLimit);
     player11::traversal::History approaches;
     player11::traversal::Resume resumeTraversal;
+    player11::traversal::PoseWindow traversalPose;
     unsigned traversalInputs = 0;
     bool enteringTraversal = false;
     player11::traversal::ReleaseWait traversalWait;
@@ -573,6 +609,7 @@ public:
         windup = {};
         actorTrace.begin(slot, tick);
         playback = {slot, 0, tick, tick};
+        traversalPose = {};
 #endif
         refreshAmmo = false;
         observeSlot = slot;
@@ -580,8 +617,8 @@ public:
     }
     bool observing() const {
 #if defined(LABPLUS_STATE_MODULE)
-        if (resumeTraversal.slot || resumeAttack.slot || moduleEntry.slot || chargeEntry.slot || bindIdle.slot || windup.slot ||
-            verifyBoundIdle || actorTrace.active() || playback.active()) return true;
+        if (resumeTraversal.slot || traversalPose.active() || resumeAttack.slot || moduleEntry.slot || chargeEntry.slot ||
+            bindIdle.slot || windup.slot || verifyBoundIdle || actorTrace.active() || playback.active()) return true;
 #endif
         return observeSlot != 0;
     }
@@ -596,7 +633,9 @@ public:
         if (state.handPhase && state.handPhase->sampled != state.tick) return false;
         if (state.world && state.world->tick != state.tick) return false;
 #if defined(LABPLUS_STATE_MODULE)
+        approaches.activation.record(slot, state.traversal ? &*state.traversal : nullptr);
         if (resumeTraversal.slot == slot) resumeTraversal = {};
+        if (traversalPose.frames.slot == slot) traversalPose = {};
         if (resumeAttack.slot == slot) resumeAttack = {};
         if (actorTrace.slot == slot) actorTrace.begin(0, 0);
         if (slot == bindIdle.slot) bindIdle.reset();
@@ -637,9 +676,9 @@ public:
 #if defined(LABPLUS_STATE_MODULE)
         traversalInputs = 0;
         resumeTraversal = {};
+        traversalPose = {};
         enteringTraversal = false;
-        traversalWait = {};
-        approaches = {};
+        traversalWait.prepare(approaches);
         syncWait = {};
         population = {};
         startingSync = {};

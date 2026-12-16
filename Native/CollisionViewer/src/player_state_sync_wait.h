@@ -34,6 +34,14 @@ struct SyncWait {
             now >= started && now - started <= uint64_t(limit / 1000);
     }
 
+    // A natural completion or a still-hidden participant never admits a
+    // second scene. Limit retries to the immediate post-release window.
+    bool readyForReplacement(int64_t current) const {
+        return active() && !entering && cancelledTarget && pendingVisibility.empty() &&
+            spawned >= 0 && released >= spawned &&
+            current == tick && current > released && current - released <= FirstSyncTick::limit;
+    }
+
     uint64_t deadline() const {
         // Long, uninterrupted phase transitions can keep ownership for over 24 s.
         constexpr uint64_t maxOwnershipMs = 45000;

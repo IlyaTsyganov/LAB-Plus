@@ -1,14 +1,50 @@
 #pragma once
 
 #include "../src/player_state_traversal_entry.h"
+#include "../src/player_state_traversal_motion.h"
 #include "../src/player_state_report.h"
 #include "../dev/state_transfer.h"
 #include <cstring>
 #include <limits>
 #include <map>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace traversal_fixture {
+template<class Check>
+void poseWindowChecks(Check check) {
+    using player11::traversal::PoseWindow;
+    constexpr int64_t placement = 1000000, anchor = placement + 90000;
+    player11::PlaybackWindow resources{2, 0, placement, placement, 456};
+    PoseWindow pose{{2, 0, anchor, anchor, resources.operation}, 900000, 123};
+    std::vector<std::string> events;
+    auto emit = [&](unsigned step, const char* reason) {
+        events.push_back(std::to_string(step) + (reason ? reason : "read"));
+        check(pose.frames.anchor == anchor && pose.frames.operation == 456 &&
+            pose.source == 900000 && pose.revision == 123, "lost traversal observation identity");
+    };
+    for (int step = 0; step <= 12; ++step) {
+        const auto tick = anchor + step * 4000;
+        pose.observe(tick, nullptr, emit);
+        pose.observe(tick, nullptr, emit);
+    }
+    check(events == std::vector<std::string>{"1read", "10read"} && !pose.active() &&
+        resources.anchor == placement, "pose checks must follow the seek, not placement or repeated callbacks");
+    events.clear();
+    pose = {{2, 0, anchor, anchor, resources.operation}, 900000, 123};
+    pose.observe(anchor + 4000, "superseded", emit);
+    pose.observe(anchor + 8000, nullptr, emit);
+    check(events == std::vector<std::string>{"1superseded", "10superseded"} && !pose.active(),
+        "interrupted observations must stay missing");
+    events.clear();
+    pose = {{2, 0, anchor, anchor, resources.operation}, 900000, 123};
+    pose.observe(anchor + 4000, nullptr, emit);
+    pose.observe(anchor, nullptr, emit);
+    check(events == std::vector<std::string>{"1read", "10clock"} && !pose.active(),
+        "a regressing clock must retire the remaining observation only");
+}
+
 struct Memory {
     std::map<uintptr_t, uint64_t> cells;
     template<class T>
@@ -19,7 +55,46 @@ struct Memory {
         std::memcpy(&out, &it->second, sizeof(T));
         return true;
     }
+    bool get(uintptr_t address, Vec3& out) const {
+        return get(address, out.x) && get(address + 4, out.y) && get(address + 8, out.z);
+    }
 };
+
+template<class Check>
+void gripMotionChecks(Check check) {
+    using namespace player11;
+    using namespace player11::traversal;
+    constexpr uintptr_t base = 0x140000000ull, map = 0x10000, player = 0x40000;
+    constexpr uintptr_t p = player + physics, hk = 0xa0000, world = 0xe0000;
+    constexpr uintptr_t rows = 0x110000, record = rows + 0xb0, vt = base + playerPhysicsTable;
+    constexpr uint32_t id = 0x03000001;
+    Memory mem;
+    auto& cells = mem.cells;
+    cells = {
+        {player + 0x1d0, p}, {p, vt}, {p + 0x14, 5}, {p + 0x70, map}, {p + 0x150, 0}, {p + 0x155, 0},
+        {vt + 0x40, base + setPlayerOrigin}, {vt + 0x770, base + 0xa47730}, {vt + 0x6f0, base + 0xa41960},
+        {player + motion + 0x90, 6}, {p + 0x80, hk}, {hk + 0x21018, map}, {p + 0x88, id},
+        {hk + 0x21020, world}, {world + 0x8b8, 0}, {world + 0x908, 0}, {world + 0x28, rows},
+        {world + 0x30, 2}, {record + 0x44, 1}, {record + 0x70, id}, {record + 0x78, 4}
+    };
+    for (auto off : {0, 4, 8}) {
+        cells[record + 0x30 + off] = cells[p + 0xb0 + off] = 0;
+        cells[player + motion + 12 + off] = cells[player + motion + 24 + off] = 0;
+    }
+    ActorBody body;
+    auto read = [&] { return readGripBody(mem, base, map, player, body); };
+    check(read() && body.record == record && body.id == id, "read the current player physics generation");
+    for (auto at : {vt + 0x40, vt + 0x770, vt + 0x6f0, p + 0x150, p + 0x155, hk + 0x21018,
+            player + motion + 0x90, record + 0x70, world + 0x8b8, world + 0x908}) {
+        ++cells[at];
+        check(!read(), "reject changed attachment, dispatch, mode, owner or generation");
+        --cells[at];
+    }
+    cells[record + 0x30] = 0x3f800000;
+    check(!read(), "repositioning waits for prior body motion");
+    check(gripQueueRoom({1, 1, 1936, 2048}) && !gripQueueRoom({1, 1, 1952, 2048}) &&
+        !gripQueueRoom({1, 1, -16, 2048}), "room for transform and velocity, no allocation");
+}
 }
 
 inline void traversalChecks() {
@@ -27,6 +102,8 @@ inline void traversalChecks() {
     auto check = [](bool ok, const char* message) {
         if (!ok) throw std::runtime_error(message);
     };
+    traversal_fixture::poseWindowChecks(check);
+    traversal_fixture::gripMotionChecks(check);
     constexpr uintptr_t player = 0x100000, machine = 0x200000;
     traversal_fixture::Memory mem;
     auto& cells = mem.cells;
@@ -174,6 +251,26 @@ inline void traversalChecks() {
     channel.leaves.push_back({1, "motion", channel.start, 999960, 1, {1, 1, 1}, -1, 1, 3, 25, 30, 0, 3});
     trigger.contact.emplace().wait = trigger.bar.serial + 1000000;
     check(enterable(trigger) && trigger.releaseKind() == Bar && entry.valid(), "trigger entry");
+    {
+        Resume waiting{4, 1000000};
+        auto falling = trigger.approach->origin;
+        falling.z -= .1f;
+        auto allow = [&] { return retryContact(trigger, waiting, 1100000, falling, {0, 0, -2}); };
+        check(!retryContact(trigger, waiting, 1041999, falling, {0, 0, -2}) &&
+            retryContact(trigger, waiting, 1042000, falling, {0, 0, -2}) &&
+            allow() && !retryContact(trigger, waiting, 1200000, falling, {0, 0, -2}) &&
+            !retryContact(trigger, waiting, 1100000, falling, {0, 0, 1}), "retry only the missed downward sweep");
+        waiting.retried = true;
+        check(!allow(), "a missed bar has only one retry");
+        waiting.retried = false;
+        waiting.hadContact = true;
+        check(!allow(), "never retry after a confirmed contact");
+        auto different = trigger;
+        ++different.bar.trigger;
+        check(stationaryGrip(trigger, trigger, {}, {0, 0, .025f}) &&
+            !stationaryGrip(trigger, different, {}, {}) &&
+            !stationaryGrip(trigger, trigger, {}, {0, 0, .1f}), "correct only residual error on the same trigger");
+    }
     auto toward = entry;
     placeContact(trigger, toward);
     check(toward.velocity.z == 0 && entry.velocity.z == -3, "no fall through trigger");
@@ -182,11 +279,42 @@ inline void traversalChecks() {
     rebased.bar.serial += 250000;
     check(sameActivation(trigger, trigger, {}) && !sameActivation(trigger, rebased, {}) &&
         sameActivation(trigger, rebased, history.activation), "repeat load only on the rebased grab");
-    auto pending = history;
-    const auto previous = pending.activation;
-    pending = {};
-    check(sameActivation(trigger, rebased, previous) && !sameActivation(trigger, rebased, pending.activation),
-        "previous stamps survive clearing the approach for one request");
+    {
+        auto ongoing = history;
+        auto attached = rebased;
+        ongoing.activation.record(10, &rebased);
+        ReleaseWait request;
+        for (int i = 0; i < 100; ++i) {
+            request.prepare(ongoing);
+            check(!ongoing.activation.kind && !ongoing.recent.front().tick, "discard stale approach at request");
+            auto capture = [&](bool idle) {
+                return idle ? request.takeFirst() : std::nullopt;
+            };
+            check(!capture(false) && !capture(false), "busy checkpoint defers capture");
+            const auto prior = capture(true);
+            const auto& desired = i % 2 ? rebased : trigger;
+            check(prior && sameActivation(desired, attached, *prior) && !capture(true),
+                "one initial attempt per request, including deferred A/B loads");
+            const auto before = attached.bar.serial;
+            attached.bar.serial += 5000;
+            ongoing.restored(desired, attached.bar.serial - desired.bar.serial, 2, 3, 5, *prior, before);
+            check(sameActivation(trigger, attached, ongoing.activation) &&
+                sameActivation(rebased, attached, ongoing.activation), "retain both saves on the live grab");
+        }
+        auto replaced = ongoing.activation;
+        replaced.record(10, nullptr);
+        check(!sameActivation(rebased, attached, replaced) && sameActivation(trigger, attached, replaced),
+            "overwriting a slot retires only its additional stamp");
+        auto fresh = ongoing;
+        fresh.restored(trigger, attached.bar.serial - trigger.bar.serial, 2, 3, 5);
+        check(!sameActivation(rebased, attached, fresh.activation), "no alias from before a re-entry");
+        request.prepare(ongoing);
+        request = {};
+        check(!request.takeFirst(), "cancelled load cannot donate an activation");
+        request.prepare(ongoing);
+        const auto initial = request.takeFirst();
+        check(initial && !initial->kind && !request.takeFirst(), "first capture without an earlier seek");
+    }
     auto unrelated = rebased;
     ++unrelated.bar.serial;
     check(!sameActivation(trigger, unrelated, history.activation), "a new grab needs placement");
@@ -220,17 +348,105 @@ inline void traversalChecks() {
         equipped.quickAction->wants = false;
         equipped.quickAction->token++;
         check(!sameEquipment(slot, equipped), "another quick slot cannot inherit the activation");
+        slot.selection = player11::WeaponSelection{9, 8};
+        equipped = slot;
+        player11::WindupPlan edits;
+        check(appendActionClocks(edits, slot, equipped, 0) && edits.edits.empty(), "slot without item clocks");
+        equipped.handPhase->switching = true;
+        check(!sameEquipment(slot, equipped), "switch in progress");
+        equipped.handPhase->switching = false;
+        equipped.handPhase->queued = true;
+        check(!sameEquipment(slot, equipped), "pending switch");
+        equipped = slot;
+        equipped.selection->previous = 7;
+        check(!sameEquipment(slot, equipped), "changed previous selection");
+        equipped = slot;
+        equipped.selection->primary++;
+        check(!sameEquipment(slot, equipped), "changed primary selection");
+        equipped.selection.reset();
+        check(!sameEquipment(slot, equipped), "missing live selection");
+
+        constexpr uintptr_t item = 0x300000;
+        slot.actionDeadlines = player11::ActionDeadlines{9, 61, 71, {slot.tick + 4000, -1}, slot.tick + 9000, 0};
+        const auto target = slot.atTick(slot.tick + 250000);
+        equipped = target;
+        check(sameEquipment(slot, equipped) && appendActionClocks(edits, target, equipped, item) &&
+            edits.edits.empty(), "identical rebased clocks require no writes");
+        equipped.actionDeadlines->modifier++;
+        check(!sameEquipment(slot, equipped) && !appendActionClocks(edits, target, equipped, item),
+            "same held token with a different modifier");
+        equipped = target;
+        equipped.actionDeadlines->definition++;
+        check(!sameEquipment(slot, equipped), "another item definition");
+        equipped.actionDeadlines.reset();
+        check(!sameEquipment(slot, equipped), "missing live deadlines");
+        equipped.actionDeadlines = player11::ActionDeadlines{9, 61, 71, {110, 120}, 140, 130};
+        check(!appendActionClocks(edits, slot, equipped, item) &&
+            !appendActionClocks(edits, target, equipped, item + 1) &&
+            !appendActionClocks(edits, target, equipped, UINTPTR_MAX - 7) && edits.edits.empty(),
+            "reject stale tick or invalid binding before appending");
+        edits.add(bar, int64_t{1}, int64_t{2});
+        check(sameEquipment(slot, equipped) && appendActionClocks(edits, target, equipped, item) &&
+            edits.edits.size() == 5, "one transaction for controller and held item");
+        const auto& changes = edits.edits;
+        check(changes[1].at == item + player11::fireDeadlineOffset && changes[1].after == equipped.tick + 4000 &&
+            changes[2].at == changes[1].at + 8 && changes[2].after == -1 &&
+            changes[3].at == item + player11::cooldownStartOffset && !changes[3].after &&
+            changes[4].at == item + player11::chargeDeadlineOffset && changes[4].after == equipped.tick + 9000,
+            "move positive deadlines once and keep both sentinels");
+        traversal_fixture::Memory before;
+        for (const auto& c : changes) before.cells[c.at] = uint64_t(c.before);
+        const auto initial = before.cells;
+        const auto& expected = *equipped.actionDeadlines;
+        check(actionClocksMatch(before, item, expected, equipped.tick), "item before-image");
+        auto matches = [&](const auto& c, int64_t value) { return before.cells.at(c.at) == uint64_t(value); };
+        const auto result = player11::applyWindup(edits, matches, [&](const auto& c, int64_t from, int64_t to) {
+            if (c.at == changes.back().at || !matches(c, from)) return false;
+            before.cells.at(c.at) = uint64_t(to);
+            return true;
+        });
+        check(result == player11::WriteResult::RolledBack && before.cells == initial,
+            "late item failure rolls back controller clocks");
+        ++before.cells[changes[2].at];
+        check(!actionClocksMatch(before, item, expected, equipped.tick), "recheck after world scan");
     }
     auto next = trigger;
     next.aligned->leaves.front().lastEventFrame = float(aligned_detail::cursor(next.aligned->leaves.front(), entry.tick));
     check(!advanceEntry(next, 10000, entry.tick) && next.bar.serial == trigger.bar.serial &&
         next.aligned->start == next.bar.serial, "keep physical swing until the event");
+    check(pendingContact(100, 500100, 101) && !pendingContact(100, 500100, 500100) &&
+        !pendingContact(0, 500100, 101) && !pendingContact(102, 500100, 101) &&
+        !pendingContact(100, 3000000, 101), "only a live timeout after a known contact");
     auto lip = *ledge.traversal;
     lip.aligned = next.aligned;
     lip.ledgeStamp = lip.ledge.serial = lip.aligned->start;
     check(advanceEntry(lip, 10000, entry.tick) && lip.ledge.serial == trigger.bar.serial - 10000 &&
         lip.ledgeStamp == lip.ledge.serial && lip.aligned->start == lip.ledge.serial &&
         lip.aligned->leaves.front().start == lip.ledge.serial, "all ledge clocks advance together");
+    auto ready = lip;
+    ready.contact.emplace();
+    ready.approach.emplace().forward = true;
+    ready.ledge.destination = {1, 2, 3};
+    ready.ledge.align = {4, 5, 6};
+    {
+        auto shifted = ready;
+        shifted.ledge.destination.x += .003f;
+        shifted.ledge.align.z -= .007f;
+        player11::WindupPlan contactPlan;
+        const auto owner = player + owners[Ledge].offset;
+        check(!clocksMatch(ready, shifted, 0) && clocksMatch(ready, ready, 0) &&
+            appendController(contactPlan, ready, shifted, player, entry.tick, entry.tick) &&
+            contactPlan.edits.size() == 2 && contactPlan.edits[0].at == owner + 0x4f0c &&
+            contactPlan.edits[1].at == owner + 0x4efc, "reconcile both ledge anchors in one transaction");
+        shifted.ledge.destination.x += .03f;
+        player11::WindupPlan rejected;
+        check(!appendController(rejected, ready, shifted, player, entry.tick, entry.tick) &&
+            rejected.edits.empty(), "never move to a different ledge");
+    }
+    check(matchingLedge(ready, {1, 2, 3}, {4, 5, 6}) &&
+        !matchingLedge(ready, {1, 2, 3.2f}, {4, 5, 6}) &&
+        !matchingLedge(ready, {1, 2, 3}, {4, 5.2f, 6}) &&
+        !matchingLedge(trigger, {1, 2, 3}, {4, 5, 6}), "only the same attachment can expire a wait");
     ++other.bar.trigger;
     check(!appendController(plan, trigger, other, player, entry.tick, entry.tick + 250000), "different trigger");
     other.phases[Bar]->transition = 5;
@@ -259,6 +475,18 @@ inline void traversalChecks() {
     auto stationary = wallMotion;
     stationary.phases[Climb] = Phase{3, 3, 3, -1};
     stationary.climb.attached = 920000;
+    {
+        auto shifted = stationary;
+        shifted.climb.anchor.z += .009f;
+        shifted.climb.view.z += .009f;
+        player11::WindupPlan grip;
+        check(stationaryGrip(stationary, shifted, {}, {0, 0, -.009f}) &&
+            !stationaryGrip(wallMotion, wallMotion, {}, {}) && !clocksMatch(stationary, shifted, 0) &&
+            appendController(grip, stationary, shifted, player, 950000, 950000) &&
+            grip.edits.size() == 2, "correct the anchor and view of a static wall grip");
+        shifted.climb.mover = true;
+        check(!stationaryGrip(stationary, shifted, {}, {}), "no correction on moving supports");
+    }
     history.restored(stationary, 300000, 2, 3, 5);
     check(history.wall.found == 300001 && !history.find(rebased, entry.tick + 250000, entry.origin, 2, 3, 5),
         "wall contact replaces an unrelated airborne approach");
@@ -280,6 +508,15 @@ inline void traversalChecks() {
     ++stationary.climb.anchor.y;
     check(!restoreAttachment(wallMotion, stationary, 600000, 1000000, 900000, .3f),
         "a different anchor cannot inherit contact time");
+    {
+        const Resume pending{3, 900000};
+        const Vec3 falling{0, 0, -.02f}, downward{0, 0, -1};
+        check(retryContact(wallMotion, pending, 945000, falling, downward, 979996) &&
+            !retryContact(wallMotion, pending, 945000, falling, downward, 940000) &&
+            !retryContact(wallMotion, pending, 945000, falling, downward, 981000) &&
+            !retryContact(wallMotion, pending, 945000, falling, {1, 0, -1}, 979996),
+            "only retry the outstanding wall search during a vertical fall");
+    }
     wallMotion.contact->origin.x = 9;
     check(!enterable(wallMotion), "distant search point");
     Contact extreme;
@@ -295,10 +532,16 @@ inline void traversalChecks() {
     check(!wallMotion.releaseKind(), "no moving platform release");
     ReleaseWait wait;
     wait.wallExit = 950000;
+    wait.active = wait.attempted = true;
+    wait.finishRequest();
+    History renewed;
+    wait.prepare(renewed);
+    check(!wait.active && !wait.attempted && wait.wallExit == 950000,
+        "an intervening load retains the same session's last wall release");
     check(wait.reconnect(1000000, 950000, .25f) == 750009 &&
         !wait.reconnect(1000000, 955000, .25f) && !wait.reconnect(1300000, 950000, .25f) &&
         !wait.reconnect(1000000, 950000, std::numeric_limits<float>::quiet_NaN()),
-        "reconnect only a release from this load and only during the delay");
+        "reconnect only a release from this session and only during the delay");
     wait = {};
     uint64_t deadline = 350;
     check(!wait.begin(1, deadline, false) && !wait.active, "no pending load");

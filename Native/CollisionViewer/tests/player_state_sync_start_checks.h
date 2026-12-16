@@ -74,6 +74,12 @@ inline void syncStartChecks() {
     image.put(table, interaction);
     auto prepare = [&] { return start::prepare(image, Image::player, Image::actor, *key, text); };
     check(!prepare(), "no second request while busy");
+    const auto busy = image.bytes;
+    check(start::declaration(image, Image::actor, *key, text) == interaction && image.bytes == busy,
+        "read-only declaration lookup before releasing the player");
+    image.put(interaction + 0x1c0, 2);
+    check(!start::declaration(image, Image::actor, *key, text), "reject ambiguous variant before release");
+    image.bytes = busy;
     for (auto off : {0x2c8, 0x320, 0x380}) image.put(attack + off, uintptr_t{});
     const auto idle = image.bytes;
     const auto offer = prepare();
@@ -104,11 +110,62 @@ inline void syncStartChecks() {
     target.health = {100, 0, 200, 200, 0};
     target.tracks = {{1, actor.entity.id, {{0, cast.start, cast.tick}}}};
     target.entry = *key;
-    check(start::canStart(target, [](int n) { return n == 27; }) &&
-        !start::canStart(target, [](int) { return false; }), "only confirmed entry markers");
+    int blocked = 42;
+    check(start::canStart(target, [](int n) { return n == 27; }, &blocked) && blocked == -1 &&
+        !start::canStart(target, [](int) { return false; }, &blocked) && blocked >= 0 &&
+        size_t(blocked) < target.window.markers.size() && target.window.markers[blocked].number == 27,
+        "identify the first marker that prevents reentry");
     target.health[2] = 100;
     check(!start::canStart(target, [](int) { return true; }), "inconsistent victim HP");
     target.health[2] = target.health[3];
+
+    auto active = cast;
+    check(!start::differentInteraction(target, active), "same scene uses clock seek");
+    active.controller.entity.id += 50;
+    active.controller.spawned = cast.tick + 1000;
+    active.tick = active.controller.spawned + 10000;
+    check(!start::differentInteraction(target, active), "repeated clip never bypasses seek guards");
+    active.animation += "_other";
+    check(start::differentInteraction(target, active), "different clip with same living target");
+    active.participants[1].instance->entity.generation++;
+    active.participants[0].target = active.participants[1].instance;
+    check(!start::differentInteraction(target, active), "same token with new generation is not a new target");
+    active.participants[1].instance->entity.id++;
+    active.participants[0].target = active.participants[1].instance;
+    active.animation = cast.animation;
+    check(start::differentInteraction(target, active), "same clip with a distinct target");
+    active.controller.spawned = cast.tick;
+    check(!start::differentInteraction(target, active), "live controller must postdate the slot");
+    active.controller.spawned = cast.tick + 1000;
+    active.player.entity.generation++;
+    active.participants[0].instance = active.player;
+    active.participants[1].target = active.player;
+    check(!start::differentInteraction(target, active), "new player generation");
+    active.player = cast.player;
+    active.participants[0].instance = active.player;
+    active.participants[1].target = active.player;
+    target.entry.reset();
+    check(!start::differentInteraction(target, active), "active-only slot cannot request an abort");
+    target.entry = *key;
+
+    SyncWait wait{active.controller.entity.id, active.controller.spawned, active.tick, 100};
+    wait.released = active.tick;
+    ++wait.tick;
+    check(!wait.readyForReplacement(wait.tick), "natural completion does not submit the replacement");
+    wait.cancelledTarget = active.participants[1].instance->entity.id;
+    wait.pendingVisibility.push_back(*active.participants[1].instance);
+    check(!wait.readyForReplacement(wait.tick), "visibility must be settled first");
+    wait.pendingVisibility.clear();
+    --wait.tick;
+    check(!wait.readyForReplacement(wait.tick), "never submit on the release tick");
+    ++wait.tick;
+    check(wait.readyForReplacement(wait.tick) && !wait.readyForReplacement(wait.tick + 1),
+        "replacement uses the same observed post-release tick");
+    wait.entering = true;
+    check(!wait.readyForReplacement(wait.tick), "pending cancellation cannot be reused as a release");
+    wait.entering = false;
+    wait.tick = wait.released + FirstSyncTick::limit + 1;
+    check(!wait.readyForReplacement(wait.tick), "release window cannot be renewed by polling");
 
     image.bytes = before;
     image.unstable = 0;

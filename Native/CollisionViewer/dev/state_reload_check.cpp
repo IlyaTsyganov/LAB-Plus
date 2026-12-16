@@ -875,6 +875,56 @@ static void checkTraversal(const Path& root, Loader& loader, const Ticket& one, 
     check(Transfer::restore(tree, data, length) && tree.get(10) && tree.get(10)->traversal &&
         tree.get(10)->traversal->handTree.size() == 8 && !tree.get(10)->traversal->handTree.back().weight &&
         tree.get(10)->traversal->handTree.back().path == 15, "v27 lost a silent hands leaf");
+    if (two.revision < 327) return;
+    wall.handBlend = HandBlend{player.tick - 2, .375f, 10.f, 4};
+    wall.handTree[0].weight = .625f;
+    wall.handTree[4].weight = .375f;
+    check(slots.store(10, player) && Transfer::save(slots, data, maxTransferBytes, &length) && data[0] == 28,
+        "an earlier contact hid the active blend");
+    const std::vector<unsigned char> mix(data, data + length);
+    check(!resolve(two).copyIn(data, length - 1) && resolve(two).copyOut(data, maxTransferBytes, &length) &&
+        length == complete.size() && std::memcmp(data, complete.data(), length) == 0,
+        "truncated v28 displaced active slots");
+    check(resolve(two).copyIn(mix.data(), static_cast<uint32_t>(mix.size())), "v28 import failed");
+    checkGalleryRollback(root, loader, one, two, 327, 57, mix, data, length);
+    PlayerStateSession blending;
+    check(Transfer::restore(blending, data, length) && blending.get(10) && blending.get(10)->traversal &&
+        blending.get(10)->traversal->handBlend && blending.get(10)->traversal->handBlend->alpha == .375f &&
+        blending.get(10)->traversal->handBlend->rate == 10 &&
+        blending.get(10)->traversal->handBlend->previousStart == player.tick - 2,
+        "v28 lost the interpolation or previous clock");
+    if (two.revision < 359) return;
+    check(blending.get(9) && blending.get(9)->sync && !blending.get(9)->world,
+        "an older scene acquired a world");
+    auto paired = *blending.get(9);
+    paired.world = sampleWorld(paired.tick, 9);
+    addActorAnimations(paired);
+    paired.events.emplace().entries.push_back({10, 123, player11::QueuedEvent::unbound, 5, 0});
+    auto stale = paired;
+    stale.world = sampleWorld(paired.tick - 1, 9);
+    check(!stale.valid() && !blending.store(9, stale), "scene accepted a different world tick");
+    stale.world.reset();
+    check(!stale.valid(), "scene accepted unbound actor graphs");
+    check(blending.store(9, paired) && Transfer::save(blending, data, maxTransferBytes, &length) &&
+        data[0] == 29, "mixed v29 scene before a blend");
+    check(blending.store(9, player) && blending.store(10, paired) &&
+        Transfer::save(blending, data, maxTransferBytes, &length) && data[0] == 29,
+        "mixed v29 scene after a blend");
+    const std::vector<unsigned char> completeScene(data, data + length);
+    check(!resolve(two).copyIn(data, length - 2) &&
+        resolve(two).copyOut(data, maxTransferBytes, &length) && length == mix.size() &&
+        std::memcmp(data, mix.data(), length) == 0, "truncated scene world displaced active slots");
+    check(resolve(two).copyIn(completeScene.data(), static_cast<uint32_t>(completeScene.size())),
+        "v29 scene import failed");
+    checkGalleryRollback(root, loader, one, two, 359, 59, completeScene, data, length);
+    PlayerStateSession gallery29;
+    check(Transfer::restore(gallery29, data, length) && gallery29.get(9) && gallery29.get(9)->traversal &&
+        gallery29.get(9)->traversal->handBlend && gallery29.get(10), "v29 displaced the traversal slot");
+    const auto& scene = *gallery29.get(10);
+    check(scene.sync && scene.sync->entry && scene.world && scene.tick == scene.world->tick &&
+        scene.world->entities.size() == paired.world->entities.size() && scene.actorAnimations.size() == 2 &&
+        scene.events && scene.events->entries.size() == 1 && scene.events->entries[0].remaining == 123,
+        "v29 lost the scene world or event timeline");
 }
 
 int wmain(int argc, wchar_t** argv) {

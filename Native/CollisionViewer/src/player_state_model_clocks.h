@@ -247,13 +247,17 @@ struct Reader {
     // A row belongs to this live init of this exact leaf. Only inspect the
     // engine's records. Even a matching record is never copied into a slot.
     bool handler(uintptr_t stack, const std::vector<Leaf>& leaves, const std::vector<HandClip>& clips,
-        std::vector<Marker>& markers, bool silentInputs = false) const {
+        std::vector<Marker>& markers, bool silentInputs = false,
+        int delivered = 0, int64_t sample = 0) const {
         const auto handler = stack + 0x170;
         uintptr_t tracked = 0;
         int count = 0;
         int64_t pause = 0;
         if (!memory.get(stack + 0x690, pause) || pause >= 0 || !list(handler, tracked, count, 256) ||
-            !r.same(handler + 0x20, 0) || !r.same(handler + 0x38, 0) || !r.same(handler + 0x428, 0)) return false;
+            delivered < 0 || delivered > count || (delivered && sample <= 0) ||
+            !r.same(handler + 0x20, delivered) || !r.same(handler + 0x38, 0) ||
+            !r.same(handler + 0x428, 0)) return false;
+        int fired = 0;
         for (int i = 0; i < count; ++i) {
             const auto row = tracked + 48 * i;
             uintptr_t node = 0, anim = 0;
@@ -271,8 +275,14 @@ struct Reader {
                     m.frame == frame && clips[m.index].counter == counter;
             });
             if (match == markers.end() || match->seen) return false;
+            if (sample) {
+                int64_t triggered = 0;
+                if (!memory.get(row + 8, triggered) || triggered < 0 || triggered > sample) return false;
+                fired += triggered == sample;
+            }
             match->seen = true;
         }
+        if (fired != delivered) return false;
         for (const auto& m : markers) {
             // A synced channel advances cursors for all its leaves but only
             // dispatches events for weighted inputs. An existing row still

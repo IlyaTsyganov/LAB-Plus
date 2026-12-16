@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../src/player_state_traversal_pose.h"
+#include "../src/player_state_traversal_blend.h"
 #include "player_state_idle_checks.h"
 #include <cstring>
 #include <stdexcept>
@@ -110,6 +111,67 @@ inline void traversalPoseChecks() {
     m.put(record + 0x18, left + 0x100);
     m.put(record + 0x20, 2.f);
     m.put(record + 0x28, left);
+
+    {
+        model_clock_detail::Reader<idle_fixture::Image, decltype(resolve)> reader{m, resolve};
+        check(blend::ownedOutgoing(root, 0) && blend::ownedOutgoing(root, root) &&
+            !blend::ownedOutgoing(root, right) && !blend::ownedOutgoing(0, 0), "outgoing parent ownership");
+        blend::Binding bound;
+        bound.decl = decl;
+        bound.stack = hand + 0x358;
+        bound.delivered = 1;
+        bound.sample = now;
+        check(reader.walk(root, 1, bound.clips, bound.leaves), "binding with marker");
+        m.put(handler + 0x20, 1);
+        m.put(record + 8, now);
+        check(blend::receipts(reader, bound, bound.clips), "capture after delivery on this exact tick");
+        m.put(record + 8, now - 1);
+        check(!blend::receipts(reader, bound, bound.clips), "stale receipt");
+        m.put(handler + 0x20, 0);
+        bound.delivered = 0;
+        check(blend::receipts(reader, bound, bound.clips), "settled event");
+        auto rewind = bound.clips;
+        rewind.front().lastEventFrame = 1;
+        check(!blend::receipts(reader, bound, rewind), "cannot un-fire an event");
+        m.put(record + 8, now + 1);
+        check(!blend::receipts(reader, bound, bound.clips), "future receipt");
+        m.put(record + 8, int64_t{});
+        bound.mix = {now - 800000, .35f, 10.f, 8};
+        Frame early;
+        early.handBlend = HandBlend{source - 500000, .25f, 10.f, 8};
+        early.handTree = saved.moduleAction->clocks.hands;
+        early.handTree.front().weight = .75f;
+        early.handTree.back().weight = .25f;
+        std::vector<HandClip> projected;
+        std::vector<uint8_t> generation;
+        for (const auto& clip : bound.clips) generation.push_back(clip.counter);
+        auto project = [&]() {
+            return blend::projectClips(early, bound, source, now, now - 5000, projected, &generation);
+        };
+        check(blend::projectClips(early, bound, source, now, now, projected) != nullptr,
+            "direct seek cannot borrow counters");
+        check(!project() && std::abs(projected.back().weight - .300002f) < .00001f &&
+            std::abs(projected.front().weight - .699998f) < .00001f &&
+            projected.front().start == now - 274400 && projected.front().counter == 52 &&
+            early.handTree.front().counter == 19 && early.handTree.front().weight == .75f,
+            "re-entry uses live generations and projects both subtrees without changing the slot");
+        check(!blend::loopingOrigin(early), "non-looping predecessor cannot be reset");
+        early.handTree.front().wrap = 1;
+        check(blend::loopingOrigin(early), "looping outgoing layer");
+        early.handTree.front().wrap = 0;
+        ++generation.front();
+        check(project() != nullptr, "recycled after commit");
+        --generation.front();
+        bound.mix.rate = 20;
+        check(project() != nullptr, "another blend rate");
+        bound.mix.rate = 10;
+        bound.clips.front().weight -= .01f;
+        check(project() != nullptr, "different nested contribution");
+        bound.clips.front().weight = .65f;
+        std::swap(bound.clips.front(), bound.clips.back());
+        check(project() != nullptr && blend::project(*early.handBlend, 150000) == 1.f &&
+            !blend::incoming(16) && blend::incoming(7), "ordered leaves and saturated mix");
+    }
 
     GraphType unknown;
     GraphLookup lookup = [&](const std::string&) -> const GraphType& { return unknown; };
